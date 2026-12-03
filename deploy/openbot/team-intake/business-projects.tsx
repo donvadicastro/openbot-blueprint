@@ -356,7 +356,7 @@ function ProjectWork({ projectId, canAnswer }: { projectId: string; canAnswer: b
     {detail.data && <div className="space-y-3 text-sm">
       <Link className="underline" to="/channel/$channelId" params={{ channelId: detail.data.conversationId }}>Open originating conversation</Link>
       {detail.data.runs.map(run => <div key={run.id} className="space-y-2 rounded border p-3">
-        <p>Phase {run.currentPhase} · {run.state}</p>
+        <p>Phase {run.currentPhase}{run.canRecover ? null : ` · ${run.state}`}</p>
         {run.canRecover && <ProjectWorkflowRecovery projectId={projectId} workItemId={selected} runId={run.id} />}
         {run.attempts.map(attempt => <p key={`${attempt.occurrenceId}-${attempt.attempt}`}>
           {attempt.phase} · {attempt.retryNumber > 1 ? `retry ${attempt.retryNumber} · ` : ''}attempt {attempt.attempt} · {attempt.state}{attempt.dispatch ? ` · ${attempt.dispatch}` : ''}
@@ -403,7 +403,7 @@ export function ProjectWorkflowRecovery({ projectId, workItemId, runId }: { proj
     finally { setPending(false); }
   }
   if (status.data?.state === 'blocked') return <p role="status">The workflow is blocked. Review the work details for available information.</p>;
-  if (status.data?.state !== 'uncertain' && !status.isError && !message) return null;
+  if (status.data?.state !== 'uncertain' && !status.isError && !message) return <p role="status">{status.data ? `Workflow status · ${status.data.state}` : 'Checking workflow status…'}</p>;
   return <div className="space-y-1">{(status.isError || status.data?.state === 'uncertain') && <><p>{status.isError ? 'Workflow status is unavailable.' : workflowStatusMessage(status.data?.reasonCode)}</p>
     <Button type="button" variant="outline" disabled={pending} onClick={() => void recover()}>Check and recover interrupted work</Button></>}
     {message && <p role="status">{message}</p>}

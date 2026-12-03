@@ -14,6 +14,16 @@ function edit(path: string, changes: [string, string][]) {
 }
 
 if (process.argv[2] === "server") {
+  // A workflow action has one structured result. Native chat keeps its full transcript.
+  edit("toolkit/src/run-turn.ts", [
+    ["export type TurnEvidence = {", "export type TurnEvidence = {\n  finalAssistantOnly?: boolean;"],
+    ["const outcome = settle({", 'const outcome = settle({\n      finalAssistantOnly: routineId === "project-workflow",'],
+    ['const replyText = (said.length > 0 ? said : evidence.chunks).join("\\n\\n");',
+     `const last = evidence.added.at(-1);
+  const replyText = evidence.finalAssistantOnly
+    ? (last?.role === "assistant" && !last.toolCalls?.length ? assistantText(last) ?? "" : "")
+    : (said.length > 0 ? said : evidence.chunks).join("\\n\\n");`],
+  ]);
   edit("server/src/index.ts", [
     ['import { createHandoffDesk } from "./agents/handoff";',
      'import { createHandoffDesk } from "./agents/handoff";\nimport { handoffReadinessError } from "./channels/readiness";\nimport { readReadiness, readSetupForm, readTeamIntake } from "./channels/team-intake";\nimport { createSetupStore } from "./channels/team-setup-store";'],
@@ -553,7 +563,7 @@ if (workflowEnabled && products) {
     const outputParameters = z.strictObject({ type: z.string().min(1).max(200), payload: z.record(z.string(), z.unknown()) });
     const workspaceParameters = z.strictObject({ tool: z.enum(["workspace-edit", "test-runner"]), argv: z.array(z.string().max(8192)).min(1).max(128) });
     const reconcileParameters = z.strictObject({ tool: z.enum(["workspace-edit", "test-runner"]) });
-    const qaProgressParameters = z.strictObject({ planRevision: z.string().min(1).max(200), scenarioId: z.string().min(1).max(200), status: z.enum(["queued", "running", "passed", "failed", "blocked", "not-run"]), observed: z.string().min(1).max(4000).optional(), reason: z.string().min(1).max(4000).optional(), evidenceId: z.string().min(1).max(200).optional() });
+    const qaProgressParameters = z.strictObject({ planRevision: z.string().min(1).max(200).optional(), scenarioId: z.string().min(1).max(200), status: z.enum(["queued", "running", "passed", "failed", "blocked", "not-run"]), observed: z.string().min(1).max(4000).optional(), reason: z.string().min(1).max(4000).optional(), evidenceId: z.string().min(1).max(200).optional() });
     return createTurnRunner({
       admission: serverTurnAdmission, intelligence: routineIntelligence, runner: routineAgentRunner,
       buildAgentFor: async ({ ownerUserId, agentId, initiator, depth }) =>

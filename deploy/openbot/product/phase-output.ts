@@ -40,13 +40,22 @@ export async function savePhaseOutput(tx: ProductQuery, request: PhaseRequest, t
   const [existing] = await tx.unsafe<{ id: string; digest: string }>(`select r.id,r.digest from bp_artifacts a
     join bp_artifact_revisions r on r.project_id=a.project_id and r.artifact_id=a.id
     where a.project_id=$1 and a.id=$2 for share of a,r`, [request.projectId, id]);
-  if (existing) {
-    if (existing.digest !== digest) throw new ProductError(409, 'output_conflict', 'This phase output was already recorded with different content.');
-    return { artifactId: id, revisionId: existing.id, type: typeKey };
+  if (existing && existing.digest !== digest) throw new ProductError(409, 'output_conflict', 'This phase output was already recorded with different content.');
+  if (!existing) {
+    await tx.unsafe(`insert into bp_artifacts(project_id,id,type_key,owner_assignment_id,source,status)
+      values($1,$2,$3,$4,'{}'::jsonb,'supplied')`, [request.projectId, id, typeKey, phase.assignmentId]);
+    await tx.unsafe(`insert into bp_artifact_revisions(project_id,artifact_id,id,digest,payload,created_by)
+      values($1,$2,$3,$4,$5::text::jsonb,$6)`, [request.projectId, id, revisionId, digest, JSON.stringify(payload), phase.actorId]);
   }
-  await tx.unsafe(`insert into bp_artifacts(project_id,id,type_key,owner_assignment_id,source,status)
-    values($1,$2,$3,$4,'{}'::jsonb,'supplied')`, [request.projectId, id, typeKey, phase.assignmentId]);
-  await tx.unsafe(`insert into bp_artifact_revisions(project_id,artifact_id,id,digest,payload,created_by)
-    values($1,$2,$3,$4,$5::text::jsonb,$6)`, [request.projectId, id, revisionId, digest, JSON.stringify(payload), phase.actorId]);
-  return { artifactId: id, revisionId, type: typeKey };
+  const savedRevision = existing?.id ?? revisionId;
+  if (phase.definition.projectType === 'software-development' && typeKey === 'test-plan') {
+    // Plan validation has bound every scenario to the accepted brief. Queueing
+    // describes scheduled work only. Execution and evidence are recorded later.
+    await tx.unsafe(`insert into bp_qa_scenario_events
+      (project_id,run_id,occurrence_id,attempt,scenario_id,sequence,plan_revision,candidate_revision,status)
+      select $1,$2,$3,$4,scenario->>'id',1,$5,$6,'queued' from jsonb_array_elements($7::text::jsonb) scenario
+      on conflict (project_id,run_id,occurrence_id,attempt,scenario_id,sequence) do nothing`,
+    [request.projectId,request.runId,phase.occurrenceId,phase.attempt,savedRevision,payload.candidateRevision,JSON.stringify(payload.scenarios)]);
+  }
+  return { artifactId: id, revisionId: savedRevision, type: typeKey };
 }

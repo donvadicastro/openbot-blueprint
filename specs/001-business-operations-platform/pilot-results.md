@@ -49,19 +49,11 @@ After scoping the workspace-check tool to roles that require it, clarifying the 
 
 The PostgreSQL SWE fixture exercises append-only scenario progress against a pinned candidate and test plan, rejects invented evidence and backwards transitions, checks final reports against progress, and filters the project view when the candidate is restricted. It does not start QA in a real protected checkout.
 
-### SC-001 owner trial record
+### SC-001 setup acceptance
 
-Prepare the stack, model endpoint, VM image and a separate fixture for each participant before timing. Record one row per actual owner; the result is pending until all five trials are observed. Do not count assisted or unfinished attempts toward the four-owner target.
+Accepted by the owner on 2026-12-02. SWE Workspace Readiness Smoke reached Operational with its imported source, Ready workspace and five Ready specialists. The owner waived the five-person timed trial. No usability timing was measured. Earlier dated entries below and above reflect the criteria at the time.
 
-| Owner | Duration | Operational and reports located | Assistance or blocker |
-| --- | --- | --- | --- |
-| 1 | Not run | Not observed | — |
-| 2 | Not run | Not observed | — |
-| 3 | Not run | Not observed | — |
-| 4 | Not run | Not observed | — |
-| 5 | Not run | Not observed | — |
-
-Open work includes workspace-bound specialist execution, decision and result recovery, typed handoffs and QA, release approval and verification, complete project initialization acceptance, backup restoration, and cross-installation acceptance. Workspace outbound access remains default-deny pending explicitly authorized dependency egress and validation on supported hosts. The Temporal overlay remains experimental and is not part of the default stack.
+The current acceptance gaps are tracked in tasks.md. Temporal runs in the default Compose stack. The actual pilot backup restore passed T042. Workspace outbound access remains default-deny pending T044.
 
 A disposable PostgreSQL logical snapshot was restored into a separate database by `bash test/integration/project-initialization.sh`. The check compares counts and content hashes of project, artifact, workflow, release-effect and VM-binding records, including a release left uncertain after a simulated lost response. Separately, the Temporal Compose fixture restored product, engine and visibility databases, started an isolated product adapter, Temporal instance and worker, and completed the waiting workflow with one simulated workspace effect. The original fixture remained waiting with no effect. The disposable restore clears copied transient cluster membership and uses a separate network so the original and restored clusters do not discover each other. A fresh product process found the restored uncertain receipt and refused a new claim with a simulated VM provider; its stale-input gate also blocked the attempt. A separate disposable Lima test on this macOS host copied a stopped VM and its provider receipts, restored them to the same temporary binding, and verified the workspace after restart, and reconciled an action left uncertain before backup without repeating its effect.
 
@@ -157,7 +149,49 @@ Also on 2026-11-25, `bash test/integration/project-initialization.sh` passed aga
 
 Expanded-context LM Studio retest (2026-11-25): the OpenBot server container reported `qwen/qwen3-coder-30b` at `http://host.docker.internal:1234/v1`; `/models` returned HTTP 200 and a short chat completion returned the expected text. The disposable `project-initialization.sh` live-model run then passed the Team Lead published-workflow selection, refused to claim unavailable incident-investigation capability or save a misleading plan, and saved a service request with explicit pending status. The live PM turn produced a schema-valid change brief with two acceptance scenarios and handed its revision to Engineering. The live feedback probe read the corrected project-scoped guidance. These model-backed component checks used isolated fixture data and did not run a project VM or staging effect.
 
+On 2026-12-01 the SWE Workspace Readiness Smoke project reached Operational with all five specialist reports Ready and its Lima workspace Ready. A feature request submitted in its Team Lead conversation failed before generation: LM Studio reported that the initial prompt exceeded the currently loaded 8,192-token Qwen context. A database check found zero work items and zero workflow runs for the project after the failure. A larger loaded context is needed before the live feature acceptance can proceed; this is not evidence of workflow execution.
+
+After Qwen was reloaded with a 95,983-token context, the Team Lead streamed a response and invoked project tools. It mixed the new greeting feature request with two earlier dependency-inventory requests, incorrectly inferred that the source was missing from its visible artifact results, and asked for project details. A subsequent clarification was rejected with Intelligence `THREAD_LOCK_FAILED` (409), with no work item or workflow run recorded at the interim database check. This does not establish feature routing or execution; T031 and T048 remain open.
+
+After the thread became available, a focused clarification and updated Team Lead instructions produced a published feature-development run in the operational smoke project. The Team Lead clarification attempt started, but the Temporal engine subsequently reported `uncertain`: the specialist turn did not return a confirmed structured result. The product attempt remained recorded as Running. No Engineering or QA completion was observed; the phase must be reconciled without repeating an unconfirmed effect. Both SWE Team Lead prompts were updated to prioritize the latest request and distinguish role-filtered artifacts from missing inputs. `npm run check` passed all 122 tests after that prompt change.
+
 The same live-model run did not pass QA. One run returned that no test plan had been saved. An isolated retry saved a test plan but then substituted placeholder plan and evidence revision IDs; the server refused those progress and report writes and held the phase as uncertain. A stricter QA prompt was then added to both SWE blueprint variants and another isolated run was attempted. The model still supplied a placeholder plan ID, ignored the resulting queue refusals, attempted a second workspace command, and returned placeholder evidence; the server again refused the report and held the phase uncertain. These are safe refusals, not accepted QA. In the real OpenBot UI, a setup-safe question was submitted to the Team Lead for project `test` (`61e9e48b-10b6-470b-8bb3-070b017e75ef`). With the expanded context, it replied and called the project context, workflow, artifact and work tools. Its first answer asked what type of application this is, despite the project's required source-folder artifact still being missing. The Team Lead prompt was tightened and re-exported. A follow-up asking for the one unblocker identified the source folder as required and the only required action; some intermediate text still described framework/environment details as prerequisites. A database check found zero work items and zero workflow runs for this project, so the attempted planning call did not start work. After that observation, the Team Lead prompt was tightened again in both SWE blueprint variants to explicitly forbid workflow planning and optional-artifact blockers during initialization; the tenant package was re-exported, the app server restarted, and `npm run check` passed with 122 tests. The UI response predates this final prompt tightening. The project remains Initializing until its source folder is selected. Recent server logs include `intelligence-memory-unavailable` with `not entitled` and Intelligence thread lookup 404s. Therefore T031, T045–T046, and T048 remain open; no end-to-end business workflow or deployment was accepted.
 
 
 On 2026-11-25 the normally provisioned Blueprint project reached Operational with five Ready reports and a Ready Lima workspace. The selected /projects folder had an empty source baseline. A real Team Lead request for a task-list CLI initially exceeded Qwen’s 8,192-token context. Reloading Qwen at 32,768 allowed a turn to run. The Team Lead saw an empty role-visible artifact list and incorrectly inferred source was missing, then twice submitted invalid workflow selections, which the server refused. No workflow was saved in that attempt. The tool descriptions were updated to clarify role visibility and the exact workflow selection shape; a rebuilt server is being used for a follow-up. T048 remains open pending a valid selection, actual execution, QA and staging evidence.
+
+### T042 actual SWE pilot restore, 2026-12-01
+
+From the repository root, run the following against the Operational smoke project while its Team Lead turn is held.
+
+```sh
+bash test/integration/pilot-restore.sh 196dff41-5bf0-4717-8db9-e34210a46708 cabdb208-165a-4088-aeb4-b4310c766234
+```
+
+The command streamed the product, Temporal history and visibility databases into fresh PostgreSQL storage on an internal Docker network. A separate engine and worker replayed the original snapshot at phase `clarify`, occurrence 1, state `uncertain`. The activity endpoint was disconnected. The project artifact revision fingerprint and activity receipts matched before backup, after restore and on the original after verification. The first Team Lead attempt still had a Running receipt with no confirmed outcome. Read-only provider checks reconciled the restored binding to isolated VM `obot-4dd95bd3b13083a47f0eb08d` and imported revision `e7d59b6ba17aebbe24772ef4a922798e808866b8`. The script removed the disposable containers and storage on exit. This run checked an existing persistent guest binding. The separate combined fixture above covers guest-disk recovery and effect reconciliation.
+
+### Live specialist verification
+
+Qwen PM saved a change brief that Engineering received by exact revision. In a separate PostgreSQL-backed run, Qwen QA saved a plan, marked two scenarios running, cited the protected workspace fixture output for each pass, and saved an accepted 100% report. The engine reached the decision wait. The normal pilot remains held at the Team Lead clarification attempt after reconciliation.
+
+### December 2 Team Lead handoff
+
+The live SWE PM check in the quickstart now exercises both Team Lead and PM with Qwen. The pinned runner previously joined intermediate assistant messages and final JSON into one reply. Workflow turns now select the terminal assistant message after successful settlement. A placeholder revision was rejected during retest. With explicit clarify-phase instructions the Team Lead saved the request brief, PM saved its change brief, and the Engineering attempt pinned its exact revision. The fixture uses isolated turn persistence. The pilot server passed its health check after deployment.
+
+### December 2 QA feedback and Engineering transport
+
+The live QA check in the quickstart recorded an initial step-format preference and a correction against two distinct owner messages. Qwen used the corrected prefix in every persisted test-plan step and submitted an accepted passing report against simulated workspace evidence. The complete PostgreSQL integration script passed. Separately, the running server called the Compose-provisioned LangGraph implementer over authenticated AG-UI. It invoked a synthetic read-only tool once and returned its unpredictable receipt. This exercises remote tool transport only. The normal pilot status endpoint continued to report an unconfirmed specialist result on the original run.
+
+On December 2 the live QA integration check passed with a second, fresh product-module process connected to the same disposable database. It resolved the assignment from the verified QA occurrence, retrieved revision 2 of the reporting preference and confirmed the original preference was absent from active guidance. The model turn ran before this restart. A new post-restart workflow using the skill and authorized MCP tool is still outstanding.
+
+### T031 chat reconnect, December 2
+
+The headless Chrome check displayed 75% while one of four scenarios was running, applied an AG-UI delta, and displayed Awaiting report. The fixture then interrupted the response stream. Only the next connection supplied the accepted report. The same chat rendered 100% with expandable steps and evidence. This verifies browser recovery against a controlled event stream. The full workflow through the pilot VM remains open.
+
+### Real SWE VM baseline, December 2
+
+The provider initially refused connections. After restarting it on the host, the protected checkout reached the imported source but returned exit 127 for the documented Node test command. Installed the ARM64 Node v22.23.5 binary from the running workflow-worker image into the pilot guest, checking its SHA-256 after copying. The guest has a root-owned /usr/local/bin/node and a /usr/bin/node link on the QA PATH. Both baseline tests passed at revision e7d59b6ba17aebbe24772ef4a922798e808866b8. Through authenticated AG-UI the Compose Engineering bot then called a fixed baseline tool once, ran node --test on that same read-only guest revision, and returned the correct revision and counts. This is an isolated transport and execution check. It does not create a feature candidate or advance the held production workflow. New guests still need their project toolchain provisioned.
+
+### Live pilot feature workflow, December 2
+
+A fresh natural-language request in the Operational pilot advanced through Team Lead and PM to Engineering. The initial Engineering attempt reported that workspace-edit was unavailable. The phase instruction now specifies that workspace-edit is an argument to project_phase_workspace. After rebuilding and type-checking the server, a second fresh run again advanced through Team Lead and PM. Engineering invoked workspace-edit successfully, but its only command listed files. Its final structured result was unconfirmed, no candidate was saved, and the workflow remains uncertain. The effect receipt is held for reconciliation. The host source was not changed.

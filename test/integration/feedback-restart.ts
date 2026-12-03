@@ -15,5 +15,19 @@ const [entry] = await database.unsafe<{ projectId: string; assignmentId: string;
 if (!entry) throw Error('corrected memory was not persisted');
 const guidance = await currentGuidance(module, { id: 'owner', role: 'admin' }, entry.projectId, entry.assignmentId);
 if (!guidance.some(item => item.id === entry.id && item.revision === 3)) throw Error('restarted module did not reload corrected memory');
+if (process.env.LIVE_SWE_QA && process.env.LIVE_WORKFLOW_MODEL) {
+  const swe = await createProductModule(database, '/swe-fixture');
+  if (!swe) throw Error('SWE project module did not restart');
+  const [qa] = await database.unsafe<{ projectId: string; assignmentId: string }>(`
+    select o.project_id as "projectId",o.assignment_id as "assignmentId" from bp_phase_occurrences o
+    join bp_assignments a on a.project_id=o.project_id and a.id=o.assignment_id
+    where o.run_id='live-qa' and o.phase_key='verify' and a.role_key='qa'`);
+  if (!qa) throw Error('Live QA assignment was not restored');
+  const current = await currentGuidance(swe, { id: 'owner', role: 'admin' }, qa.projectId, qa.assignmentId);
+  const correction = current.find(item => item.source?.messageId === 'qa-plan-correction');
+  if (correction?.revision !== 2 || !correction.guidance.includes('Reproduce: ') ||
+      current.some(item => item.source?.messageId === 'qa-plan-style')) throw Error('Restarted QA assignment lost its corrected guidance');
+  console.log('Verified the live QA assignment reloads only its current plan-format preference.');
+}
 await client.close();
 console.log('Verified project feedback is reloaded by a new server process.');

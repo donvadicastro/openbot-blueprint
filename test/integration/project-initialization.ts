@@ -362,7 +362,7 @@ const executor = createPhaseExecutor(serviceModule, async turn => {
   if (turn.agentId !== 'lead' || turn.ownerUserId !== actor.id) throw Error('wrong specialist identity');
   if (turn.projectMcp.grants.length) throw Error('unconfigured MCP access was exposed to the phase');
   const output = JSON.parse(await turn.tools[0].execute({ type: 'service-request', payload: { status: 'ready' } }));
-  return { replyText: JSON.stringify({ status: 'succeeded', outputs: [{ type: 'service-request', revisionId: output.revisionId }], evidence: { confirmed: output.revisionId } }) };
+  return { replyText: ["```json", JSON.stringify({ status: 'succeeded', outputs: [{ type: 'service-request', revisionId: output.revisionId }], evidence: { confirmed: output.revisionId } }), "```"].join("\n") };
 });
 const executorOutcome = await executor.execute(executorRequest);
 const executorReplay = await executor.execute(executorRequest);
@@ -1328,12 +1328,10 @@ if (process.env.LIVE_WORKFLOW_MODEL && process.env.LIVE_SWE_PM) {
   const [run] = await database.unsafe<{ planDigest: string }>('select plan_digest as "planDigest" from bp_workflow_runs where project_id=$1 and id=$2', [sweProject.id,selected.runId]);
   const initial = { installationId: sweProject.installationId, projectId: sweProject.id, runId: selected.runId as string,
     planDigest: run.planDigest, phase: 'clarify', occurrence: 1, operationKey: `${selected.runId}:1` };
-  const lead = createPhaseExecutor(sweModule, async turn => {
-    const saved = JSON.parse(await turn.tools[0].execute({ type: 'request-brief', payload: { objective: requestText } }));
-    return { replyText: JSON.stringify({ status: 'succeeded', outputs: [{ type: 'request-brief', revisionId: saved.revisionId }], evidence: { result: saved.revisionId } }) };
-  });
+  const leadPrompt = await Bun.file('/swe-fixture/prompts/team-lead.md').text();
+  const lead = createPhaseExecutor(sweModule, turn => runLiveWorkflowTurn({ ...turn, systemPrompt: leadPrompt }));
   const advanced = await lead.execute(initial);
-  if (advanced.kind !== 'advance' || advanced.nextPhase !== 'discover') throw Error('Fixture Team Lead did not hand the request to PM.');
+  if (advanced.kind !== 'advance' || advanced.nextPhase !== 'discover') throw Error(`Live Team Lead did not hand the request to PM: ${JSON.stringify(advanced)}`);
   await database.unsafe("update bp_dispatch_intents set state='Dispatched' where project_id=$1 and run_id=$2 and state='Pending'", [sweProject.id,selected.runId]);
   const pmRequest = { ...initial, phase: 'discover', occurrence: 2, operationKey: `${selected.runId}:2` };
   const pmPrompt = await Bun.file('/swe-fixture/prompts/product-manager.md').text();
@@ -1382,8 +1380,7 @@ const qaExecutor = createPhaseExecutor(sweModule, async turn => {
     return JSON.parse(result);
   };
   const plan = await invoke('project_phase_output', { type: 'test-plan', payload: planPayload });
-  for (const scenarioId of ['scenario-one', 'scenario-two']) await invoke('project_qa_progress', { planRevision: plan.revisionId, scenarioId, status: 'queued' });
-  for (const scenarioId of ['scenario-one', 'scenario-two']) await invoke('project_qa_progress', { planRevision: plan.revisionId, scenarioId, status: 'running' });
+  for (const scenarioId of ['scenario-one', 'scenario-two']) await invoke('project_qa_progress', { scenarioId, status: 'running' });
   const execution = await invoke('project_phase_workspace', { tool: 'test-runner', argv: ['true'] });
   const results = [{ id: 'scenario-one', status: 'passed', observed: 'fixture passes', evidence: [execution.evidenceId] },
     { id: 'scenario-two', status: qaMode, observed: `second fixture ${qaMode === 'passed' ? 'passes' : 'fails'}`, evidence: [execution.evidenceId] }];
@@ -1415,6 +1412,18 @@ if (verifiedQa.kind !== 'complete' || qaTurns !== 2 || qaProviderRequests.length
 qaProviderRequests.length = 0;
 if (process.env.LIVE_WORKFLOW_MODEL && process.env.LIVE_SWE_QA) {
   const { runLiveWorkflowTurn } = await import('/app/server/live-workflow-turn.ts');
+  const conversationId = `swe-channel-${sweProject.id}`;
+  for (const messageId of ['qa-plan-style', 'qa-plan-correction']) {
+    await database.unsafe("insert into group_messages values ($1,$2,$3,null,'completed')", [messageId, conversationId, actor.id]);
+  }
+  const preference = await recordGuidance(sweModule, actor, sweProject.id, qaAssignment.id, {
+    guidance: 'Begin every test-plan step with "Check: ".',
+    source: { conversationId, messageId: 'qa-plan-style' },
+  }, 'qa-plan-style');
+  await recordGuidance(sweModule, actor, sweProject.id, qaAssignment.id, {
+    entryId: preference.id, expectedRevision: 1, guidance: 'Begin every test-plan step with "Reproduce: " followed by the concrete step.',
+    source: { conversationId, messageId: 'qa-plan-correction' },
+  }, 'qa-plan-correction');
   await database.unsafe('insert into bp_work_items(project_id,id,native_channel_id,requested_by,request) values($1,$2,$3,$4,$5)', [sweProject.id,'live-qa-item',`swe-channel-${sweProject.id}`,actor.id,'Test both fixture scenarios.']);
   await database.unsafe("insert into bp_workflow_runs(project_id,id,work_item_id,blueprint_key,blueprint_version,workflow_key,plan_digest,plan,current_phase,state,revision) values($1,'live-qa','live-qa-item',$2,$3,'feature-development',$4,$5::text::jsonb,'verify','Running',2)", [sweProject.id,sweProject.blueprintKey,sweProject.blueprintVersion,qaDigest,JSON.stringify(qaPlan)]);
   await database.unsafe("insert into bp_phase_occurrences(project_id,run_id,id,phase_key,occurrence,action_key,assignment_id,operation_key) values($1,'live-qa','live-qa-occurrence','verify',1,'verify',$2,'live-qa:1')", [sweProject.id,qaAssignment.id]);
@@ -1423,6 +1432,10 @@ if (process.env.LIVE_WORKFLOW_MODEL && process.env.LIVE_SWE_QA) {
   const qaPrompt = await Bun.file('/swe-fixture/prompts/qa.md').text();
   const liveQa = await createPhaseExecutor(sweModule, turn => runLiveWorkflowTurn({ ...turn, systemPrompt: qaPrompt })).execute({ ...executorQaRequest, runId: 'live-qa', operationKey: 'live-qa:1' });
   if (liveQa.kind !== 'wait') throw Error(`Live QA did not produce an accepted passing report: ${JSON.stringify(liveQa)}`);
+  const [savedPlan] = await database.unsafe<{ steps: string[] }>(`select jsonb_path_query_array(r.payload, '$.scenarios[*].steps[*]') as steps
+    from bp_qa_scenario_events e join bp_artifact_revisions r on r.project_id=e.project_id and r.id=e.plan_revision
+    where e.project_id=$1 and e.run_id='live-qa' limit 1`, [sweProject.id]);
+  if (!savedPlan?.steps.length || !savedPlan.steps.every(step => step.startsWith('Reproduce: '))) throw Error('Live QA omitted the corrected reporting preference.');
   console.log('Live QA produced an accepted report against simulated protected workspace evidence.');
   qaProviderRequests.length = 0;
 }
@@ -1884,14 +1897,16 @@ const qaRequest = { installationId: sweProject.installationId, projectId: swePro
 const qaClaim = await database.begin(tx => claimPhaseActivity(tx, qaRequest));
 if (qaClaim.status !== 'claimed') throw Error('QA fixture did not claim its phase');
 const savedPlan = await database.begin(tx => savePhaseOutput(tx, qaRequest, 'test-plan', planPayload));
+let prematureExecution = false;
+try { await database.begin(tx => reservePhaseWorkspace(tx, qaRequest, 'test-runner', ['true'])); }
+catch (error: any) { prematureExecution = error.code === 'qa_plan_not_started'; }
+if (!prematureExecution) throw Error('QA reserved a command before starting its scenarios');
 const progressInput = { planRevision: savedPlan.revisionId, scenarioId: 'scenario-one', status: 'queued' as const };
 const queued = await database.begin(tx => recordQaProgress(tx, qaRequest, progressInput));
 const repeatedQueued = await database.begin(tx => recordQaProgress(tx, qaRequest, progressInput));
 if (queued.sequence !== 1 || repeatedQueued.sequence !== 1) throw Error('QA queued progress was not idempotent');
-let incompleteQueueRejected = false;
-try { await database.begin(tx => recordQaProgress(tx, qaRequest, { ...progressInput, status: 'running' })); } catch (error: any) { incompleteQueueRejected = error.code === 'qa_progress_incomplete'; }
-if (!incompleteQueueRejected) throw Error('QA execution started before all planned scenarios were queued');
-await database.begin(tx => recordQaProgress(tx, qaRequest, { ...progressInput, scenarioId: 'scenario-two' }));
+const planQueue = await database.unsafe("select scenario_id from bp_qa_scenario_events where project_id=$1 and run_id=$2 and status='queued' order by scenario_id", [qaRequest.projectId,qaRequest.runId]);
+if (planQueue.map(row => row.scenario_id).join(',') !== 'scenario-one,scenario-two') throw Error('Saving the plan did not queue each scenario exactly once');
 await database.begin(tx => recordQaProgress(tx, qaRequest, { ...progressInput, status: 'running' }));
 let inventedQaEvidenceRejected = false;
 try { await database.begin(tx => recordQaProgress(tx, qaRequest, { ...progressInput, status: 'passed', observed: 'fixture passes', evidenceId: 'missing' })); } catch (error: any) { inventedQaEvidenceRejected = error.code === 'invalid_qa_progress'; }

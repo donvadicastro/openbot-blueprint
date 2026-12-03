@@ -6,8 +6,9 @@ let answered = false;
 let approved = false;
 let recoveryRequested = false;
 let statusCalls = 0;
+let qaConnections = 0;
 const work = { id:'work', request:'Verify the checkout', conversationId:'channel', runs:[{id:'run',state:'Running',canRecover:true,currentPhase:'verify',attempts:[{retryNumber:2,state:'Running',feedbackClarification:true,rejections:[{code:'invalid_action_result'}]}],qaProgress:[{scenarioId:'s1'}], decisions:[{id:'d1',state:'Pending',question:'Continue?',kind:'choice',choices:['verify-only'],deliveryState:null}]}] };
-const event = {type:'STATE_SNAPSHOT',snapshot:{projectId:'project',conversationId:'channel',workItemId:'work',runId:'run',viewId:'qa-view',records:[],qaProgress:[{scenarioId:'s1',status:'passed',phase:'verify',occurrenceId:'occ',attempt:1,total:1,stale:false,updatedAt:'2026-01-01',steps:['Open fixture'],expected:'Fixture passes',observed:'Fixture passes',reason:null,evidenceId:'evidence-1',reportVerdict:'passed'}]}};
+const event = {type:'STATE_SNAPSHOT',snapshot:{projectId:'project',conversationId:'channel',workItemId:'work',runId:'run',viewId:'qa-view',records:[],qaProgress:['s1','s2','s3','s4'].map(scenarioId=>({scenarioId,status:'passed',phase:'verify',occurrenceId:'occ',attempt:1,total:4,stale:false,updatedAt:'2026-01-01',steps:['Open fixture'],expected:'Fixture passes',observed:'Fixture passes',reason:null,evidenceId:'evidence-1',reportVerdict:'passed'}))}};
 const pendingEvent = {...event,snapshot:{...event.snapshot,qaProgress:event.snapshot.qaProgress.map(item=>({...item,reportVerdict:null}))}};
 const pmEvent = {type:'STATE_SNAPSHOT',snapshot:{projectId:'project',conversationId:'channel',workItemId:'work',runId:'run',viewId:'pm-view',records:[{type:'change-brief',revisionId:'brief-1',stale:false,fields:{scope:'Deliver a useful feature',scenarios:[{id:'scenario-one',expected:'It works'}]}}],qaProgress:[]}};
 const releaseEvent = {type:'STATE_SNAPSHOT',snapshot:{projectId:'project',conversationId:'channel',workItemId:'work',runId:'run',viewId:'release-view',records:[{type:'candidate',revisionId:'candidate-1',stale:false,fields:{revision:'candidate-sha'}},{type:'qa-evidence',revisionId:'qa-1',stale:false,fields:{verdict:'passed'}},{type:'release-target',revisionId:'target-1',stale:false,fields:{url:'staging-fixture'}}],qaProgress:[]}};
@@ -20,12 +21,21 @@ window.fetch = async (input, init) => {
   if (path.endsWith('/events') && path.includes('/pm-view/')) return new Response(`data: ${JSON.stringify(pmEvent)}\n\n`,{headers:{'content-type':'text/event-stream'}});
   if (path.endsWith('/events') && path.includes('/release-view/')) return new Response(`data: ${JSON.stringify(approved ? finalReleaseEvent : releaseEvent)}\n\n`,{headers:{'content-type':'text/event-stream'}});
   if (path.endsWith('/events')) {
-    let timer: ReturnType<typeof setTimeout>;
-    const encoder=new TextEncoder();
-    return new Response(new ReadableStream({start(controller) {
-      controller.enqueue(encoder.encode(`data: ${JSON.stringify(pendingEvent)}\n\n`));
-      timer=setTimeout(()=>{controller.enqueue(encoder.encode(`data: ${JSON.stringify({type:'STATE_DELTA',delta:[{op:'replace',path:'',value:event.snapshot}]})}\n\n`)); controller.close();},500);
-    },cancel(){clearTimeout(timer);}}),{headers:{'content-type':'text/event-stream'}});
+    qaConnections++;
+    if (qaConnections === 1) {
+      let timer: ReturnType<typeof setTimeout>;
+      return new Response(new ReadableStream({start(controller) {
+        const initial = {...pendingEvent, snapshot: {...pendingEvent.snapshot, qaProgress: pendingEvent.snapshot.qaProgress.map(item=>item.scenarioId==='s4' ? {...item,status:'running',observed:null,evidenceId:null} : item)}};
+        const progress = {type:'STATE_DELTA',delta:[{op:'replace',path:'',value:pendingEvent.snapshot}]};
+        const encoder=new TextEncoder();
+        controller.enqueue(encoder.encode(`data: ${JSON.stringify(initial)}\n\n`));
+        timer=setTimeout(()=>{
+          controller.enqueue(encoder.encode(`data: ${JSON.stringify(progress)}\n\n`));
+          timer=setTimeout(()=>controller.error(new Error('Fixture connection interrupted')),500);
+        },500);
+      },cancel(){clearTimeout(timer);}}),{headers:{'content-type':'text/event-stream'}});
+    }
+    return new Response(`data: ${JSON.stringify(event)}\n\n`,{headers:{'content-type':'text/event-stream'}});
   }
   if (path.endsWith('/status')) return Response.json({state: ++statusCalls === 1 ? 'running' : 'uncertain'});
   if (path.endsWith('/reconcile') && init?.method==='POST') { recoveryRequested=true; return Response.json({accepted:true}); }
@@ -37,6 +47,7 @@ createRoot(document.getElementById('root')!).render(<QueryClientProvider client=
 const deadline=Date.now()+10000;
 let verifiedQa=false;
 let sawAwaiting=false;
+let sawRunningScenario=false;
 let sawReleaseEvidence=false;
 let sawRecovery=false;
 let sawHeld=false;
@@ -56,12 +67,13 @@ const interval=setInterval(()=>{
   const decision=[...document.querySelectorAll('button')].find(b=>b.textContent==='verify-only') as HTMLButtonElement | undefined;
   if(decision && !answered) decision.click();
   const text=document.body.textContent ?? '';
+  if(text.includes('In progress · 3 of 4 scenarios passed (75%)')) sawRunningScenario=true;
   if(text.includes('Awaiting report')) sawAwaiting=true;
   if(text.includes('The workflow is waiting for its previous action to be checked.')) sawHeld=true;
   if(text.includes('Recovery requested.')) sawRecovery=true;
   if(text.includes('specialist result was rejected')) sawRejection=true;
   if(text.includes('Waiting for feedback clarification.')) sawFeedback=true;
-  if(answered && text.includes('QA Specialist') && text.includes('Passed · 1 of 1 scenarios passed') && text.includes('Open fixture') && text.includes('Evidence: evidence-1')) {
+  if(answered && text.includes('QA Specialist') && text.includes('Passed · 4 of 4 scenarios passed (100%)') && text.includes('Open fixture') && text.includes('Evidence: evidence-1')) {
     verifiedQa=true;
     const selector=document.querySelector('select') as HTMLSelectElement | null;
     if(selector && selector.value!=='pm-view') { selector.value='pm-view'; selector.dispatchEvent(new Event('change',{bubbles:true})); }
@@ -72,7 +84,7 @@ const interval=setInterval(()=>{
   if(text.includes('Release evidence') && summaries.includes('candidate') && summaries.includes('qa-evidence') && summaries.includes('release-target') && text.includes('candidate-sha') && text.includes('staging-fixture')) sawReleaseEvidence=true;
   const approve=[...document.querySelectorAll('button')].find(b=>b.textContent==='approve') as HTMLButtonElement | undefined;
   if(approve && sawReleaseEvidence && sawRecovery && !approved) approve.click();
-  if(sawAwaiting && verifiedQa && sawReleaseEvidence && approved && recoveryRequested && sawRecovery && sawHeld && sawRunningWithoutRecovery && sawRejection && sawFeedback && !text.includes('specialist result was rejected') && !text.includes('Waiting for feedback clarification.') && text.includes('Attempt 2') && text.includes('Verified release to staging-fixture.') && text.includes('Product Manager') && text.includes('Deliver a useful feature') && text.includes('scenario-one') && text.includes('It works')) {
+  if(qaConnections >= 2 && sawRunningScenario && sawAwaiting && verifiedQa && sawReleaseEvidence && approved && recoveryRequested && sawRecovery && sawHeld && sawRunningWithoutRecovery && sawRejection && sawFeedback && !text.includes('specialist result was rejected') && !text.includes('Waiting for feedback clarification.') && text.includes('Attempt 2') && text.includes('Verified release to staging-fixture.') && text.includes('Product Manager') && text.includes('Deliver a useful feature') && text.includes('scenario-one') && text.includes('It works')) {
     document.body.dataset.testResult='PASS'; clearInterval(interval);
   } else if(Date.now()>deadline) { document.body.dataset.testResult='FAIL'; clearInterval(interval); }
 },100);

@@ -11,7 +11,7 @@ export async function runLiveWorkflowTurn(input: any) {
   }, required: ['tool'], additionalProperties: false } : kind === 'qa-progress' ? { type: 'object', properties: {
     planRevision: { type: 'string' }, scenarioId: { type: 'string' }, status: { type: 'string' }, observed: { type: 'string' },
     reason: { type: 'string' }, evidenceId: { type: 'string' },
-  }, required: ['planRevision','scenarioId','status'], additionalProperties: false } : { type: 'object', properties: {
+  }, required: ['scenarioId','status'], additionalProperties: false } : { type: 'object', properties: {
     type: { type: 'string' }, payload: { type: 'object', additionalProperties: true },
   }, required: ['type','payload'], additionalProperties: false };
   const resolver = createActorAgentResolver({

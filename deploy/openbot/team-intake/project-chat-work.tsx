@@ -52,7 +52,7 @@ export function ProjectChatWork({ projectId, conversationId }: { projectId: stri
         </select>
       </label>}
       {visible && !detail.isError && detail.data?.conversationId === conversationId && detail.data.runs.map(run => <div key={run.id} className="space-y-2 rounded border p-2">
-        <p>Phase {run.currentPhase} · {run.state}</p>
+        <p>Phase {run.currentPhase}{run.canRecover ? null : ` · ${run.state}`}</p>
         {run.attempts.at(-1) && <p>Attempt {run.attempts.at(-1)?.retryNumber ?? 1} · {run.attempts.at(-1)?.state}</p>}
         {run.attempts.at(-1)?.reason && <p>{run.attempts.at(-1)?.reason}</p>}
         {run.state === 'Running' && run.attempts.at(-1)?.feedbackClarification && <p role="status">Waiting for feedback clarification. Clarify the conflicting feedback with the specialist to continue.</p>}
@@ -79,7 +79,7 @@ function WorkflowStatus({ projectId, workItemId, runId }: { projectId: string; w
   if (status.data?.state === 'uncertain') return <div><p role="status">{workflowStatusMessage(status.data.reasonCode)}</p><RecoveryButton projectId={projectId} workItemId={workItemId} runId={runId} /></div>;
   if (status.data?.state === 'blocked') return <p role="status">The workflow is blocked. Review the work details for available information.</p>;
   if (status.isError) return <div><p>Workflow status is unavailable.</p><RecoveryButton projectId={projectId} workItemId={workItemId} runId={runId} /></div>;
-  return null;
+  return <p role="status">{status.data ? `Workflow status · ${status.data.state}` : 'Checking workflow status…'}</p>;
 }
 
 function RecoveryButton({ projectId, workItemId, runId }: { projectId: string; workItemId: string; runId: string }) {

@@ -40,6 +40,12 @@ export async function reservePhaseWorkspace(tx: ProductQuery, request: PhaseRequ
   const agent = phase.definition.agents.find(item => item.id === phase.botId);
   if (!agent?.tools.includes(tool) || phase.action.approvalRequired) throw new ProductError(403, 'tool_denied', 'This phase cannot use that workspace tool.');
   const qaRevision = await resolveQaCandidate(tx, request, phase, tool);
+  if (qaRevision) {
+    const [started] = await tx.unsafe(`select 1 from bp_qa_scenario_events
+      where project_id=$1 and run_id=$2 and occurrence_id=$3 and attempt=$4 and status='running' limit 1`,
+    [request.projectId,request.runId,phase.occurrenceId,phase.attempt]);
+    if (!started) throw new ProductError(409, 'qa_plan_not_started', 'Save the test plan and mark the scenarios to execute as running before using the test runner.');
+  }
   await tx.unsafe(`insert into bp_phase_workspace_grants(project_id,run_id,occurrence_id,tool_key) values($1,$2,$3,$4) on conflict do nothing`, [request.projectId,request.runId,phase.occurrenceId,tool]);
   const [grant] = await tx.unsafe<{ tool: string }>('select tool_key as tool from bp_phase_workspace_grants where project_id=$1 and run_id=$2 and occurrence_id=$3 for share', [request.projectId,request.runId,phase.occurrenceId]);
   if (!grant || grant.tool !== tool) throw new ProductError(409, 'workspace_tool_conflict', 'The phase is bound to a different workspace tool.');

@@ -1,3 +1,4 @@
+import { parseSpecialistJson } from "./specialist-json.js";
 import type { ReadinessProbe } from "./readiness.js";
 
 /** Run the assigned native bot as the authenticated project manager. */
@@ -32,9 +33,7 @@ export function createNativeReadinessProbe(
     });
     let value: unknown;
     if (typeof replyText !== "string" || replyText.length > 64000) throw new Error("Bot returned invalid readiness JSON.");
-    const trimmed = replyText.trim();
-    const fenced = /^```(?:json)?[ \t]*\r?\n([\s\S]*?)\r?\n```$/i.exec(trimmed);
-    try { value = JSON.parse(fenced ? fenced[1] : trimmed); } catch { throw new Error("Bot returned invalid readiness JSON."); }
+    try { value = parseSpecialistJson(replyText); } catch { throw new Error("Bot returned invalid readiness JSON."); }
     if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("Bot returned invalid readiness report.");
     const report = value as Record<string, unknown>;
     if (typeof report.ready !== "boolean" || !Array.isArray(report.checks) ||

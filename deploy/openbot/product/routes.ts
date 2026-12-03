@@ -15,6 +15,12 @@ import { answerWorkflowDecision } from "./workflow-decision.js";
 import { streamSSE } from "hono/streaming";
 import { chatStateEvent, readChatProjection } from "./chat-events.js";
 
+function disableRequestTimeout(env: unknown, request: Request) {
+  if (!env || typeof env !== "object" || !("server" in env)) return;
+  const server = env.server;
+  if (server && typeof server === "object" && "timeout" in server && typeof server.timeout === "function") server.timeout(request, 0);
+}
+
 export function createProductRoutes(module: ProductModule, requireUser: MiddlewareHandler<{ Variables: AppVariables }>, channels: ChannelStore) {
   const projects = projectOperations(module, async ({ actor, projectId, assignmentId, nativeBotId }) => {
     await channels.create(actor, [nativeBotId], async (transaction, channel) => {
@@ -22,7 +28,7 @@ export function createProductRoutes(module: ProductModule, requireUser: Middlewa
     });
   });
   const readiness = readinessOperations(module, channels.productReadiness);
-  const routes = new Hono<{ Variables: AppVariables; Bindings: { server?: { timeout(request: Request, seconds: number): void } } }>();
+  const routes = new Hono<{ Variables: AppVariables }>();
   routes.use("*", requireUser);
   routes.onError((error, context) => {
     if (error instanceof ProductError) return context.json({ error: error.message, code: error.code }, error.status);
@@ -89,7 +95,7 @@ export function createProductRoutes(module: ProductModule, requireUser: Middlewa
     }
     try {
       // VM startup and five sequential specialist turns can exceed the HTTP idle timeout.
-      context.env?.server?.timeout(context.req.raw, 0);
+      disableRequestTimeout(context.env, context.req.raw);
       const project = await projects.initialize(context.var.actor, context.req.param("id"), body.artifacts);
       return context.json({ project, readiness: await readiness.refresh(context.var.actor, context.req.param("id")) });
     } catch (error) {
@@ -107,7 +113,7 @@ export function createProductRoutes(module: ProductModule, requireUser: Middlewa
   });
   routes.get("/:id/readiness", async context => context.json(await readiness.inspect(context.var.actor, context.req.param("id"))));
   routes.post("/:id/readiness", async context => {
-    context.env?.server?.timeout(context.req.raw, 0);
+    disableRequestTimeout(context.env, context.req.raw);
     return context.json(await readiness.refresh(context.var.actor, context.req.param("id")));
   });
   routes.post("/:id/archive", async context => context.json({ project: await archiveProject(module, context.var.actor, context.req.param("id")) }));

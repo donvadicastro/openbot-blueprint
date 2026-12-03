@@ -245,7 +245,7 @@ The SWE feature workflow uses the following responsibilities and records. Releas
 
 ### Measurable Outcomes
 
-- **SC-001**: At least 4 of 5 pilot owners provision a SWE product from an accessible folder, submit its initialization inputs, and locate the per-bot readiness results within 5 minutes without assistance.
+- **SC-001**: A SWE pilot initialized from an accessible source folder reaches Operational with its project VM Ready and all required specialists reporting Ready.
 - **SC-002**: In a pilot scenario, a product recommendation reaches the PM and a separate change request reaches engineering and QA. Each ends with a visible outcome and supporting evidence.
 - **SC-003**: A staging trial completes one approved release and blocks every tested attempt with a missing runbook, missing target, failed QA, missing approval, or changed candidate.
 - **SC-004**: Run two SWE projects concurrently in one installation with distinct VMs. Verify that repeated provisioning for the SWE blueprint leaves exactly one SWE app. Run a distinct blueprint installation on the same host and verify it remains reachable with its data intact when the SWE app restarts or stops. Verify that all tested unauthorized cross-project and cross-installation access attempts are denied.

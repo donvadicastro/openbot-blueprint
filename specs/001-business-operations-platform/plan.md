@@ -15,7 +15,7 @@ Use one OpenBot installation per blueprint identity and allow multiple projects 
 | Storage | PostgreSQL for projects, blueprints, records, memory, and work history. Separate VM disks for source and build state. Existing artifact storage for logs and results with project checks on access. |
 | Platform | Compose on macOS or Linux with a reachable Lima provider on the host. Probe each supported host combination before declaring it supported. |
 | Testing | Existing Node tests, blueprint contract fixtures, pinned OpenBot integration tests, and the pilot checks in [quickstart.md](quickstart.md). |
-| Pilot targets | Two concurrent SWE projects with separate VMs and a distinct blueprint installation on the same host. Four of five owners complete the SC-001 setup flow within five minutes. Record image downloads separately and run the timed scenario on a prepared deployment. |
+| Pilot targets | Two concurrent SWE projects with separate VMs and a distinct blueprint installation on the same host. An initialized SWE pilot reaches Operational with its VM and all required specialists Ready. |
 | Constraints | Local source-folder intake, disposable staging target, explicit permissions and release approvals, one installation per blueprint identity, and minimal custom code under DC-001 through DC-006. |
 
 ## Constitution Check
