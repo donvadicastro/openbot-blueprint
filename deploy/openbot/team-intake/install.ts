@@ -561,8 +561,8 @@ if (workflowEnabled && products) {
       get acquireLearnedSkills() { return copilotRuntime.learning?.acquire; },
     });
     const outputParameters = z.strictObject({ type: z.string().min(1).max(200), payload: z.record(z.string(), z.unknown()) });
-    const workspaceParameters = z.strictObject({ tool: z.enum(["workspace-edit", "test-runner"]), argv: z.array(z.string().max(8192)).min(1).max(128) });
-    const reconcileParameters = z.strictObject({ tool: z.enum(["workspace-edit", "test-runner"]) });
+    const workspaceParameters = z.strictObject({ step: z.number().int().positive().optional(), tool: z.enum(["workspace-edit", "test-runner"]), argv: z.array(z.string().max(8192)).min(1).max(128) });
+    const reconcileParameters = z.strictObject({ step: z.number().int().positive().optional(), tool: z.enum(["workspace-edit", "test-runner"]) });
     const qaProgressParameters = z.strictObject({ planRevision: z.string().min(1).max(200).optional(), scenarioId: z.string().min(1).max(200), status: z.enum(["queued", "running", "passed", "failed", "blocked", "not-run"]), observed: z.string().min(1).max(4000).optional(), reason: z.string().min(1).max(4000).optional(), evidenceId: z.string().min(1).max(200).optional() });
     return createTurnRunner({
       admission: serverTurnAdmission, intelligence: routineIntelligence, runner: routineAgentRunner,

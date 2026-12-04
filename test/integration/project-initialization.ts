@@ -400,6 +400,21 @@ async function createRetryFixture(key: string) {
   return { installationId: retryWorkflowProject.installationId, projectId: retryWorkflowProject.id, runId: selected.runId as string,
     planDigest: run.planDigest, phase: 'clarify', occurrence: 1, operationKey: `${selected.runId}:1` };
 }
+const rejectedRequest = await createRetryFixture('rejected-retry');
+const rejectedExecutor = createPhaseExecutor(serviceModule, async () => ({ replyText: '{"status":"succeeded"}' }));
+if ((await rejectedExecutor.execute(rejectedRequest)).kind !== 'uncertain') throw Error('Malformed handoff was accepted');
+const rejectedRecovery = await rejectedExecutor.reconcile(rejectedRequest);
+if (rejectedRecovery.kind !== 'advance' || rejectedRecovery.nextPhase !== rejectedRequest.phase ||
+    JSON.stringify(await rejectedExecutor.reconcile(rejectedRequest)) !== JSON.stringify(rejectedRecovery))
+  throw Error('Explicit reconciliation did not schedule exactly one retry of the rejected phase');
+const rejectedWithOutput = await createRetryFixture('rejected-with-output');
+const savedOutputExecutor = createPhaseExecutor(serviceModule, async turn => {
+  await turn.tools[0].execute({ type: 'service-request', payload: { status: 'ready' } });
+  return { replyText: '{"status":"succeeded"}' };
+});
+if ((await savedOutputExecutor.execute(rejectedWithOutput)).kind !== 'uncertain' ||
+    (await savedOutputExecutor.reconcile(rejectedWithOutput)).kind !== 'uncertain')
+  throw Error('Malformed handoff with a saved output was retried');
 const retryRequest = await createRetryFixture('safe-retry');
 let retryTurns = 0;
 const retryExecutor = createPhaseExecutor(serviceModule, async turn => {
@@ -657,13 +672,25 @@ process.env.WORKSPACE_PROVIDER_URL = `http://127.0.0.1:${executorProvider.port}`
 const workspaceExecutor = createPhaseExecutor(serviceModule, async turn => {
   workspaceTurns++;
   const command = turn.tools.find(tool => tool.name === 'project_phase_workspace');
-  if (!command || !JSON.parse(await command.execute({ tool: 'test-runner', argv: ['true'] })).evidenceId) throw Error('workspace evidence was not available to the specialist');
+  if (!command) throw Error('missing workspace command');
+  const first = { tool: 'workspace-edit', argv: ['ls'], step: 1 };
+  const second = { tool: 'workspace-edit', argv: ['git', 'status'], step: 2 };
+  if (!(await command.execute(second)).startsWith('Refused')) throw Error('accepted out-of-order step');
+  if (!(await command.execute({ ...first, argv: ['vi', 'sample.js'] })).includes('noninteractive'))
+    throw Error('interactive editor consumed a headless workspace step');
+  const inspection = JSON.parse(await command.execute(first));
+  if (!(await command.execute({ ...first, argv: ['false'] })).startsWith('Refused')) throw Error('accepted changed step');
+  const edit = JSON.parse(await command.execute(second));
+  const reconcile = turn.tools.find(tool => tool.name === 'project_phase_reconcile')!;
+  const replay = JSON.parse(await reconcile.execute({ tool: 'workspace-edit', step: 2 }));
+  if (!inspection.evidenceId || !edit.evidenceId || inspection.evidenceId === edit.evidenceId || replay.evidenceId !== edit.evidenceId)
+    throw Error('multi-step workspace evidence was not stable and distinct');
   const output = JSON.parse(await turn.tools[0].execute({ type: 'service-request', payload: { status: 'ready' } }));
   return { replyText: JSON.stringify({ status: 'succeeded', outputs: [{ type: 'service-request', revisionId: output.revisionId }], evidence: { confirmed: output.revisionId } }) };
 });
 const workspaceOutcome = await workspaceExecutor.execute(workspaceRequest);
 const workspaceReplay = await workspaceExecutor.execute(workspaceRequest);
-if (workspaceOutcome.kind !== 'advance' || JSON.stringify(workspaceOutcome) !== JSON.stringify(workspaceReplay) || workspaceTurns !== 1 || workspaceEffects !== 1) throw Error('workspace specialist was not executed exactly once');
+if (workspaceOutcome.kind !== 'advance' || JSON.stringify(workspaceOutcome) !== JSON.stringify(workspaceReplay) || workspaceTurns !== 1 || workspaceEffects !== 2) throw Error('workspace specialist was not executed exactly once');
 const uncertainWorkspaceSelection = await saveWorkflowSelection(serviceModule, actor, chainProject.id, { ...selection, channelId: `channel-${chainProject.id}` }, 'uncertain-workspace-work', schema);
 await database.unsafe("update bp_workflow_runs set state='Running',revision=revision+1 where project_id=$1 and id=$2", [chainProject.id, uncertainWorkspaceSelection.runId]);
 await database.unsafe("update bp_dispatch_intents set state='Dispatched' where project_id=$1 and run_id=$2", [chainProject.id, uncertainWorkspaceSelection.runId]);
@@ -677,7 +704,7 @@ const uncertainWorkspaceExecutor = createPhaseExecutor(serviceModule, async turn
 });
 const uncertainWorkspaceOutcome = await uncertainWorkspaceExecutor.execute(uncertainWorkspaceRequest);
 const [reservedCommand] = await database.unsafe<{ count: number }>('select count(*)::int as count from bp_phase_workspace_commands where project_id=$1 and run_id=$2', [chainProject.id,uncertainWorkspaceSelection.runId]);
-if (uncertainWorkspaceOutcome.kind !== 'uncertain' || reservedCommand.count !== 1 || workspaceEffects !== 2 ||
+if (uncertainWorkspaceOutcome.kind !== 'uncertain' || reservedCommand.count !== 1 || workspaceEffects !== 3 ||
     (await database.unsafe('select 1 from bp_phase_clarifications where project_id=$1 and run_id=$2', [chainProject.id,uncertainWorkspaceSelection.runId])).length) throw Error('uncertain workspace operation was allowed to become a repeatable clarification');
 failWorkspaceResponse = false;
 executorProvider.stop();
@@ -1710,6 +1737,9 @@ let recoveryStatusMode = 'valid';
 const recoveryEngine = Bun.serve({ port: 0, async fetch(request) {
   const body = await request.json() as any;
   if (body.run.projectId !== sweProject.id || body.run.runId !== approvalFixture.runId) return new Response(null, { status: 400 });
+  if (new URL(request.url).pathname === '/status' && recoveryStatusMode === 'shape') {
+    return Response.json({ snapshot: { state: 'uncertain', reason: 'A bounded structured action result is required.' } });
+  }
   if (new URL(request.url).pathname === '/status') return recoveryStatusMode === 'invalid' ? Response.json({ snapshot: { state: 'invented', reason: 'private detail' } }) : recoveryStatusMode === 'failed' ? new Response(null, { status: 503 }) : recoveryStatusMode === 'known' ? Response.json({ snapshot: { state: 'uncertain', reason: 'The specialist returned an invalid result.' } }) : recoveryStatusMode === 'release-target' ? Response.json({ snapshot: { state: 'uncertain', reason: 'The disposable staging target is not configured.' } }) : recoveryStatusMode === 'release-rejected' ? Response.json({ snapshot: { state: 'blocked', reason: 'The release was rejected by the approver.' } }) : recoveryStatusMode === 'retries' ? Response.json({ snapshot: { state: 'blocked', reason: 'The specialist failed after 2 attempts.' } }) : recoveryStatusMode === 'model-blocked' ? Response.json({ snapshot: { state: 'blocked', reason: 'The specialist returned an invalid result.' } }) : recoveryStatusMode === 'prototype' ? Response.json({ snapshot: { state: 'uncertain', reason: '__proto__' } }) : Response.json({ snapshot: { state: 'uncertain', reason: 'private detail' } });
   if (new URL(request.url).pathname !== '/reconcile') return new Response(null, { status: 404 });
   recoveryCalls++; return Response.json({ accepted: true });
@@ -1721,6 +1751,9 @@ if (JSON.stringify(visibleEngineState) !== JSON.stringify({state:'uncertain'})) 
 const statusRoutes = createProductRoutes(sweModule, async (context: any, next: any) => { context.set('actor', actor); await next(); }, {} as any);
 const statusResponse = await statusRoutes.request(`/${sweProject.id}/work-items/${approvalFixture.itemId}/runs/${approvalFixture.runId}/status`);
 if (!statusResponse.ok || JSON.stringify(await statusResponse.json()) !== JSON.stringify({state:'uncertain'})) throw Error('Workflow status route did not return its filtered state');
+recoveryStatusMode = 'shape';
+const invalidShapeStatus = await readWorkflowEngineState(sweModule, actor, sweProject.id, approvalFixture.itemId, approvalFixture.runId);
+if (invalidShapeStatus.reasonCode !== 'specialist-result-shape') throw Error('Malformed specialist handoff lost its reason in project chat');
 recoveryStatusMode = 'known';
 const knownStatus = await readWorkflowEngineState(sweModule, actor, sweProject.id, approvalFixture.itemId, approvalFixture.runId);
 if (JSON.stringify(knownStatus) !== JSON.stringify({state:'uncertain',reasonCode:'specialist-result-invalid'})) throw Error('A recognized safe blocker was not categorized');

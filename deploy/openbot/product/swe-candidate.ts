@@ -14,7 +14,9 @@ export async function requireCandidateProvenance(tx: ProductQuery, request: Phas
   const source = phase.inputRevisions.find(input => input.type === 'source-code');
   const [vm] = await tx.unsafe<{ sourceRevision: string | null }>('select source_revision as "sourceRevision" from bp_project_vms where project_id=$1 and state=\'Ready\' for share', [request.projectId]);
   const [evidence] = await tx.unsafe<{ exitCode: number }>(`select exit_code as "exitCode" from bp_phase_workspace_evidence
-    where project_id=$1 and run_id=$2 and occurrence_id=$3 and tool_key='workspace-edit' for share`,
+    where project_id=$1 and run_id=$2 and occurrence_id=$3 and tool_key='workspace-edit'
+      and step=(select max(step) from bp_phase_workspace_commands where project_id=$1 and run_id=$2 and occurrence_id=$3)
+    for share`,
   [request.projectId, request.runId, phase.occurrenceId]);
   if (!brief || !source || !vm?.sourceRevision || candidate.briefRevision !== brief.revisionId ||
       candidate.sourceRevision !== vm.sourceRevision || typeof candidate.revision !== 'string' ||

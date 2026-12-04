@@ -6,6 +6,7 @@ const workflowStatusReasons = new Map([
   ['This phase has not started; the candidate, passing QA evidence or release inputs need attention.', 'release-inputs-unavailable'],
   ['This phase has not started; its protected QA candidate or workspace is unavailable.', 'protected-workspace-unavailable'],
   ['The specialist turn did not return a confirmed structured result.', 'specialist-result-unconfirmed'],
+  ['A bounded structured action result is required.', 'specialist-result-shape'],
   ['The specialist returned an invalid result.', 'specialist-result-invalid'],
   ['The specialist result has not been confirmed.', 'specialist-result-unconfirmed'],
   ['The specialist turn was already started and must be reconciled.', 'specialist-result-unconfirmed'],

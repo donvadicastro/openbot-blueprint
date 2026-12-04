@@ -46,3 +46,20 @@ test('protected address discovery combines current host interfaces with explicit
   assert.throws(() => discoverProtectedAddresses(['8.8.8.8'], { lo: [{address:'127.0.0.1',family:'IPv4'}], en0: [{address:'8.8.4.4',family:'unexpected'}] }));
   assert.throws(() => discoverProtectedAddresses(['8.8.8.8'], { lo: [{address:'127.0.0.1',family:'IPv4'}], en0: [{address:'bad',family:'IPv6'}] }));
 });
+
+test('workspace egress runtime config stays disabled by default and fails closed without external addresses', async () => {
+  const { workspaceEgressFromEnv } = await import('../dist/deploy/workspace-provider/egress-runtime.js');
+  assert.equal(workspaceEgressFromEnv({}), undefined);
+  assert.equal(workspaceEgressFromEnv({ WORKSPACE_EGRESS_POLICY: JSON.stringify({ destinations: [] }) }), undefined);
+  assert.throws(() => workspaceEgressFromEnv({ WORKSPACE_EGRESS_POLICY: JSON.stringify({ destinations: [{ hostname: 'registry.example.org', port: 443 }] }) }));
+  assert.throws(() => workspaceEgressFromEnv({
+    WORKSPACE_EGRESS_POLICY: JSON.stringify({ destinations: [{ hostname: 'registry.example.org', port: 443 }] }),
+    WORKSPACE_EGRESS_EXTERNAL_ADDRESSES: '127.0.0.1',
+  }));
+  const parsed = workspaceEgressFromEnv({
+    WORKSPACE_EGRESS_POLICY: JSON.stringify({ destinations: [{ hostname: 'registry.example.org', port: 443 }] }),
+    WORKSPACE_EGRESS_EXTERNAL_ADDRESSES: '8.8.4.4',
+  });
+  assert.deepEqual(parsed?.policy.destinations, [{ hostname: 'registry.example.org', port: 443 }]);
+  assert.deepEqual(parsed?.externalAddresses, ['8.8.4.4']);
+});

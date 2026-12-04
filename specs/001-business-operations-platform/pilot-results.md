@@ -195,3 +195,11 @@ The provider initially refused connections. After restarting it on the host, the
 ### Live pilot feature workflow, December 2
 
 A fresh natural-language request in the Operational pilot advanced through Team Lead and PM to Engineering. The initial Engineering attempt reported that workspace-edit was unavailable. The phase instruction now specifies that workspace-edit is an argument to project_phase_workspace. After rebuilding and type-checking the server, a second fresh run again advanced through Team Lead and PM. Engineering invoked workspace-edit successfully, but its only command listed files. Its final structured result was unconfirmed, no candidate was saved, and the workflow remains uncertain. The effect receipt is held for reconciliation. The host source was not changed.
+
+### December 3 Engineering recovery in the pilot
+
+The Team Lead initially described an implementation without creating a run. A follow-up explicitly requesting a saved workflow created run `afce68aa-e0f9-4e31-bcca-d4509557e1c5` for the four greeting scenarios. The VM provider initially refused the connection. Restarting it restored isolated workspace access and the pending dispatch proceeded. Team Lead and PM completed. PM's saved brief named all four scenarios but omitted the exact example strings from the owner message.
+
+Engineering occurrence 3 returned an invalid structured handoff before reserving a command or saving an output. The public status route identified the malformed handoff. Reconciliation through the project API recorded the failed attempt and scheduled occurrence 4 against the same inputs. The loaded model was Qwen Coder with an 8,192-token context. The second Engineering turn recorded 15 VM command receipts. Step 10 opened an interactive editor and required termination. Step 15 passed the two baseline tests. The final workspace was clean at the imported revision `e7d59b6ba17aebbe24772ef4a922798e808866b8`. Temporal held the turn because it had already performed workspace actions. Engineering produced no verified feature commit, and QA did not start.
+
+Regression coverage checks ordered workspace steps, immutable command binding, reconciliation of a rejected turn with no effects, refusal to retry a turn with saved output, and rejection of direct interactive editor launches before binding the command. T048 remains open.

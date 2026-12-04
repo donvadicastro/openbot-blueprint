@@ -5,9 +5,9 @@ import { Observable } from 'rxjs';
 /** Live model with the production actor resolver and turn runner, scoped to phase tools. */
 export async function runLiveWorkflowTurn(input: any) {
   const phaseSchema = (kind: string) => kind === 'workspace' ? { type: 'object', properties: {
-    tool: { type: 'string', enum: ['workspace-edit','test-runner'] }, argv: { type: 'array', items: { type: 'string' } },
+    step: { type: 'integer', minimum: 1 }, tool: { type: 'string', enum: ['workspace-edit','test-runner'] }, argv: { type: 'array', items: { type: 'string' } },
   }, required: ['tool','argv'], additionalProperties: false } : kind === 'reconcile' ? { type: 'object', properties: {
-    tool: { type: 'string', enum: ['workspace-edit','test-runner'] },
+    step: { type: 'integer', minimum: 1 }, tool: { type: 'string', enum: ['workspace-edit','test-runner'] },
   }, required: ['tool'], additionalProperties: false } : kind === 'qa-progress' ? { type: 'object', properties: {
     planRevision: { type: 'string' }, scenarioId: { type: 'string' }, status: { type: 'string' }, observed: { type: 'string' },
     reason: { type: 'string' }, evidenceId: { type: 'string' },

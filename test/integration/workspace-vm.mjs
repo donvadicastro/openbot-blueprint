@@ -1,8 +1,9 @@
-import { mkdtemp, mkdir, writeFile, rm } from 'node:fs/promises';
+import { mkdtemp, mkdir, writeFile, rm, readFile } from 'node:fs/promises';
 import { execFile } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import { createServer as createHttpsServer, request as httpsRequest } from 'node:https';
 import { promisify } from 'node:util';
 import { join } from 'node:path';
-import { readFile } from 'node:fs/promises';
 import { LimaWorkspaceProvider } from '../../dist/deploy/workspace-provider/lima.js';
 import { prepareDependencyAuthority } from '../../dist/deploy/workspace-provider/dependency-authority.js';
 
@@ -38,6 +39,64 @@ openssl verify -CAfile /etc/ssl/certs/ca-certificates.crt /usr/local/share/ca-ce
 `]);
     if (trust.status !== 'completed' || trust.exitCode !== 0) throw new Error('Guest dependency trust was not protected or usable.');
     console.log('Installed only the public dependency CA in the disposable guest; project commands cannot alter it.');
+  }
+  if (process.env.OPENBOT_TEST_DEPENDENCY_EGRESS === '1') {
+    const upstreamDir = join(root, 'upstream-authority');
+    const upstreamPolicy = { destinations: [{ hostname: 'packages.example.org', port: 443 }] };
+    const upstreamAuthority = await prepareDependencyAuthority(upstreamDir, upstreamPolicy);
+    const leafDir = join(upstreamDir, 'leaves', createHash('sha256').update('packages.example.org').digest('hex'));
+    const upstream = createHttpsServer({
+      key: await readFile(join(leafDir, 'leaf.key')),
+      cert: await readFile(join(leafDir, 'leaf.crt')),
+    }, (_req, res) => res.end('package fixture'));
+    const upstreamPort = await new Promise(resolve => upstream.listen(0, '127.0.0.1', () => resolve(upstream.address().port)));
+    const egressProvider = new LimaWorkspaceProvider(binary, process.env.LIMA_HOME, {
+      policy: upstreamPolicy,
+      externalAddresses: ['8.8.4.4'],
+      lookup: async hostname => [{ address: hostname === 'packages.example.org' ? '8.8.8.8' : '1.1.1.1', family: 4 }],
+      requestUpstream: (options, callback) => httpsRequest({
+        hostname: '127.0.0.1', port: upstreamPort, servername: options.servername,
+        rejectUnauthorized: true, ca: upstreamAuthority.caCertificate,
+        method: options.method, path: options.path, headers: options.headers, agent: false,
+      }, callback),
+    });
+    try {
+      const allowed = await egressProvider.runAction(id, 'egress-allowed', ['sh', '-c', `
+set -eu
+body=$(curl -fsS https://packages.example.org/package)
+test "$body" = "package fixture"
+if curl -sS --max-time 5 https://unapproved.example.org/package >/dev/null 2>&1; then exit 1; fi
+if curl -sS --max-time 5 https://127.0.0.1:4511/ >/dev/null 2>&1; then exit 1; fi
+python3 -c 'import errno,socket
+for target in [("192.0.2.1", 9), ("10.0.0.1", 443)]:
+    s=socket.socket(); s.settimeout(2)
+    assert s.connect_ex(target) == errno.ENETUNREACH
+    s.close()'
+printf EGRESS_OK
+`]);
+      if (allowed.status !== 'completed' || allowed.exitCode !== 0 || allowed.stdout !== 'EGRESS_OK') {
+        throw new Error(`Authorized guest dependency egress check failed: ${JSON.stringify(allowed)}`);
+      }
+      const defaultDenied = await provider.runAction(id, 'egress-default-denied', ['sh', '-c', `
+if curl -sS --max-time 3 https://packages.example.org/package >/dev/null 2>&1; then exit 1; fi
+printf DEFAULT_DENY_OK
+`]);
+      if (defaultDenied.status !== 'completed' || defaultDenied.exitCode !== 0 || defaultDenied.stdout !== 'DEFAULT_DENY_OK') {
+        throw new Error(`Default-deny workspace check failed: ${JSON.stringify(defaultDenied)}`);
+      }
+      const qaSeed = await provider.runAction(id, 'egress-qa-seed', ['sh', '-c', 'git init -q && git config user.email fixture@example.invalid && git config user.name fixture && git add input && git commit -qm fixture && git rev-parse HEAD']);
+      const qaDenied = await egressProvider.runAction(id, 'egress-qa-denied', ['sh', '-c', `
+if [ -n "\${HTTPS_PROXY:-}" ] || curl -sS --max-time 3 https://packages.example.org/package >/dev/null 2>&1; then exit 1; fi
+printf QA_DENY_OK
+`], { revision: qaSeed.stdout.trim() });
+      if (qaDenied.status !== 'completed' || qaDenied.exitCode !== 0 || qaDenied.stdout !== 'QA_DENY_OK') {
+        throw new Error(`QA egress isolation check failed: ${JSON.stringify(qaDenied)}`);
+      }
+      console.log('Verified authorized guest dependency egress while retaining default-deny, control-plane isolation, and QA isolation.');
+    } finally {
+      await egressProvider.close();
+      await new Promise(resolve => upstream.close(resolve));
+    }
   }
   await provider.command(['shell', id, '--', 'sudo', '-n', 'ip', '-n', 'openbot-project', 'route', 'add', '192.0.2.0/24', 'dev', 'lo']);
   try {

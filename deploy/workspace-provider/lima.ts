@@ -10,14 +10,31 @@ import { captureSource } from "./source-import.js";
 import { registryTransaction } from "../../src/file-lock.js";
 import { guestIsolationSetup, guestIsolationVerify, guestProjectAccess } from "./guest-isolation.js";
 import { guestQaAction } from "./qa-sandbox.js";
+import { startWorkspaceEgressGateway, type WorkspaceEgressConfig, type WorkspaceEgressGateway } from "./egress-runtime.js";
 const execute = promisify(execFile);
+
+function shellQuote(value: string) {
+  return `'${value.replace(/'/g, `'\\''`)}'`;
+}
 
 export class LimaPathError extends Error {
   constructor() { super("The VM provider path is too long. Set LIMA_HOME to a shorter host directory and restart the workspace provider."); }
 }
 
 export class LimaWorkspaceProvider {
-  constructor(private readonly binary = process.env.LIMACTL_PATH ?? "limactl", private readonly providerHome = resolve(process.env.LIMA_HOME ?? join(homedir(), ".lima"))) {}
+  private readonly gateways = new Map<string, Promise<WorkspaceEgressGateway>>();
+  private readonly installedAuthorities = new Map<string, string>();
+  constructor(
+    private readonly binary = process.env.LIMACTL_PATH ?? "limactl",
+    private readonly providerHome = resolve(process.env.LIMA_HOME ?? join(homedir(), ".lima")),
+    private readonly egress?: WorkspaceEgressConfig,
+  ) {}
+
+  async close() {
+    const active = await Promise.all([...this.gateways.values()].map(entry => entry.catch(() => undefined)));
+    this.gateways.clear();
+    await Promise.all(active.map(gateway => gateway?.close()));
+  }
 
   id(installation: string, project: string) {
     return "obot-" + createHash("sha256").update(JSON.stringify([installation, project])).digest("hex").slice(0, 24);
@@ -72,8 +89,8 @@ export class LimaWorkspaceProvider {
       return { revision: revision || null, hasProject: state === "present" };
     }, 300000);
   }
-  /** Install only a public, self-signed CA in one guest. Egress remains disabled. */
-  async installDependencyAuthority(id: string, certificate: Buffer) {
+  /** Install only a public, self-signed CA in one guest. Egress remains disabled unless explicitly configured. */
+  private async installAuthorityUnlocked(id: string, certificate: Buffer) {
     if (!/^obot-[a-f0-9]{24}$/.test(id) || !Buffer.isBuffer(certificate) || certificate.length > 8192) throw new Error('Invalid dependency authority.');
     const pem = certificate.toString('utf8');
     if (!/^-----BEGIN CERTIFICATE-----\r?\n(?:[A-Za-z0-9+/=]+\r?\n)+-----END CERTIFICATE-----\r?\n?$/.test(pem)) throw new Error('Invalid dependency authority.');
@@ -83,9 +100,8 @@ export class LimaWorkspaceProvider {
     if (!authority.ca || !authority.checkIssued(authority) || !authority.verify(authority.publicKey) ||
         !Number.isFinite(from) || !Number.isFinite(until) || from > Date.now() || until <= Date.now()) throw new Error('Invalid dependency authority.');
     const digest = createHash('sha256').update(authority.raw).digest('hex');
-    return registryTransaction(this.lockDirectory(id), async () => {
-      if (!(await this.check(id)).ready) throw new Error('The project VM is unavailable.');
-      const script = `set -eu
+    if (!(await this.check(id)).ready) throw new Error('The project VM is unavailable.');
+    const script = `set -eu
 tmp=$(mktemp)
 trap 'rm -f "$tmp"' EXIT
 printf '%s' "$1" | base64 -d > "$tmp"
@@ -95,9 +111,45 @@ update-ca-certificates >/dev/null
 test -f /etc/ssl/certs/ca-certificates.crt
 openssl verify -CAfile /etc/ssl/certs/ca-certificates.crt "$tmp" >/dev/null
 test "$(stat -c '%u:%g:%a' /usr/local/share/ca-certificates/openbot-project-egress.crt)" = 0:0:644`;
-      await this.command(['shell', id, '--', 'sudo', '-n', 'sh', '-eu', '-c', script, 'openbot-trust', certificate.toString('base64'), digest]);
-      return { installed: true, fingerprint: digest };
-    }, 300000);
+    await this.command(['shell', id, '--', 'sudo', '-n', 'sh', '-eu', '-c', script, 'openbot-trust', certificate.toString('base64'), digest]);
+    this.installedAuthorities.set(id, digest);
+    return { installed: true, fingerprint: digest };
+  }
+
+  /** Install only a public, self-signed CA in one guest. Egress remains disabled. */
+  async installDependencyAuthority(id: string, certificate: Buffer) {
+    if (!/^obot-[a-f0-9]{24}$/.test(id) || !Buffer.isBuffer(certificate) || certificate.length > 8192) throw new Error('Invalid dependency authority.');
+    return registryTransaction(this.lockDirectory(id), () => this.installAuthorityUnlocked(id, certificate), 300000);
+  }
+
+  private authorityDirectory(id: string) {
+    const homeId = createHash("sha256").update(this.providerHome).digest("hex").slice(0, 16);
+    return join(dirname(this.providerHome), ".openbot-vm-state", homeId, id, "egress-authority");
+  }
+
+  private async prepareEgressUnlocked(id: string) {
+    if (!this.egress || !this.egress.policy.destinations.length) return undefined;
+    let pending = this.gateways.get(id);
+    if (!pending) {
+      pending = startWorkspaceEgressGateway(this.authorityDirectory(id), this.egress).catch(error => {
+        this.gateways.delete(id);
+        throw error;
+      });
+      this.gateways.set(id, pending);
+    }
+    const gateway = await pending;
+    const digest = createHash("sha256").update(new X509Certificate(gateway.caCertificate).raw).digest("hex");
+    if (this.installedAuthorities.get(id) !== digest) await this.installAuthorityUnlocked(id, gateway.caCertificate);
+    return gateway;
+  }
+
+  private async sshTarget(id: string) {
+    const result = await this.command(["list", "--json"]);
+    const row = result.stdout.trim().split("\n").filter(Boolean).map(line => JSON.parse(line)).find(item => item.name === id);
+    if (!row || typeof row.sshConfigFile !== "string" || typeof row.hostname !== "string") {
+      throw new Error("VM SSH configuration is unavailable.");
+    }
+    return { sshConfigFile: row.sshConfigFile as string, hostname: row.hostname as string };
   }
   async ensure(installation: string, project: string, profile: BusinessWorkspace) {
     if (profile.kind !== "vm") throw new Error("This project does not declare a VM.");
@@ -192,12 +244,99 @@ test "$(stat -c '%u:%g:%a' /usr/local/share/ca-certificates/openbot-project-egre
         if (previous.status !== "completed") return this.recoverAction(id, operationKey, file, previous);
         return { status: "completed", exitCode: previous.exitCode, stdout: previous.stdout, stderr: previous.stderr };
       }
+      let egress: WorkspaceEgressGateway | undefined;
+      if (!qa && this.egress && this.egress.policy.destinations.length) {
+        egress = await this.prepareEgressUnlocked(id);
+      }
       await this.saveAction(file, { status: "running", digest });
       let result: { stdout: string; stderr: string; exitCode: number };
       try {
         const marker = "openbot-exit-" + randomUUID() + ":";
         const receipt = createHash("sha256").update(operationKey).digest("hex");
-        const script = qa ? guestQaAction : `cd "$HOME/project" || exit 125
+        let output: { stdout: string; stderr: string };
+        if (egress) {
+          const { sshConfigFile, hostname } = await this.sshTarget(id);
+          const guestSock = `/tmp/ob-egress-${randomUUID()}.sock`;
+          const egressScript = `cd "$HOME/project" || exit 125
+marker="$1"; receipt="$2"; digest="$3"; sock="$4"; shift 4
+base="$HOME/.openbot/actions"; dir="$base/$receipt"; tmp="$base/$receipt.pending"
+umask 077
+mkdir -p "$base" || exit 125
+test ! -e "$dir" && test ! -e "$tmp" || exit 125
+mkdir "$tmp" || exit 125
+printf "%s" "$digest" >"$tmp/digest" || exit 125
+relaydir=$(mktemp -d /tmp/ob-egress-XXXXXXXX) || exit 125
+portfile="$relaydir/port"
+relay_pid=""
+py_pid=""
+cleanup() {
+  if [ -n "$py_pid" ]; then sudo -n kill "$py_pid" >/dev/null 2>&1 || true; fi
+  if [ -n "$relay_pid" ]; then sudo -n kill "$relay_pid" >/dev/null 2>&1 || true; fi
+  rm -rf "$relaydir" "$sock"
+}
+trap cleanup EXIT
+sudo -n ip netns exec openbot-project python3 -c '
+import os, select, socket, sys, threading
+sock_path, port_file = sys.argv[1], sys.argv[2]
+server = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+server.bind(("127.0.0.1", 0))
+server.listen(32)
+port = server.getsockname()[1]
+tmp = port_file + ".tmp"
+with open(tmp, "w") as f:
+    f.write(f"{port}\\n{os.getpid()}\\n")
+os.chmod(tmp, 0o644)
+os.replace(tmp, port_file)
+def bridge(a, b):
+    try:
+        while True:
+            r, _, _ = select.select([a, b], [], [])
+            for s in r:
+                data = s.recv(65536)
+                if not data:
+                    return
+                (b if s is a else a).sendall(data)
+    except OSError:
+        pass
+    finally:
+        for s in (a, b):
+            try: s.close()
+            except OSError: pass
+while True:
+    client, _ = server.accept()
+    try:
+        upstream = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        upstream.connect(sock_path)
+    except OSError:
+        client.close()
+        continue
+    threading.Thread(target=bridge, args=(client, upstream), daemon=True).start()
+' "$sock" "$portfile" >/dev/null 2>&1 &
+relay_pid=$!
+tries=0
+while [ ! -s "$portfile" ]; do
+  tries=$((tries + 1))
+  if [ "$tries" -gt 100 ]; then exit 125; fi
+  sleep 0.05
+done
+proxy_port=$(sed -n '1p' "$portfile")
+py_pid=$(sed -n '2p' "$portfile")
+proxy="http://127.0.0.1:$proxy_port"
+sudo -n ip netns exec openbot-project unshare --mount --propagation private sh -c 'mount -t tmpfs -o nosuid,nodev,mode=755 tmpfs /run || exit 125; p="$1"; shift; exec runuser -u openbot-project -- setpriv --no-new-privs -- env HTTPS_PROXY="$p" https_proxy="$p" SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt NODE_EXTRA_CA_CERTS=/etc/ssl/certs/ca-certificates.crt npm_config_cafile=/etc/ssl/certs/ca-certificates.crt "$@"' openbot-exec "$proxy" "$@" >"$tmp/stdout" 2>"$tmp/stderr"
+code=$?
+printf "%s" "$code" >"$tmp/exit" || exit 125
+mv "$tmp" "$dir" || exit 125
+sync || exit 125
+cat "$dir/stdout"
+cat "$dir/stderr" >&2
+printf "\\n%s%s\\n" "$marker" "$code" >&2`;
+          const remote = ["sh", "-c", egressScript, "openbot-action", marker, receipt, digest, guestSock, ...argv].map(shellQuote).join(" ");
+          output = await execute("ssh", [
+            "-F", sshConfigFile, "-T", "-o", "BatchMode=yes", "-o", "ControlMaster=no", "-o", "ControlPath=none",
+            "-o", "ExitOnForwardFailure=yes", "-R", `${guestSock}:127.0.0.1:${egress.port}`, hostname, remote,
+          ], { timeout: 240000, maxBuffer: 4 * 1024 * 1024 });
+        } else {
+          const script = qa ? guestQaAction : `cd "$HOME/project" || exit 125
 marker="$1"; receipt="$2"; digest="$3"; shift 3
 base="$HOME/.openbot/actions"; dir="$base/$receipt"; tmp="$base/$receipt.pending"
 umask 077
@@ -213,7 +352,8 @@ sync || exit 125
 cat "$dir/stdout"
 cat "$dir/stderr" >&2
 printf "\\n%s%s\\n" "$marker" "$code" >&2`;
-        const output = await this.command(["shell", id, "--", "sh", "-c", script, "openbot-action", marker, receipt, digest, ...(qa ? [qa.revision] : []), ...argv]);
+          output = await this.command(["shell", id, "--", "sh", "-c", script, "openbot-action", marker, receipt, digest, ...(qa ? [qa.revision] : []), ...argv]);
+        }
         const index = output.stderr.lastIndexOf("\n" + marker);
         if (index < 0) return { status: "uncertain" };
         const suffix = output.stderr.slice(index + marker.length + 1);
