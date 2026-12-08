@@ -26,6 +26,14 @@ try {
   const imported = await provider.importSource(id, root, sourceA);
   const originalStatus = await provider.sourceStatus(id);
   if (originalStatus.revision !== imported.revision || !originalStatus.hasProject) throw new Error('Original source state was not available.');
+  const expectedNode = blueprint.business.initialization.workspace.toolchain?.node.version;
+  if (expectedNode) {
+    const node = await provider.runAction(id, 'toolchain-check', ['sh', '-c', 'env -i PATH=/usr/bin:/bin node --version']);
+    if (node.status !== 'completed' || node.exitCode !== 0 || node.stdout.trim() !== expectedNode) {
+      throw new Error(`Guest Node.js was not available to project commands: ${JSON.stringify(node)}`);
+    }
+    console.log(`Guest provides Node.js ${expectedNode} to unprivileged project commands.`);
+  }
   if (process.env.OPENBOT_TEST_DEPENDENCY_TRUST === '1') {
     const authority = await prepareDependencyAuthority(join(root, 'dependency-authority'), { destinations: [{ hostname: 'packages.example.org', port: 443 }] });
     const installed = await provider.installDependencyAuthority(id, authority.caCertificate);

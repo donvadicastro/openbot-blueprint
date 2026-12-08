@@ -53,6 +53,7 @@ services:
       OPENBOT_WORKFLOW_ACTIVITY_URL: http://server:3001
       WORKFLOW_ACTIVITY_TOKEN: ${WORKFLOW_ACTIVITY_TOKEN:?Set WORKFLOW_ACTIVITY_TOKEN}
       WORKFLOW_ENGINE_TOKEN: ${WORKFLOW_ENGINE_TOKEN:?Set WORKFLOW_ENGINE_TOKEN}
+      WORKFLOW_TURN_TIMEOUT_MS: ${WORKFLOW_TURN_TIMEOUT_MS:-}
     healthcheck:
       test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:4310/').then(r=>process.exit(r.status===401?0:1)).catch(()=>process.exit(1))"]
       interval: 5s
@@ -67,6 +68,7 @@ services:
       WORKFLOW_ENGINE_URL: http://workflow-worker:4310
       WORKFLOW_ENGINE_TOKEN: ${WORKFLOW_ENGINE_TOKEN:?Set WORKFLOW_ENGINE_TOKEN}
       WORKFLOW_ACTIVITY_TOKEN: ${WORKFLOW_ACTIVITY_TOKEN:?Set WORKFLOW_ACTIVITY_TOKEN}
+      WORKFLOW_TURN_TIMEOUT_MS: ${WORKFLOW_TURN_TIMEOUT_MS:-}
     networks: [data, agents, workflow]
 
 volumes:

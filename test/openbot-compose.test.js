@@ -153,7 +153,8 @@ test('Compose configuration wires the native platform and isolates its data netw
     assert.equal(build.dockerfile, 'deploy/openbot/server.Dockerfile');
     assert.ok(build.additional_contexts['openbot-source'].endsWith(`#${revision}`));
   }
-  for (const service of ['agent-computer', 'supervisor', 'implementer-bot']) assert.ok(config.services[service].build.context.endsWith(`#${revision}`));
+  for (const service of ['agent-computer', 'supervisor']) assert.ok(config.services[service].build.context.endsWith(`#${revision}`));
+  assert.equal(config.services['implementer-bot'].build.dockerfile, 'deploy/openbot/implementer.Dockerfile');
   const secretServices = Object.entries(config.services).filter(([, service]) => service.environment?.OPENAI_API_KEY).map(([name]) => name).sort();
   assert.deepEqual(secretServices, ['blueprint-init', 'implementer-bot', 'server']);
 });

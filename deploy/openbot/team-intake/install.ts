@@ -542,6 +542,10 @@ if (workflowEnabled && products) {
   const activityToken = process.env.WORKFLOW_ACTIVITY_TOKEN!;
   const engineToken = process.env.WORKFLOW_ENGINE_TOKEN!;
   if (activityToken.length < 32 || engineToken.length < 32 || activityToken === engineToken) throw new Error("Configure distinct workflow tokens of at least 32 characters.");
+  // Optional longer limit for one workflow specialist turn; unset keeps the toolkit default
+  const turnTimeoutRaw = process.env.WORKFLOW_TURN_TIMEOUT_MS;
+  const turnTimeoutMs = turnTimeoutRaw ? Number(turnTimeoutRaw) : undefined;
+  if (turnTimeoutMs !== undefined && (!Number.isInteger(turnTimeoutMs) || turnTimeoutMs < 60000 || turnTimeoutMs > 1800000)) throw new Error("WORKFLOW_TURN_TIMEOUT_MS must be a whole number of milliseconds from 60000 to 1800000.");
   channelStore.workflowActivities = createPhaseExecutor(products, async input => {
     const { authorizePhaseMcpCall, bindPhaseMcpTools } = await import("./product/phase-mcp");
     // Only exact MCP refs declared by this phase's bot are considered. OpenBot
@@ -566,6 +570,7 @@ if (workflowEnabled && products) {
     const qaProgressParameters = z.strictObject({ planRevision: z.string().min(1).max(200).optional(), scenarioId: z.string().min(1).max(200), status: z.enum(["queued", "running", "passed", "failed", "blocked", "not-run"]), observed: z.string().min(1).max(4000).optional(), reason: z.string().min(1).max(4000).optional(), evidenceId: z.string().min(1).max(200).optional() });
     return createTurnRunner({
       admission: serverTurnAdmission, intelligence: routineIntelligence, runner: routineAgentRunner,
+      ...(turnTimeoutMs !== undefined ? { turnTimeoutMs } : {}),
       buildAgentFor: async ({ ownerUserId, agentId, initiator, depth }) =>
         projectAgentResolver.resolveAgentForActor(await actorFor(ownerUserId), agentId, { initiator, depth }),
       toolsForTurn: async () => input.tools.map(tool => {

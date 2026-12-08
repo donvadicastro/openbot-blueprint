@@ -1,7 +1,7 @@
 import { createServer } from "node:http";
 import { timingSafeEqual } from "node:crypto";
 import { pathToFileURL } from "node:url";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import type { BusinessWorkspace } from "../../src/types.js";
 import { workspaceEgressFromEnv } from "./egress-runtime.js";
 import { LimaPathError, LimaWorkspaceProvider } from "./lima.js";
@@ -88,6 +88,8 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   if (!WORKSPACE_PROVIDER_TOKEN || !BLUEPRINT_INSTALLATION_ID || !PROJECTS_HOST_DIR) {
     throw new Error("Set WORKSPACE_PROVIDER_TOKEN, BLUEPRINT_INSTALLATION_ID, and PROJECTS_HOST_DIR.");
   }
+  // Resolve a relative folder against the working directory, like Compose does
+  const sourceRoot = resolve(PROJECTS_HOST_DIR);
   const egress = workspaceEgressFromEnv();
   const provider = new LimaWorkspaceProvider(undefined, undefined, egress);
   try {
@@ -97,7 +99,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     throw new Error("Cannot find limactl. Install Lima on the host or set LIMACTL_PATH to its executable before starting the workspace provider.");
   }
   const server = workspaceServer({
-    provider, token: WORKSPACE_PROVIDER_TOKEN, installationId: BLUEPRINT_INSTALLATION_ID, sourceRoot: PROJECTS_HOST_DIR,
+    provider, token: WORKSPACE_PROVIDER_TOKEN, installationId: BLUEPRINT_INSTALLATION_ID, sourceRoot,
   }).listen(Number(process.env.WORKSPACE_PROVIDER_PORT ?? 4511), "127.0.0.1");
   process.on("SIGTERM", () => { void provider.close().finally(() => server.close()); });
   process.on("SIGINT", () => { void provider.close().finally(() => server.close()); });

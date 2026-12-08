@@ -31,7 +31,7 @@ is queued durably if the worker is unavailable; the status remains visible while
 delivery is pending. The project API exposes the same scoped work list and
 decision endpoint to authenticated project and conversation members.
 
-The overlay requires `WORKFLOW_POSTGRES_PASSWORD`, `WORKFLOW_ACTIVITY_TOKEN`, and `WORKFLOW_ENGINE_TOKEN`; use distinct random values and store them in the native environment file. The activity and gateway tokens must each contain at least 32 characters. It can be inspected without starting services:
+The overlay requires `WORKFLOW_POSTGRES_PASSWORD`, `WORKFLOW_ACTIVITY_TOKEN`, and `WORKFLOW_ENGINE_TOKEN`; use distinct random values and store them in the native environment file. The activity and gateway tokens must each contain at least 32 characters. Set the optional `WORKFLOW_TURN_TIMEOUT_MS` (60000 to 1800000) to give slow local models more than the default 5 minutes for one specialist turn; the server enforces it, the worker waits 30 seconds longer, and Temporal keeps a fixed 35-minute backstop. It can be inspected without starting services:
 
 ```sh
 docker compose -f docker-compose.yml -f deploy/workflow/compose.yml config --quiet

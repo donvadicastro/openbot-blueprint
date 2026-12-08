@@ -1256,6 +1256,47 @@
             "diskGb": {
               "type": "number",
               "minimum": 1
+            },
+            "toolchain": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "node": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "version": {
+                      "type": "string",
+                      "pattern": "^v[0-9]{1,3}\\.[0-9]{1,3}\\.[0-9]{1,3}$"
+                    },
+                    "sha256": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "properties": {
+                        "arm64": {
+                          "type": "string",
+                          "pattern": "^[a-f0-9]{64}$"
+                        },
+                        "x64": {
+                          "type": "string",
+                          "pattern": "^[a-f0-9]{64}$"
+                        }
+                      },
+                      "required": [
+                        "arm64",
+                        "x64"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "version",
+                    "sha256"
+                  ]
+                }
+              },
+              "required": [
+                "node"
+              ]
             }
           },
           "required": [

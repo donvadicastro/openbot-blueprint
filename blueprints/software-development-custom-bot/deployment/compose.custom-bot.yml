@@ -15,8 +15,10 @@ services:
   implementer-bot:
     image: openbot-blueprint-implementer:ab9855c19848
     build:
-      context: https://github.com/CopilotKit/OpenBot.git#ab9855c19848378c90a806426130d86699cc798c
-      dockerfile: agent-langgraph/Dockerfile
+      context: .
+      dockerfile: deploy/openbot/implementer.Dockerfile
+      additional_contexts:
+        implementer-upstream: docker-image://openbot-blueprint-implementer-upstream:ab9855c19848
     env_file: ${IMPLEMENTER_ENV_FILE:-.env.implementer}
     environment:
       PORT: "4201"

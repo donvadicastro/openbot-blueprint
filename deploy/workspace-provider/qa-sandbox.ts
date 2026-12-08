@@ -42,6 +42,11 @@ run_qa() (
   root="$stage/root"
   mkdir "$root/usr" "$root/work" "$root/proc" "$root/tmp" "$root/dev" "$root/etc"
   chmod 755 "$root" "$root/usr" "$root/work" "$root/proc" "$root/tmp" "$root/dev" "$root/etc"
+  # Expose the pinned Node install that /usr/bin/node links to
+  if [ -d /opt/openbot-node ]; then
+    mkdir -p "$root/opt/openbot-node"
+    chmod 755 "$root/opt" "$root/opt/openbot-node"
+  fi
   ln -s usr/bin "$root/bin"
   ln -s usr/sbin "$root/sbin"
   ln -s usr/lib "$root/lib"
@@ -55,6 +60,10 @@ run_qa() (
     root="$1"; snapshot="$2"; uid="$3"; gid="$4"; shift 4
     mount --bind /usr "$root/usr"
     mount -o remount,bind,ro,nosuid,nodev "$root/usr"
+    if [ -d "$root/opt/openbot-node" ]; then
+      mount --bind /opt/openbot-node "$root/opt/openbot-node"
+      mount -o remount,bind,ro,nosuid,nodev "$root/opt/openbot-node"
+    fi
     mount --bind "$snapshot" "$root/work"
     mount -o remount,bind,ro,nosuid,nodev "$root/work"
     mount -t tmpfs -o nosuid,nodev,mode=1777 tmpfs "$root/tmp"

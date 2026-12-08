@@ -18,6 +18,7 @@ Edit `.env` locally and fill the required native settings before starting servic
 | `BOT_PROVIDER`, `BOT_MODEL` | Choose `openai` or `anthropic` and an available model |
 | `OPENAI_API_KEY` or `ANTHROPIC_API_KEY` | Supply the selected provider’s key or use the local endpoint settings below |
 | `OPENAI_BASE_URL`, `ANTHROPIC_BASE_URL` | Optional native endpoint overrides |
+| `WORKFLOW_TURN_TIMEOUT_MS` | Optional limit for one workflow specialist turn, 60000 to 1800000 milliseconds. Unset keeps the 5 minute default; slow local models may need more |
 | `INTELLIGENCE_API_URL`, `INTELLIGENCE_GATEWAY_WS_URL` | Native Intelligence endpoints; managed defaults are in the template |
 | `CPK_INTELLIGENCE_API_KEY` or `INTELLIGENCE_API_KEY` | Supply an existing Intelligence project key; the former takes precedence |
 | `COPILOTKIT_LICENSE_TOKEN` | Only when required by your self-hosted Intelligence deployment |
@@ -204,6 +205,6 @@ Primary references for the pinned source: [native Compose file](https://github.c
 
 ### Local project folders
 
-Put project folders under `./projects` beside the Compose file, or set `PROJECTS_HOST_DIR` in `.env` to the host directory you want to browse. Run `docker compose up -d server agent-computer` after changing it. Compose mounts the directory at `/projects` with read-only access in both services. Choose **Projects → New project**, browse to a folder, then select **Use this folder** and **Create project**.
+Put project folders under `./projects` beside the Compose file, or set `PROJECTS_HOST_DIR` in `.env` to the host directory you want to browse. A relative value is resolved against the Compose directory for the containers and against the working directory for the host workspace provider, so start the provider from the repository root. Run `docker compose up -d server agent-computer` after changing it. Compose mounts the directory at `/projects` with read-only access in both services. Choose **Projects → New project**, browse to a folder, then select **Use this folder** and **Create project**.
 
 The picker lists folders under the configured root for signed-in OpenBot users. Individual bot environments still need their own workspace access where applicable.

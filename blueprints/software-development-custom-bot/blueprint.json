@@ -3,7 +3,7 @@
   "schemaVersion": "1.0",
   "id": "software-development-custom-bot",
   "name": "Software Development with a Custom Implementer",
-  "version": "1.0.4",
+  "version": "1.0.6",
   "projectType": "software-development",
   "description": "Development suite with a model-configurable LangGraph implementer registered through a local Docker Compose AG-UI endpoint.",
   "entrypoint": "team-lead",
@@ -2027,7 +2027,16 @@
         "imageDigest": "sha256:50e24e1fb79e89116e939d90aa7738f7af48c442fa1bc2510131e0b39c50348e",
         "cpus": 2,
         "memoryMb": 2048,
-        "diskGb": 10
+        "diskGb": 10,
+        "toolchain": {
+          "node": {
+            "version": "v22.23.5",
+            "sha256": {
+              "arm64": "2babb9eb5264860d540849f4b064a6fbdebcdc323657d9d382ce23d313fd5e09",
+              "x64": "cdeb8670a0c81f51b4dc4ac61919f9b1ad917b304bf8221eb939570663d240f8"
+            }
+          }
+        }
       }
     },
     "actions": [

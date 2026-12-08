@@ -203,3 +203,261 @@ The Team Lead initially described an implementation without creating a run. A fo
 Engineering occurrence 3 returned an invalid structured handoff before reserving a command or saving an output. The public status route identified the malformed handoff. Reconciliation through the project API recorded the failed attempt and scheduled occurrence 4 against the same inputs. The loaded model was Qwen Coder with an 8,192-token context. The second Engineering turn recorded 15 VM command receipts. Step 10 opened an interactive editor and required termination. Step 15 passed the two baseline tests. The final workspace was clean at the imported revision `e7d59b6ba17aebbe24772ef4a922798e808866b8`. Temporal held the turn because it had already performed workspace actions. Engineering produced no verified feature commit, and QA did not start.
 
 Regression coverage checks ordered workspace steps, immutable command binding, reconciliation of a rejected turn with no effects, refusal to retry a turn with saved output, and rejection of direct interactive editor launches before binding the command. T048 remains open.
+
+### T043 automated baseline, December 3
+
+`npm ci` (lockfile install with a disposable npm cache, since the default cache was not writable) followed by `npm run check` passed: build, blueprint validation and the unit suite reported 123 tests, 121 passed, 0 failed, 2 skipped.
+
+With Docker available (OrbStack), `docker compose build server` produced `openbot-blueprint-server:ab9855c19848`, and `sh test/integration/server-typecheck.sh` against it printed no type errors. `docker compose config --quiet` passed. Three disposable-project scripts then passed: `project-initialization.sh`, `temporal-compose.sh` and `workflow-adapter-compose.sh` (published and temporary decision waits survived worker replacement; the temporary retry did not repeat a failed turn). The first `temporal-compose.sh` and `workflow-adapter-compose.sh` runs failed because the local `.env` set `PROJECTS_HOST_DIR` to a path from another machine; they passed when it was overridden with an empty scratch directory.
+
+Not run: the live-model scenarios (LM Studio), `limactl`-backed workspace and VM checks (`limactl` is not on this machine's PATH), the two-installation scenario, and the manual quickstart acceptance steps. No SC-001–014 or DC-001–006 status changes as a result; the open gaps recorded under T031, T040, T044, T045, T046 and T048 stand. T043 remains open until the complete acceptance guide is run.
+
+### December 3 Lima and live-model component checks at 262,144-token context
+
+Lima 2.3.0 was installed and LM Studio's server started with `qwen/qwen3-coder-30b` at a 262,144-token context (previously 8,192). `LIMACTL_PATH=/opt/homebrew/bin/limactl node test/integration/workspace-two-projects.mjs` passed: two projects imported the same folder into separate persistent VMs without changing each other or the host.
+
+Isolated live-model checks through `test/integration/project-initialization.sh` (simulated workspace, service and staging data; none is an accepted end-to-end run):
+
+- `LIVE_SWE_QA`: passed. QA saved a plan bound to the real brief and candidate revisions, ran its step through the workspace tool, recorded per-scenario progress with the returned evidence ID, and its report was accepted at 100%. At 8,192 tokens this step had used placeholder plan revisions.
+- `LIVE_FEEDBACK` and `LIVE_RELEASE_SUMMARY`: passed.
+- `LIVE_TEMP_PLAN`: the first run's reply was correct (no investigate or resolve action exists; no run saved) but failed the test's wording check. The check now also accepts "not support" and "not listed"; the saved-run assertion is unchanged. The rerun passed.
+- `LIVE_SWE_PM`: the first run failed because Team Lead submitted an invented output revision (`req-54321`) and the server held the phase uncertain. Two reruns passed, so this is intermittent model behavior, not a fixed pass.
+
+Still not verified: Engineering in the project VM through to a verified feature commit, protected QA on real VM evidence, staging, the in-chat report, a supported workflow through the second blueprint, a configured skill with an authorized MCP tool after restart, and per-host egress tests. T031, T040, T043, T044, T045, T046 and T048 remain open.
+
+### December 4 real-app SWE run (T048), partial
+
+Setup: root Compose stack healthy, host workspace provider restarted after the session ended, LM Studio serving `qwen/qwen3-coder-30b` at 262,144 tokens. Operational project `ad27967a-d578-4861-ab55-79cb1baa9fc3` (VM Ready, five roles Ready) was driven through the real chat at http://localhost:3010 in single-user mode. One feature request (greeting by name, empty name, four scenarios, through staging) produced run `92e5b710-c736-438c-b15e-976ec5ba28b7` (`feature-development`).
+
+Observed:
+
+- Team Lead saved the plan and the run started. The first `clarify` turn returned an invalid handoff (`invalid_action_result`). The engine reported `uncertain`, and the run stayed in that state for about 11 hours until recovered.
+- User-facing status was wrong while the run was held: the database run row, `project_work` and Team Lead's chat all said "Running, clarify, proceeding" while the public status route returned `{"state":"uncertain"}`. Team Lead repeated "the workflow is running and will proceed" on request.
+- Team Lead also told the user there was no source code because `project_artifacts` returned an empty list. That list is empty by design for its role; the prompt already says so, and the model ignored it. It then rendered a mock UI instead of using the workflow.
+- Recovery through `POST /api/products/:id/work-items/:workItemId/runs/:runId/reconcile` worked: `clarify` succeeded on its third occurrence and PM `discover` completed.
+- Engineering `implement` did not succeed. Occurrence 5 stated the source path was not accessible and the brief lacked information; occurrence 6 ran about 21 minutes and returned an invalid handoff; occurrence 7 returned an invalid result in 8 seconds. No VM command receipt was recorded for any of them (0 rows in `bp_phase_workspace_commands`), so the VM workspace tool was never called.
+
+Not verified: Engineering in the VM, a feature candidate, protected QA on real evidence, the in-chat report, staging, and the interruption, skill and MCP cases. T048 remains open; this run does not change any SC or DC status.
+
+After three reconcile attempts the run ended `Blocked` at `implement` (retry budget of three occurrences spent); the database state was then accurate. Every Engineering occurrence ended with 0 workspace command receipts. The runtime instruction already tells Engineering to begin with `project_phase_workspace` step 1 (`git status`), use noninteractive commands, commit, save the candidate with `project_phase_output` and return the saved revision ID, so this is the model not following the supported tool sequence, not a missing instruction. The same model and 262,144-token context did follow the QA tool sequence in the isolated `LIVE_SWE_QA` check. T048 remains open.
+
+### December 4 held-run status fix (T048 follow-up)
+
+Team Lead's `project_work` tool now asks the workflow engine about each active run and returns `engineState` (running, waiting, uncertain, blocked, complete, unavailable or unchecked) plus a safe `reasonCode` when one exists; the tool description and both Team Lead prompts tell the model to call a run held when it is uncertain or blocked and not to say it is proceeding. Verified with `npm run check`, the pinned server type-check, and `bash test/integration/project-initialization.sh`, whose new assertions confirm a held run reports `uncertain` with `specialist-result-shape` and that an unreachable engine reports `unavailable`. The running Compose stack was not recreated, so the live app still runs the earlier server image and prompts until it is restarted and the bots are re-exported.
+
+## December 5 alternate-model attempts in the real app (T048 follow-up)
+
+The app was recreated with the held-run status fix and then pointed at other LM Studio models through a Compose override, not by editing env files. No SC or DC status changed. T031, T040, T043, T044, T045, T046 and T048 remain open.
+
+| Model (LM Studio context) | Result |
+| --- | --- |
+| `qwen/qwen3.8-27b` (262,144) | The Team Lead turn timed out; no run was created. The first attempt ran at 52,872 context and also timed out. |
+| `qwen/qwen3.6-27b` (262,144) | The Team Lead turn timed out in the original and in a new conversation; no run was created. |
+| `google/gemma-4-e4b` (131,072) | The Team Lead answered quickly and `project_prepare_workflow` created run `e0e67136`. The `clarify` handoff was rejected as `invalid_action_result`, and the engine reported `uncertain` with `specialist-result-unconfirmed`. Three reconcile retries did not move it past `clarify`. Engineering was never reached. |
+
+Observations:
+- The 27B models exceed the app's per-turn model-call timeout. That timeout comes from the pinned CopilotKit runtime in the server image, not from this repository.
+- A new Team Lead conversation is not bound to an existing project; use the project's own conversation.
+- The live `project_work` call reported `engineState`. One reading of `Running` came just before the engine reported `uncertain`, so the status can change between a chat answer and a later check.
+
+### December 5 split-model run (`qwen3-coder-30b` for the server, `qwen3.6-27b` for the Software Engineer bot)
+
+Both models were loaded at 262,144 context. Run `5ab51198` passed `clarify` (the step Gemma failed), then the `discover` (Product Manager) activity was held by the engine as `uncertain` with `specialist-result-invalid`, later `specialist-result-unconfirmed`. Three reconcile retries were accepted and did not move it. The run stayed in `discover` for more than 15 minutes, so `implement` was never reached and the Software Engineer bot's model was not exercised. No SC or DC status changed; T031, T040, T043, T044, T045, T046 and T048 remain open.
+
+### December 5 handoff-protocol fixes and the first Engineering turn in the VM (T048 follow-up)
+
+Cause found for the stalled `discover` run: a specialist reply that was not one JSON object left the engine holding the activity as `uncertain`, with no rejection row, so reconcile could not retry it. The persona prompts also asked for narrative statuses (`ready`, `needs-rework`, `blocked`) that conflict with the runtime protocol.
+
+Changes (all verified by `npm run check`, 121 passed, the pinned server type-check, and `test/integration/project-initialization.sh`, which gained assertions for prose, array and saved-output replies):
+- `phase-executor.ts` now records an `invalid_action_result` rejection (code and a digest only, never the reply text) when a reply is not a JSON object, through a shared `recordRejection` helper. A saved output or a turn that throws is still never retried.
+- Eleven specialist prompts in both blueprints gained one paragraph stating the raw-JSON reply protocol. Bot prompts live in the tenant package (`agents.yaml`), so they apply to existing projects; only `blueprint.json` is version-pinned. A temporary 1.0.5 bump was reverted.
+
+Live run `52526ffa` (server on `qwen3-coder-30b`, Software Engineer bot on `qwen3.6-27b`, both at 262,144 context):
+- `clarify` produced an unparseable reply; the rejection was recorded after 4 seconds. One reconcile scheduled the retry, which completed. `discover` (Product Manager) completed on its first attempt.
+- `implement` ran eight `workspace-edit` steps in the project VM (git status, listings, `package.json`, `README.md`, `src/` and the existing test; exit codes 128, 1, then 0), the first real VM use in the app. It then ended with no edit, commit, saved output or rejection. The engine reports `uncertain` / `phase-result-unconfirmed`, and no retry is possible. The turn started at 01:50:29 UTC and the model went idle about 5.5 minutes later, consistent with the per-turn limit seen on the 27B Team Lead turns.
+- QA, release and deploy were not reached. No SC or DC status changed; T031, T040, T043, T044, T045, T046 and T048 remain open.
+
+### December 5 run `2da1569c` with `qwen3-coder-30b` for both the server and the Software Engineer bot
+
+`clarify` and `discover` completed on their first attempts with the protocol prompts, with no rejections and no reconcile needed. `implement` returned `blocked` three times in about 40 seconds with 0 VM workspace commands, claiming the source and brief lacked detail or that the VM could not be used. The run ended `Blocked`. Together with run `52526ffa` (the same flow on `qwen3.6-27b` ran eight VM steps but exceeded the per-turn limit), this suggests `qwen3-coder-30b` declines to use the workspace tool while `qwen3.6-27b` uses it but is too slow for one turn. QA, release and deploy were not reached. No SC or DC status changed; T031, T040, T043, T044, T045, T046 and T048 remain open.
+
+### December 5 configurable specialist turn limit and run `bb230bd5` (T048 follow-up)
+
+New optional `WORKFLOW_TURN_TIMEOUT_MS` (60,000 to 1,800,000 ms, unset keeps 5 minutes). The server passes it to the turn runner for workflow turns only (`team-intake/install.ts`), the worker call waits 30 seconds longer (`activities.ts`), and Temporal keeps a fixed 35-minute backstop (`workflows.ts`, which cannot read the environment). A dead worker is now noticed after up to 35 minutes instead of 5. Verified by `npm run check` (121 passed), two new `activities.test.mjs` cases, the pinned server type-check, `project-initialization.sh`, `temporal-compose.sh` and `workflow-adapter-compose.sh`. Four workflow tests that download a Temporal test server (`temporal.download`) cannot run in the sandbox and were not run.
+
+Run `bb230bd5` (server on `qwen3-coder-30b`, Software Engineer bot on `qwen3.6-27b`, turn limit 20 minutes): `clarify` and `discover` completed on their first attempts. `implement` ran 15 VM commands over about 11 minutes. The source folder was not a git repository, so Engineering initialised one, wrote the greeting feature and committed it (exit 0). It then found that `node` and `npx` are not installed in the VM (exit 127 twice) and that `apt` is refused for the unprivileged user (exit 100), read `docs/test-environment.md`, and its last command (exit 1) was malformed. After about 02:32 UTC there was no further activity and LM Studio was idle. By 02:46 UTC, past the 20-minute limit, the receipt was still `Running` with no saved candidate, no result and no rejection, so the engine held it as `uncertain` / `phase-result-unconfirmed` and reconcile could not retry. QA, release and deploy were not reached.
+
+Findings: the project VM image has no Node.js, so neither Engineering checks nor QA `test-runner` commands can run tests there regardless of model. A turn that ends without any reply holds the run indefinitely. No SC or DC status changed; T031, T040, T043, T044, T045, T046 and T048 remain open.
+
+## Node.js in the project VM (December 4)
+
+Engineering checks and QA `test-runner` runs failed with exit 127 because the stock Ubuntu guest has no Node.js. The blueprint's VM workspace can now declare a pinned `toolchain.node` (version and per-architecture SHA-256). The provider installs it as root, verifying the checksum before extraction, and links it into `/usr/bin`. Blueprint version is now 1.0.6 (an earlier 1.0.5 with different content was already published, and published versions are immutable).
+
+Verified: `npm run check` (125 passed, 0 failed, 2 skipped), including new schema and install-script tests. A disposable arm64 Lima VM (`test/integration/workspace-vm.mjs`) installed Node.js v22.23.5 and `env -i PATH=/usr/bin:/bin node --version` returned it for an unprivileged project command. Not yet verified: an x64 host, and a full SWE workflow run on a project created from 1.0.5. No spec task is ticked by this.
+
+Deployment: the tooling, server and workflow-worker images were rebuilt (the server image bakes the contract schema in at build time, and the tooling image runs `blueprint-init`). Blueprint 1.0.5 was published and the server is healthy. `project-initialization.sh` passed against the rebuilt image. The host workspace provider must be restarted before a new project's VM can receive Node.js, because the running process predates this change.
+
+## Run on a Node-enabled VM and the five-minute worker limit (December 6)
+
+Project "SWE Node Toolchain Run" was created on blueprint 1.0.6 (1.0.5 had already been published with different content, and published versions are immutable). The host provider was restarted first, and the new VM received Node.js v22.23.5 during creation. Readiness: workspace Ready and 5 of 5 specialists ready (the Software Engineer needed one retry because its first readiness turn timed out on the 27B model).
+
+First run (`24ceb3b4`): `clarify` and `discover` passed first time on `qwen3-coder-30b`. The Engineering activity then failed exactly five minutes after it started with `fetch failed / Headers Timeout Error`. Node's built-in `fetch` abandons a call that has no response headers after 300 seconds, so the earlier `AbortSignal` change to 20 minutes never took effect. The engineer carried on without the workflow and made 15 workspace steps. The worker now uses Node's `http`/`https` client with its own deadline (no new dependency); `npm run check` gives 127 passed, 0 failed, 0 skipped. Part of this test needs local port binding, which the sandbox blocks, so it was run outside the sandbox.
+
+Second run (after the worker fix, started by the Team Lead): `clarify` and `discover` passed again. The Engineering activity ran past the old five-minute point, used the VM tool for 11 steps, and committed `feat: add greet function with Hello world fallback and unit tests` (`src/greeting.js`, `test/greeting.test.js`). Run as the unprivileged project user with `env -i PATH=/usr/bin:/bin`, `node --test` in the VM gave 3 passed, 0 failed, which confirms the Node install works for the restricted QA command.
+
+The activity then completed with `uncertain: The specialist turn did not return a confirmed structured result`. No rejection row exists, so the run stays held and does not reach QA. The reason the turn ended with no usable reply is not recorded in the server or implementer logs, so it is unknown. This is the unresolved no-reply case already noted above. T048 is therefore not complete and no task is ticked.
+
+## Failing the attempt when a specialist turn ends without a reply (December 6)
+
+Change: when the turn runner throws, the executor now records a bounded rejection (code `turn_ended`, a digest of one of four classes: `timed-out`, `empty-reply`, `asked-question`, `failed`; no error text) and logs `workflow-turn-ended` with the same class. Reconcile treats `turn_ended` like an invalid handoff and fails the attempt through the normal path, so the blueprint retry budget applies. The existing guard is unchanged: a specialist that reserved a workspace action or saved an output is never retried automatically (`retry_reconciliation_required`). A bounded `workflow-turn-result` log (status and output count only) was added for diagnosis.
+
+Verified: `project-initialization.sh` passes new cases (an empty-reply turn is retried exactly once and stores only a code and digest; a timed-out turn after a saved output stays held), the server type-check passes, and `npm run check` passes. Live run `240e01cf`: `clarify` returned an invalid result, and an explicit reconcile scheduled one safe retry that then passed `clarify` and `discover`. The Engineering turn then ended twice with class `failed` and no workspace commands; `turn_ended` was recorded each time and reconcile scheduled a retry after the first. The second ended about seven minutes after it started, while LM Studio was still streaming its answer, so the turn was cut by the platform side, not by the model or the 20-minute limit. The server log shows repeated `THREAD_NOT_FOUND` responses on thread calls and the pinned platform's thread lock lasts 120 seconds, so a lost lock is the likely cause, but this is not confirmed.
+
+Operational note: reconcile is not automatic. The project page's "Check and recover interrupted work" button acted on the oldest work item, not the newest, so the per-run reconcile endpoint was called for the run under test.
+
+Still open: the Engineering turn has not completed a handoff on a Node-enabled VM, so QA, review and release phases were not exercised and T048 is not ticked.
+
+Follow-up on run `240e01cf`: the second Engineering attempt (`5c92b150`) also ended with `turn_ended` (class `failed`), this time after reserving one workspace action. A reconcile was accepted but, as designed, did not schedule a third attempt, because a reserved workspace action means the effect cannot be ruled out. The run stays held on the Engineering phase. Result: the fail-attempt path works for turns that end before any effect, and is correctly refused after one. The recurring mid-turn endings of the Engineering turn remain unexplained.
+
+## Why the Engineering turn ended without a handoff (December 6)
+
+The thread-lock hypothesis was not supported. After adding the error name and HTTP status to the `workflow-turn-ended` log, run `4948cb76` showed the Engineering turn ending with `reason: empty-reply`, `errorName: Error`, no HTTP status: the turn finished without saying anything. The database shows the engineer completed the task first (10 workspace steps, then a `candidate` saved at 03:08:01 UTC, about a minute before the turn ended). So `qwen3.6-27b` does the work and then returns an empty closing message. No lock-related error appeared in the server log for this run.
+
+Change: when a turn ends with an empty reply after it saved outputs through `project_phase_output`, the executor asks the same specialist once for the closing handoff, with no tools, listing only the revision IDs the server confirmed. The reply goes through the same validation as any other handoff. If the follow-up is also empty or fails, the turn is recorded as `turn_ended` and held as before. Covered by two new cases in `project-initialization.sh` (recovered handoff completes with exactly two turns and no tools; a silent follow-up stays held and is not repeated); the server type-check and the integration script pass. Not yet verified live: the Docker engine stopped responding before run `621f3fba` reached its Engineering phase, so the follow-up turn has not been exercised against the real model. The follow-up turn may not share the first turn's context; the server-side validation of outputs and evidence is what protects against an unfounded status.
+
+Also seen: `clarify` returned an invalid handoff after saving its output in three of the last five runs; when an output was saved, the guard holds the attempt, so those runs need a reconcile or a new run.
+
+## QA test-runner could not find Node (fixed, awaiting live re-run)
+
+Run `54d0f471` reached `verify`; QA's `test-runner` returned exit 127
+(`openbot-qa: 1: exec: node: not found`) and QA replied `blocked`. The engineer's
+step ran `node --test` fine (3/3), so only the QA sandbox was affected.
+
+Cause: the QA chroot binds only `/usr`, `/work`, `/proc`, `/tmp`. `/usr/bin/node` is
+a symlink into `/opt/openbot-node/<version>/`, which was absent in the chroot.
+
+Change: `deploy/workspace-provider/qa-sandbox.ts` now binds `/opt/openbot-node`
+read-only into the chroot when it exists. Not yet verified live: needs a provider
+restart (`./scripts/start-all.sh`) and a fresh run. Also aligned
+`implementer-bot` build expectations in the compose tests and the custom-bot
+reference override with the new `implementer.Dockerfile`. `npm run check`: 127/127.
+
+## Live run 811605ad (2026-12-08): QA Node fix verified, verify phase not completed
+
+- Local model context raised (qwen3-coder-30b and qwen3.6-27b loaded at 262144). The earlier
+  overflow ("tokens to keep ... greater than the context length") was the cause of the Team Lead
+  replying nothing in the long thread.
+- clarify, discover and implement succeeded on the first occurrence. The Engineering turn ended
+  with an empty reply after saving its candidate; the closing handoff request recovered it
+  (`workflow-turn-handoff-requested` then a succeeded result).
+- QA `test-runner` now finds Node in the read-only sandbox (`/opt/openbot-node` bound read-only):
+  exit 0, TAP output with the greet tests passing. This verifies the fix for the earlier exit 127.
+- verify did not complete: QA's first reply (2 outputs) was rejected as `invalid_action_result`;
+  the closing handoff returned status `failed` with 1 output. The server reports the run as
+  `uncertain` (no stored rejection, so reconcile cannot retry; the QA step holds workspace
+  evidence). Review, security and release were not reached.
+- Open: why QA lists an unauthorized output or evidence reference; run 37b104f5 stays held in implement.
+
+## Live run c845e46a (2026-12-08): clarify, discover, implement and verify pass; waiting on ship decision
+
+Findings fixed since run 811605ad:
+- Engineer candidate refusals: the candidate check (`swe-candidate.ts`) needs the right
+  `briefRevision`/`sourceRevision`, a Git `revision`, and the last workspace-edit command to exit 0.
+  Run 1b584fe7 timed out after the Engineer ran `git` on opaque revision IDs (exit 128), which made
+  every later save fail. The Engineer instruction now defines the three fields and the last-command rule.
+- `workflow-tool-refused` log (fixed server sentences only) added to expose refused tool calls.
+- The closing-handoff request now retries once and logs `workflow-turn-handoff-failed`.
+
+Result of run c845e46a:
+- clarify, discover and implement succeeded first time (Engineering ended with an empty reply once;
+  the closing handoff recovered it). No tool refusals were logged.
+- verify: `test-runner` exit 0; both scenarios passed with quoted output and evidence IDs;
+  `test-plan` and `qa-evidence` saved. This completes the QA path that failed in runs 54d0f471 and 811605ad.
+- The run is waiting on a persisted decision ("verify-only" or "ship"). Review, security and the
+  disposable staging release (T048) were not exercised.
+
+Follow-up on run c845e46a (2026-12-08): after the "ship" decision the workflow did not advance. The
+internal activity route hid the cause behind a generic 503; it now logs a bounded
+`workflow-activity-failed` event. The logged cause was `input_unavailable` (HTTP 409): "The
+specialist needs an authorized release-runbook input." The project has no `release-runbook` or
+`release-target` artifact, so `prepare-release` cannot start. These are project-supplied inputs
+(a procedure and a target URL) and no disposable staging target is configured for the live
+project. The run stays held after the decision. T048 remains open until a disposable staging
+target and runbook are supplied and the release path is exercised.
+
+## Release inputs, staging fixture and prepare-release (2026-12-08)
+
+- Staging wiring: the disposable fixture is `deploy/workflow/staging-fixture.compose.yml`, run with
+  env files `.env` and `.env.staging` (`STAGING_TARGET_TOKEN`, `STAGING_TARGET_ID=staging-fixture`;
+  git-ignored). The project's `release-runbook` (`{procedure}`) and `release-target` (`{url}`, equal
+  to `STAGING_TARGET_ID`) were supplied through `POST /api/products/:id/initialization`. After that,
+  reconcile advanced run c845e46a from the held ship decision into `prepare-release`.
+- `prepare-release` failed three times (retry budget used, run Blocked): the specialist read the
+  request text as an implementation task and used workspace tools. The phase instruction now states
+  that the action only checks inputs and returns `succeeded` with the qa-evidence revision as
+  `evidence.result`, with no workspace tools. This fix is not yet verified in a live run.
+- Run 2c0ac319 (fresh, with all fixes): clarify, discover, implement and verify succeeded (Engineering
+  recovered by the closing handoff; QA scenarios passed). It waits on the ship/verify-only decision,
+  which belongs to the user. Approval gate, deploy to the staging fixture and the final in-chat report
+  have not been exercised.
+- Still open: T031, T040, T043, T044, T045, T046, T048. Nothing is ticked, because the release path,
+  MCP/skill use under a live workflow, dependency egress, and the full quickstart run are unverified.
+
+## Run 2c0ac319 completed through approved staging release (2026-12-08)
+
+- After the user answered "ship", `prepare-release` succeeded (occurrence 5, no tool refusals), which verifies
+  the `prepare-release` instruction fix. The run then held at release proposal b1451fab (target
+  `staging-fixture`, state Pending) and decision 4ced3147.
+- The user explicitly approved the staging release. `bp_release_approvals` recorded `Approved`; the
+  proposal moved to `Approved`; exactly one `bp_release_effects` row was written, state `Confirmed`,
+  verification `verified`, with a staging-fixture receipt. The run state is `Completed`.
+- Covers the live path: Team Lead -> PM -> Engineering in the project VM -> protected QA -> approved
+  disposable staging outcome. Not covered: ambiguity and interruption cases, skill/MCP use under a live
+  workflow (T046), dependency egress (T044), second-blueprint acceptance (T040), full quickstart (T043).
+- The in-chat final report to the user has not been inspected in the UI.
+
+## UI check: final report and ambiguity case (2026-12-08)
+
+- Final report: not delivered. The project's Team Lead conversation (the run's work-item channel) ends
+  at the run-creation message; no completion or release report was posted after run 2c0ac319 completed.
+  The project page lists saved artifacts, but `candidate`, `qa evidence`, `deployment evidence`,
+  `test plan` and `change brief` render as `{}`; only the release runbook, target and source path show content.
+  There is no run status or release outcome on that page. T048's in-chat report requirement is NOT met.
+- Ambiguity: "Make the app better." made no new run (no workflow events logged) and Team Lead asked
+  clarifying questions. But the reply is inaccurate: it said the project has no source code and that runs
+  are pending, while source was set and run 2c0ac319 had completed. Team Lead status is stale/wrong.
+- Not exercised: interruption case, skill/MCP case.
+
+## Team Lead outcome report for run 2c0ac319 (2026-12-08)
+
+- By design the Team Lead reports on request through `project_work`; nothing posts a report on its own.
+- Asked for the outcome, it called `project_work` and correctly said Completed / released, naming the
+  `deployment-evidence` artifact, but did not read it, so it gave no target, candidate or verification
+  result (spec US3 scenario 4 not met unprompted), despite the prompt saying to read the evidence first.
+- Asked explicitly to call `project_artifact_read`, it reported target `staging-fixture`, candidate
+  `f19fe8c4...6c18` and receipt `baeb2e9b-32fe-465f-9db9-5014e42dc70d`, all matching the database
+  (release effect Confirmed/verified). So the artifact read works; the project page showing `{}` is a display issue only.
+- Over-claim: it added that the greeting function "with unit tests" was properly implemented, which the
+  deployment receipt does not prove (its own prompt forbids this). Model discipline, not a data fault.
+- Verdict: the report is possible and accurate on the facts, but not reliable unprompted. T048 stays open.
+
+## project_work release summary verified live (2026-12-08)
+
+- Change: `project_work` now attaches a `release` summary (target, candidate revision, receipt, `verified`) to
+  `deployment-evidence` outputs (`release-summary.ts`). Unit tests added; `npm run check` 127 tests, 0 failed, 2 skipped.
+  The PostgreSQL integration probe gained a matching assertion that has NOT been run.
+- Live: after rebuilding the server, "Report the outcome of run 2c0ac319." (no hint to read the artifact)
+  produced Completed / released with target `staging-fixture`, candidate `f19fe8c4...6c18` and receipt
+  `baeb2e9b-32fe-465f-9db9-5014e42dc70d`, matching the database. This meets the spec's report content
+  (US3 scenario 4) without a second tool call.
+- Remaining flaw: the same reply still claimed the work "met all requirements" and described the greet function and
+  tests as delivered. The receipt does not establish that; the prompt forbids it. Model over-claim, unfixed.
+- T048 stays open: interruption and skill/MCP cases are not exercised, and the over-claim persists.
+
+## Integration probe rerun (2026-12-08)
+
+- `bash test/integration/project-initialization.sh` first failed on a stale expectation: a silent closing
+  handoff now gets one extra attempt (original turn + two handoff attempts = 3 turns), not 2. The test now
+  expects 3 turns and asserts reconcile adds none. After that the script exited 0, including the new
+  release-summary assertion (`project_work` returns the verified target, candidate and receipt).
+- This covers the PostgreSQL-backed probe only; it is not a substitute for the live acceptance tasks.

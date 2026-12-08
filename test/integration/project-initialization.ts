@@ -415,6 +415,110 @@ const savedOutputExecutor = createPhaseExecutor(serviceModule, async turn => {
 if ((await savedOutputExecutor.execute(rejectedWithOutput)).kind !== 'uncertain' ||
     (await savedOutputExecutor.reconcile(rejectedWithOutput)).kind !== 'uncertain')
   throw Error('Malformed handoff with a saved output was retried');
+// Prose or non-object replies prove the specialist returned, so reconcile may retry once
+const proseRequest = await createRetryFixture('prose-retry');
+const proseExecutor = createPhaseExecutor(serviceModule, async () => ({ replyText: 'Here is the product brief you asked for. Status: ready.' }));
+if ((await proseExecutor.execute(proseRequest)).kind !== 'uncertain') throw Error('A prose reply was accepted as a handoff');
+const proseRecovery = await proseExecutor.reconcile(proseRequest);
+if (proseRecovery.kind !== 'advance' || proseRecovery.nextPhase !== proseRequest.phase ||
+    JSON.stringify(await proseExecutor.reconcile(proseRequest)) !== JSON.stringify(proseRecovery))
+  throw Error('A prose reply was not retried exactly once through reconciliation');
+const [proseRejection] = await database.unsafe<{ code: string; digest: string }>('select code, result_digest as digest from bp_phase_result_rejections where project_id=$1 and run_id=$2', [retryWorkflowProject.id, proseRequest.runId]);
+if (proseRejection?.code !== 'invalid_action_result' || proseRejection.digest.includes('product brief')) throw Error('The prose rejection stored more than a digest and code');
+const arrayRequest = await createRetryFixture('array-retry');
+const arrayExecutor = createPhaseExecutor(serviceModule, async () => ({ replyText: '["ready"]' }));
+if ((await arrayExecutor.execute(arrayRequest)).kind !== 'uncertain' || (await arrayExecutor.reconcile(arrayRequest)).kind !== 'advance')
+  throw Error('A non-object reply was not retried through reconciliation');
+const proseWithOutput = await createRetryFixture('prose-with-output');
+const proseSavedExecutor = createPhaseExecutor(serviceModule, async turn => {
+  await turn.tools[0].execute({ type: 'service-request', payload: { status: 'ready' } });
+  return { replyText: 'The brief is saved.' };
+});
+if ((await proseSavedExecutor.execute(proseWithOutput)).kind !== 'uncertain' ||
+    (await proseSavedExecutor.reconcile(proseWithOutput)).kind !== 'uncertain')
+  throw Error('A prose reply with a saved output was retried');
+// A turn that ends without any reply proves the specialist stopped, so reconcile may retry it once
+const endedRequest = await createRetryFixture('turn-ended');
+const endedExecutor = createPhaseExecutor(serviceModule, async () => { throw new Error('The turn finished without saying anything. private detail'); });
+if ((await endedExecutor.execute(endedRequest)).kind !== 'uncertain') throw Error('A turn that ended with no reply was accepted');
+const endedRecovery = await endedExecutor.reconcile(endedRequest);
+if (endedRecovery.kind !== 'advance' || endedRecovery.nextPhase !== endedRequest.phase ||
+    JSON.stringify(await endedExecutor.reconcile(endedRequest)) !== JSON.stringify(endedRecovery))
+  throw Error('A turn that ended with no reply was not retried exactly once through reconciliation');
+const [endedRejection] = await database.unsafe<{ code: string; digest: string }>('select code, result_digest as digest from bp_phase_result_rejections where project_id=$1 and run_id=$2', [retryWorkflowProject.id, endedRequest.runId]);
+if (endedRejection?.code !== 'turn_ended' || endedRejection.digest.includes('private detail')) throw Error('The ended-turn rejection stored more than a digest and code');
+const endedWithOutput = await createRetryFixture('turn-ended-with-output');
+const endedSavedExecutor = createPhaseExecutor(serviceModule, async turn => {
+  await turn.tools[0].execute({ type: 'service-request', payload: { status: 'ready' } });
+  throw new Error("The routine's turn was stopped after 1200s.");
+});
+if ((await endedSavedExecutor.execute(endedWithOutput)).kind !== 'uncertain' ||
+    (await endedSavedExecutor.reconcile(endedWithOutput)).kind !== 'uncertain')
+  throw Error('A turn that ended after saving an output was retried');
+// A specialist that saved its output and then said nothing is asked once for the handoff, with no tools
+const handoffRequest = await createRetryFixture('handoff-only');
+let handoffTurns = 0; let handoffToolCount = -1; let handoffSaved = '';
+const handoffExecutor = createPhaseExecutor(serviceModule, async turn => {
+  handoffTurns++;
+  if (handoffTurns === 1) {
+    const output = JSON.parse(await turn.tools[0].execute({ type: 'service-request', payload: { status: 'ready' } }));
+    handoffSaved = output.revisionId;
+    throw new Error('The turn finished without saying anything.');
+  }
+  handoffToolCount = turn.tools.length;
+  if (!turn.instruction.includes(handoffSaved)) throw Error('The handoff request did not list the saved revision');
+  return { replyText: JSON.stringify({ status: 'succeeded', outputs: [{ type: 'service-request', revisionId: handoffSaved }], evidence: { confirmed: handoffSaved } }) };
+});
+const handoffOutcome = await handoffExecutor.execute(handoffRequest);
+if (handoffOutcome.kind === 'uncertain' || handoffTurns !== 2 || handoffToolCount !== 0) throw Error('A closing handoff was not requested exactly once without tools');
+const handoffRejections = await database.unsafe('select 1 from bp_phase_result_rejections where project_id=$1 and run_id=$2', [retryWorkflowProject.id, handoffRequest.runId]);
+if (handoffRejections.length) throw Error('A recovered handoff left a rejection behind');
+// Prose after a saved output is also asked once for the closing handoff
+const proseHandoff = await createRetryFixture('handoff-after-prose');
+let proseHandoffTurns = 0; let proseHandoffSaved = '';
+const proseHandoffExecutor = createPhaseExecutor(serviceModule, async turn => {
+  proseHandoffTurns++;
+  if (proseHandoffTurns === 1) {
+    proseHandoffSaved = JSON.parse(await turn.tools[0].execute({ type: 'service-request', payload: { status: 'ready' } })).revisionId;
+    return { replyText: 'All done, the brief is saved.' };
+  }
+  return { replyText: JSON.stringify({ status: 'succeeded', outputs: [{ type: 'service-request', revisionId: proseHandoffSaved }], evidence: { confirmed: proseHandoffSaved } }) };
+});
+if ((await proseHandoffExecutor.execute(proseHandoff)).kind === 'uncertain' || proseHandoffTurns !== 2) throw Error('A prose closing reply after a saved output was not recovered with one follow-up');
+// A handoff the server rejects after real outputs were saved gets one corrective follow-up
+const correctedRequest = await createRetryFixture('handoff-corrected');
+let correctedTurns = 0; let correctedSaved = ''; let correctedInstruction = '';
+const correctedExecutor = createPhaseExecutor(serviceModule, async turn => {
+  correctedTurns++;
+  if (correctedTurns === 1) {
+    correctedSaved = JSON.parse(await turn.tools[0].execute({ type: 'service-request', payload: { status: 'ready' } })).revisionId;
+    return { replyText: JSON.stringify({ status: 'succeeded', outputs: [{ type: 'service-request', revisionId: 'made-up-id' }], evidence: { confirmed: 'made-up-id' } }) };
+  }
+  correctedInstruction = turn.instruction;
+  return { replyText: JSON.stringify({ status: 'succeeded', outputs: [{ type: 'service-request', revisionId: correctedSaved }], evidence: { confirmed: correctedSaved } }) };
+});
+if ((await correctedExecutor.execute(correctedRequest)).kind === 'uncertain' || correctedTurns !== 2 || !correctedInstruction.includes('The server rejected your closing reply') || !correctedInstruction.includes(correctedSaved))
+  throw Error('A rejected handoff was not corrected with exactly one follow-up');
+// A rejected correction is held, not asked again
+const stubbornRequest = await createRetryFixture('handoff-stubborn');
+let stubbornTurns = 0;
+const stubbornExecutor = createPhaseExecutor(serviceModule, async turn => {
+  stubbornTurns++;
+  if (stubbornTurns === 1) await turn.tools[0].execute({ type: 'service-request', payload: { status: 'ready' } });
+  return { replyText: JSON.stringify({ status: 'succeeded', outputs: [{ type: 'service-request', revisionId: 'made-up-id' }], evidence: { confirmed: 'made-up-id' } }) };
+});
+if ((await stubbornExecutor.execute(stubbornRequest)).kind !== 'uncertain' || stubbornTurns !== 2 || (await stubbornExecutor.reconcile(stubbornRequest)).kind !== 'uncertain')
+  throw Error('A rejected correction was repeated or retried');
+// If the follow-up is also empty, it is asked once more, then the turn is held and never repeated
+const silentRequest = await createRetryFixture('handoff-silent');
+let silentTurns = 0;
+const silentExecutor = createPhaseExecutor(serviceModule, async turn => {
+  silentTurns++;
+  if (silentTurns === 1) await turn.tools[0].execute({ type: 'service-request', payload: { status: 'ready' } });
+  throw new Error('The turn finished without saying anything.');
+});
+if ((await silentExecutor.execute(silentRequest)).kind !== 'uncertain' || silentTurns !== 3 || (await silentExecutor.reconcile(silentRequest)).kind !== 'uncertain' || silentTurns !== 3)
+  throw Error('A silent follow-up was retried more than once or repeated');
 const retryRequest = await createRetryFixture('safe-retry');
 let retryTurns = 0;
 const retryExecutor = createPhaseExecutor(serviceModule, async turn => {
@@ -790,7 +894,7 @@ if (process.env.LIVE_WORKFLOW_MODEL && process.env.LIVE_TEMP_PLAN) {
       if (!result.isError) savedRun = JSON.parse(result.text).runId;
       return result.text;
     } }] });
-  if (!response.replyText || savedRun || !/cannot|can.t|unable|not (?:able|available)|lack|missing/i.test(response.replyText)) throw Error('Live Team Lead did not explain the missing incident capability.');
+  if (!response.replyText || savedRun || !/cannot|can.t|unable|not (?:able|available|support|listed)|no (?:such )?(?:action|capability)|lack|missing/i.test(response.replyText)) throw Error('Live Team Lead did not explain the missing incident capability.');
   console.log('Live Team Lead reported the missing incident capability without saving a misleading plan.');
 }
 if (process.env.LIVE_WORKFLOW_MODEL && !process.env.LIVE_SKIP_LEAD) {
@@ -1840,6 +1944,30 @@ const leadWork = await callNativeProjectTool(sweModule, actor, sweLead);
 const leadRun = !leadWork?.isError && JSON.parse(leadWork!.text).runs.find((run: any) => run.runId === approvalFixture.runId);
 const linkedDeployment = leadRun?.outputs.find((output: any) => output.type === 'deployment-evidence');
 if (!linkedDeployment) throw Error('Team Lead did not receive run-bound deployment evidence');
+if (linkedDeployment.release?.verified !== true || !linkedDeployment.release.target || !linkedDeployment.release.candidateRevision || !linkedDeployment.release.receipt) throw Error('Team Lead did not receive the verified release summary');
+// project_work must show the engine's held state, not only the stored Running state
+const [storedWorkRun] = await database.unsafe<{ state: string }>('select state from bp_workflow_runs where project_id=$1 and id=$2', [sweProject.id,approvalFixture.runId]);
+await database.unsafe("update bp_workflow_runs set state='Running' where project_id=$1 and id=$2", [sweProject.id,approvalFixture.runId]);
+let workEngineDown = false;
+const workEngine = Bun.serve({ port: 0, async fetch(request) {
+  const body = await request.json() as any;
+  if (workEngineDown) return new Response(null, { status: 503 });
+  if (new URL(request.url).pathname !== '/status' || body.run.runId !== approvalFixture.runId) return new Response(null, { status: 400 });
+  return Response.json({ snapshot: { state: 'uncertain', reason: 'A bounded structured action result is required.' } });
+} });
+const previousWorkEngine = process.env.WORKFLOW_ENGINE_URL;
+process.env.WORKFLOW_ENGINE_URL = `http://127.0.0.1:${workEngine.port}`;
+try {
+  const heldWork = JSON.parse((await callNativeProjectTool(sweModule, actor, sweLead))!.text).runs.find((run: any) => run.runId === approvalFixture.runId);
+  if (heldWork?.state !== 'Running' || heldWork.engineState !== 'uncertain' || heldWork.reasonCode !== 'specialist-result-shape') throw Error(`Team Lead work status hid a held run: ${JSON.stringify(heldWork)}`);
+  workEngineDown = true;
+  const unconfirmedWork = JSON.parse((await callNativeProjectTool(sweModule, actor, sweLead))!.text).runs.find((run: any) => run.runId === approvalFixture.runId);
+  if (unconfirmedWork?.engineState !== 'unavailable' || unconfirmedWork.reasonCode !== undefined) throw Error(`Team Lead work status did not flag an unconfirmed run: ${JSON.stringify(unconfirmedWork)}`);
+} finally {
+  if (previousWorkEngine === undefined) delete process.env.WORKFLOW_ENGINE_URL; else process.env.WORKFLOW_ENGINE_URL = previousWorkEngine;
+  workEngine.stop();
+  await database.unsafe('update bp_workflow_runs set state=$3 where project_id=$1 and id=$2', [sweProject.id,approvalFixture.runId,storedWorkRun.state]);
+}
 const leadEvidence = await callNativeProjectTool(sweModule, actor, { ...sweLead, name: 'project_artifact_read', args: { artifactId: linkedDeployment.artifactId, revisionId: linkedDeployment.revisionId } });
 if (leadEvidence?.isError || JSON.parse(leadEvidence!.text).payload?.receipt !== 'fixture-stage-receipt') throw Error('Team Lead could not read its authorized deployment evidence');
 if (process.env.LIVE_WORKFLOW_MODEL && process.env.LIVE_RELEASE_SUMMARY) {

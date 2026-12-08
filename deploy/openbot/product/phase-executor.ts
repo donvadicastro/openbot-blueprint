@@ -118,12 +118,19 @@ export function createPhaseExecutor(module: ProductModule, runTurn: RunTurn): Wo
         if (!tool || tool.transport !== 'mcp' || tool.access !== 'read' || !tool.nativeRefs?.length || !tool.resourceBindings?.length) return [];
         return tool.nativeRefs.map(nativeRef => ({ toolId, nativeRef, resourceBindings: tool.resourceBindings! }));
       });
+      // Outputs this turn saved through the server, so a missing closing reply can be asked for once
+      const savedOutputs: { type: string; revisionId: string }[] = [];
       const tools: Tool[] = [{ name: 'project_phase_output', kind: 'output', description: 'Save one structured output using its declared type and schema. Returns a revision ID.',
         execute: async args => {
           if (!args || typeof args !== 'object' || Array.isArray(args)) return 'Refused: provide an output type and object.';
           const value = args as Record<string, unknown>;
           if (Object.keys(value).some(key => key !== 'type' && key !== 'payload') || typeof value.type !== 'string' || !value.payload || typeof value.payload !== 'object' || Array.isArray(value.payload)) return 'Refused: provide an output type and object.';
-          try { return JSON.stringify(await module.database.begin(tx => savePhaseOutput(tx, request, value.type as string, value.payload as Record<string, JsonValue>))); }
+          try {
+            const saved = await module.database.begin(tx => savePhaseOutput(tx, request, value.type as string, value.payload as Record<string, JsonValue>));
+            const revisionId = (saved as { revisionId?: unknown } | undefined)?.revisionId;
+            if (typeof revisionId === 'string') savedOutputs.push({ type: value.type as string, revisionId });
+            return JSON.stringify(saved);
+          }
           catch (error) { return error instanceof ProductError ? `Refused: ${error.message}` : 'Refused: the output could not be saved.'; }
         } }];
       if (phase.definition.projectType === 'software-development' && phase.action.outputTypes.includes('qa-evidence')) {
@@ -163,52 +170,107 @@ export function createPhaseExecutor(module: ProductModule, runTurn: RunTurn): Wo
         `The inputs array below contains the available pinned records. Each item has a type, an opaque revisionId, and its payload. Copy revisionId exactly when referring to that record; do not require revision IDs to look like Git commits. Available input references: ${JSON.stringify(context.inputs.map(input => ({ type: input.type, revisionId: input.revisionId })))}.`,
         ...(context.omittedGuidance ? [`Some older project feedback was omitted to keep this turn bounded (${context.omittedGuidance} guidance entries). Use the most recent supplied guidance; call out any missing context that affects the task.`] : []),
         ...(configuredMcp.length ? ['Read-only MCP tools may be available only for resources bound to this phase’s visible artifact fields. Use the exact supplied native tool grant; never substitute a different project, repository or resource.'] : ['No project-scoped MCP tool is configured for this phase. Do not use an unrelated connector to access project resources.']),
-        ...(phase.action.outputTypes.includes('qa-evidence') ? ['For QA outputs, candidateRevision is the candidate input revisionId, not the Git commit in its payload; briefRevision is the change-brief input revisionId. To execute a QA command, call project_phase_workspace with {"tool":"test-runner","argv":[...]}: test-runner is the argument value, not a separate function. Do not record progress until the test plan was saved and its returned revisionId is available.'] : []),
+        ...(phase.action.outputTypes.includes('qa-evidence') ? ['For QA outputs, candidateRevision is the candidate input revisionId, not the Git commit in its payload; briefRevision is the change-brief input revisionId. To execute a QA command, call project_phase_workspace with {"tool":"test-runner","argv":[...]}: test-runner is the argument value, not a separate function. The test-runner is read-only: it can run the existing tests but cannot create or edit files, so never use it to write code. To run the tests of this project use, for example, {"tool":"test-runner","argv":["node","--test"]}, or the command named in the package.json test script. Do not record progress until the test plan was saved and its returned revisionId is available.'] : []),
+        ...(phase.definition.projectType === 'software-development' && phase.action.id === 'prepare-release' ? ['This action only prepares a release that is already implemented and verified. The request text below describes the change that was built, so never implement, edit or test anything, and do not call any workspace tool. Check that the candidate, qa-evidence, release-runbook and release-target inputs are present, then return {"status":"succeeded","outputs":[],"evidence":{"result":"<the revisionId of the qa-evidence input>"}}. Use "blocked" with a reason only if one of those inputs is missing.'] : []),
         JSON.stringify({ request: phase.requestText, role: phase.role.responsibility, action: phase.action,
           outputTypes, inputs: context.inputs, sourceRevision: context.sourceRevision, projectFeedback: context.guidance, clarifications: context.clarifications }),
         ...(phase.definition.projectType === 'software-development' && phase.action.outputTypes.includes('candidate') ? [
-          'Start by calling project_phase_workspace with {"step":1,"tool":"workspace-edit","argv":["git","status","--short","--branch"]}. Use noninteractive commands. Read the relevant files directly, then edit using python3 -c with pathlib.Path.write_text. Interactive editors cannot receive keystrokes. Each new command uses the next step number. When checks pass, commit locally; you may use git -c user.name=Engineering -c user.email=engineering@localhost commit. Read HEAD and save the candidate with project_phase_output. Only after that tool returns its revisionId, return {"status":"succeeded","outputs":[{"type":"candidate","revisionId":"<returned revisionId>"}],"evidence":{"result":"<same revisionId>"}}. If a required decision is missing, ask for it before any workspace command.',
+          'Start by calling project_phase_workspace with {"step":1,"tool":"workspace-edit","argv":["git","status","--short","--branch"]}. Use noninteractive commands. Read the relevant files directly, then edit using python3 -c with pathlib.Path.write_text. Interactive editors cannot receive keystrokes. Each new command uses the next step number. When checks pass, commit locally; you may use git -c user.name=Engineering -c user.email=engineering@localhost commit. Read HEAD and save the candidate with project_phase_output. The candidate payload has exactly three fields: revision is the Git commit printed by git rev-parse HEAD; briefRevision is the revisionId of the change-brief input; sourceRevision is the sourceRevision value supplied in the turn context. briefRevision and sourceRevision are opaque IDs, not Git objects, so never pass them to git. The server accepts the candidate only if your most recent workspace command succeeded, so make git rev-parse HEAD your last command and save the candidate immediately; if any later command fails, run git rev-parse HEAD again before saving. Only after that tool returns its revisionId, return {"status":"succeeded","outputs":[{"type":"candidate","revisionId":"<returned revisionId>"}],"evidence":{"result":"<same revisionId>"}}. If a required decision is missing, ask for it before any workspace command.',
         ] : []),
       ].join('\n');
+      // The specialist saved its outputs but gave no usable closing reply: ask once for the handoff only, with no tools
+      const requestClosing = async (rejected?: string): Promise<string | undefined> => {
+        if (!savedOutputs.length) return undefined;
+        // A tool-less turn can also end empty, so allow one more attempt
+        for (let attempt = 0; attempt < 2; attempt++) try {
+          const closing = (await runTurn({ ownerUserId: phase.actorId, agentId: phase.botId, tools: [], projectMcp: { request, grants: [] },
+            instruction: [
+              `You just finished the "${phase.action.id}" action for the "${phase.role.id}" role, but your closing reply was missing or was not one raw JSON object. Do not call any tools and do not change anything.`,
+              ...(rejected ? [`The server rejected your closing reply: ${rejected}`] : []),
+              `The server confirms these outputs were saved by your turn: ${JSON.stringify(savedOutputs)}.`,
+              `Return one raw JSON object without Markdown fences or surrounding text: {"status":string,"outputs":[{"type":string,"revisionId":string}],"evidence":{}}. Use only the revision IDs listed above. The status must be exactly one of ${JSON.stringify(phase.action.results.map(result => result.status))}; use "failed" with a "reason" if the action was not completed.`,
+              `For the chosen status, include every requiredOutputTypes item in outputs and every requiredEvidence key in evidence, each evidence value being a revision ID listed above. The exact requirements are: ${JSON.stringify(phase.action.results)}.`,
+            ].join('\n') })).replyText;
+          console.info(JSON.stringify({ event: 'workflow-turn-handoff-requested', phase: request.phase, occurrence: request.occurrence }));
+          return closing;
+        } catch (error) {
+          // Bounded identifier only; the message may carry specialist text
+          console.warn(JSON.stringify({ event: 'workflow-turn-handoff-failed', errorName: error instanceof Error ? error.name.replace(/[^A-Za-z0-9]/g, '').slice(0, 60) : typeof error, phase: request.phase, occurrence: request.occurrence }));
+        }
+        return undefined;
+      };
+      // Refusals are fixed server sentences, never specialist text; log them so a stalled protocol can be diagnosed
+      for (const tool of tools) {
+        const run = tool.execute;
+        tool.execute = async args => {
+          const output = await run(args);
+          if (output.startsWith('Refused')) console.warn(JSON.stringify({ event: 'workflow-tool-refused', tool: tool.name, message: output.slice(0, 200), phase: request.phase, occurrence: request.occurrence }));
+          return output;
+        };
+      }
       let replyText: string;
       try {
         const turn = await runTurn({ ownerUserId: phase.actorId, agentId: phase.botId, instruction, tools,
           projectMcp: { request, grants: configuredMcp } });
         replyText = turn.replyText;
-      } catch { return { kind: 'uncertain', reason: 'The specialist turn did not return a confirmed structured result.' }; }
-      let reply: unknown;
-      try { reply = parseSpecialistJson(replyText); }
-      catch { return { kind: 'uncertain', reason: 'The specialist returned an invalid result.' }; }
-      if (!reply || typeof reply !== 'object' || Array.isArray(reply)) return { kind: 'uncertain', reason: 'The specialist returned an invalid result.' };
-      const value = reply as Record<string, unknown>;
-      const result = { projectId: request.projectId, runId: request.runId, occurrenceId: phase.occurrenceId,
-        assignmentId: phase.assignmentId, actionId: phase.actionId, attempt: phase.attempt, runRevision: phase.runRevision,
-        status: value.status, outputs: value.outputs, evidence: value.evidence,
-        ...(value.question !== undefined ? { question: value.question } : {}),
-        ...(value.reason !== undefined ? { reason: value.reason } : {}) } as ActionResult;
-      try {
-        return await module.database.begin(async tx => {
-          await recordPhaseResult(tx, request, result, module);
-          if (phase.definition.projectType === 'software-development' && phase.actionId === 'prepare-release') await requireReleaseInputs(tx, request);
-          return await applyPhaseResult(tx, request, result) as Awaited<ReturnType<WorkflowActivityHandler['execute']>>;
-        });
       } catch (error) {
-        if (error instanceof ProductError && (error.status === 422 || error.code === 'stale_action_result')) {
-          // Validation failed inside a rolled-back transaction. Preserve only a
-          // digest and code in a new transaction, bound to the original claim.
-          try {
-            const digest = contentDigest(result as unknown as JsonValue);
-            await module.database.begin(async tx => {
-              const [receipt] = await tx.unsafe<{ state: string }>(`select state from bp_phase_activity_receipts
-                where project_id=$1 and run_id=$2 and occurrence_id=$3 and attempt=$4 and request_digest=$5 for share`,
-              [request.projectId, request.runId, phase.occurrenceId, phase.attempt, contentDigest(request as unknown as JsonValue)]);
-              if (receipt?.state !== 'Running') return;
-              await tx.unsafe(`insert into bp_phase_result_rejections(project_id,run_id,occurrence_id,attempt,result_digest,code)
-                values($1,$2,$3,$4,$5,$6) on conflict do nothing`, [request.projectId, request.runId, phase.occurrenceId, phase.attempt, digest, error.code]);
-            });
-          } catch { /* Never treat failed audit persistence as permission to retry. */ }
+        // runTurn throws only after the turn has stopped, so record that it ended; reconcile applies the retry guards
+        const ended = classifyTurnEnd(error);
+        // Error name and HTTP status are bounded identifiers; the message is never logged
+        const name = error instanceof Error ? error.name.replace(/[^A-Za-z0-9]/g, '').slice(0, 60) : typeof error;
+        const status = typeof (error as { status?: unknown })?.status === 'number' ? (error as { status: number }).status : undefined;
+        console.warn(JSON.stringify({ event: 'workflow-turn-ended', reason: ended, errorName: name, ...(status !== undefined ? { status }: {}), ...(name === 'RoutineTurnRunError' && error instanceof Error ? { agentError: error.message.slice(0, 200) } : {}), phase: request.phase, occurrence: request.occurrence, savedOutputs: savedOutputs.length }));
+        const closing = ended === 'empty-reply' ? await requestClosing() : undefined;
+        if (closing === undefined) {
+          await recordRejection(module, request, phase.occurrenceId, phase.attempt, contentDigest({ turnEnded: ended }), 'turn_ended');
+          return { kind: 'uncertain', reason: 'The specialist turn did not return a confirmed structured result.' };
         }
-        return { kind: 'uncertain', reason: error instanceof ProductError ? error.message : 'The specialist result could not be confirmed.' };
+        replyText = closing;
+      }
+      // A reply that is not one JSON object proves the specialist returned; keep a digest so reconcile can retry
+      let reply: unknown;
+      const parse = (text: string) => { try { const value = parseSpecialistJson(text); return value && typeof value === 'object' && !Array.isArray(value) ? value : undefined; } catch { return undefined; } };
+      reply = parse(replyText);
+      if (reply === undefined) {
+        const closing = await requestClosing();
+        if (closing !== undefined) { replyText = closing; reply = parse(replyText); }
+      }
+      if (reply === undefined) {
+        await recordRejection(module, request, phase.occurrenceId, phase.attempt, contentDigest({ unparsedReply: replyText }), 'invalid_action_result');
+        return { kind: 'uncertain', reason: 'The specialist returned an invalid result.' };
+      }
+      let value = reply as Record<string, unknown>;
+      // One corrective follow-up is allowed after the server rejects a handoff whose outputs were really saved
+      for (let pass = 0; ; pass++) {
+        // Bounded diagnostics only: no reply text, reasons or revision IDs
+        console.info(JSON.stringify({ event: 'workflow-turn-result', phase: request.phase, occurrence: request.occurrence,
+          status: typeof value.status === 'string' ? value.status.slice(0, 40) : typeof value.status,
+          outputs: Array.isArray(value.outputs) ? value.outputs.length : typeof value.outputs }));
+        const result = { projectId: request.projectId, runId: request.runId, occurrenceId: phase.occurrenceId,
+          assignmentId: phase.assignmentId, actionId: phase.actionId, attempt: phase.attempt, runRevision: phase.runRevision,
+          status: value.status, outputs: value.outputs, evidence: value.evidence,
+          ...(value.question !== undefined ? { question: value.question } : {}),
+          ...(value.reason !== undefined ? { reason: value.reason } : {}) } as ActionResult;
+        try {
+          return await module.database.begin(async tx => {
+            await recordPhaseResult(tx, request, result, module);
+            if (phase.definition.projectType === 'software-development' && phase.actionId === 'prepare-release') await requireReleaseInputs(tx, request);
+            return await applyPhaseResult(tx, request, result) as Awaited<ReturnType<WorkflowActivityHandler['execute']>>;
+          });
+        } catch (error) {
+          if (error instanceof ProductError && (error.status === 422 || error.code === 'stale_action_result')) {
+            // The message is a fixed server sentence, never specialist text
+            console.warn(JSON.stringify({ event: 'workflow-result-rejected', code: error.code, message: error.message.slice(0, 200), phase: request.phase, occurrence: request.occurrence }));
+            if (pass === 0 && error.code === 'invalid_action_result') {
+              const corrected = parse(await requestClosing(error.message) ?? '');
+              if (corrected !== undefined) { value = corrected as Record<string, unknown>; continue; }
+            }
+            // Validation failed inside a rolled-back transaction. Preserve only a
+            // digest and code in a new transaction, bound to the original claim.
+            await recordRejection(module, request, phase.occurrenceId, phase.attempt, contentDigest(result as unknown as JsonValue), error.code);
+          }
+          return { kind: 'uncertain', reason: error instanceof ProductError ? error.message : 'The specialist result could not be confirmed.' };
+        }
       }
     },
     async reconcile(request) {
@@ -226,6 +288,29 @@ export function createPhaseExecutor(module: ProductModule, runTurn: RunTurn): Wo
   return executor;
 }
 
+// Bounded classes only: the error text may carry model or user content
+function classifyTurnEnd(error: unknown) {
+  const message = error instanceof Error ? error.message : '';
+  if (message.startsWith("The routine's turn was stopped after")) return 'timed-out';
+  if (message.startsWith('The turn finished without saying anything')) return 'empty-reply';
+  if (message.startsWith('The turn stopped to ask a question')) return 'asked-question';
+  return 'failed';
+}
+
+// Persist only a digest and code, bound to the original claim of a running receipt
+async function recordRejection(module: ProductModule, request: PhaseRequest, occurrenceId: string, attempt: number, digest: string, code: string) {
+  try {
+    await module.database.begin(async tx => {
+      const [receipt] = await tx.unsafe<{ state: string }>(`select state from bp_phase_activity_receipts
+        where project_id=$1 and run_id=$2 and occurrence_id=$3 and attempt=$4 and request_digest=$5 for share`,
+      [request.projectId, request.runId, occurrenceId, attempt, contentDigest(request as unknown as JsonValue)]);
+      if (receipt?.state !== 'Running') return;
+      await tx.unsafe(`insert into bp_phase_result_rejections(project_id,run_id,occurrence_id,attempt,result_digest,code)
+        values($1,$2,$3,$4,$5,$6) on conflict do nothing`, [request.projectId, request.runId, occurrenceId, attempt, digest, code]);
+    });
+  } catch { /* Never treat failed audit persistence as permission to retry. */ }
+}
+
 // A persisted rejection proves the specialist returned. A running receipt alone
 // cannot distinguish an interrupted response from a still-executing turn.
 async function recoverRejectedTurn(module: ProductModule, request: PhaseRequest) {
@@ -239,15 +324,15 @@ async function recoverRejectedTurn(module: ProductModule, request: PhaseRequest)
       const failed = phase.action.results.find(result => result.status === 'failed');
       if (phase.action.approvalRequired || !failed || failed.requiredOutputTypes.length || failed.requiredEvidence.length ||
           phase.plan.workflow.transitions.some(t => t.from === request.phase && t.when.status === 'failed')) return;
-      const [rejection] = await tx.unsafe(`select 1 from bp_phase_result_rejections
-        where project_id=$1 and run_id=$2 and occurrence_id=$3 and attempt=$4 and code='invalid_action_result'
+      const [rejection] = await tx.unsafe<{ code: string }>(`select code from bp_phase_result_rejections
+        where project_id=$1 and run_id=$2 and occurrence_id=$3 and attempt=$4 and code in ('invalid_action_result','turn_ended')
           and not exists (select 1 from bp_native_action_runs where project_id=$1 and run_id=$2 and occurrence_id=$3)
         limit 1`, [request.projectId, request.runId, phase.occurrenceId, phase.attempt]);
       if (!rejection) return;
       const failure: ActionResult = {
         projectId: request.projectId, runId: request.runId, occurrenceId: phase.occurrenceId,
         assignmentId: phase.assignmentId, actionId: phase.actionId, attempt: phase.attempt, runRevision: phase.runRevision,
-        status: 'failed', reason: 'The specialist returned an invalid handoff.', outputs: [], evidence: {},
+        status: 'failed', reason: rejection.code === 'turn_ended' ? 'The specialist turn ended without a handoff.' : 'The specialist returned an invalid handoff.', outputs: [], evidence: {},
       };
       await recordPhaseResult(tx, request, failure);
       // The normal failure path checks workspace grants, published outputs and

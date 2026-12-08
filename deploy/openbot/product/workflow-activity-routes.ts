@@ -38,7 +38,12 @@ export function createWorkflowActivityRoutes(token: string, handler: WorkflowAct
     try {
       const result = await handler[operation](request as PhaseRequest);
       return context.json(result);
-    } catch {
+    } catch (error) {
+      // Bounded identifiers only; fixed server sentences are safe, specialist text is never logged
+      const code = typeof (error as { code?: unknown })?.code === "string" ? (error as { code: string }).code.replace(/[^A-Za-z0-9_-]/g, "").slice(0, 80) : undefined;
+      console.warn(JSON.stringify({ event: "workflow-activity-failed", operation, errorName: error instanceof Error ? error.name.replace(/[^A-Za-z0-9]/g, "").slice(0, 60) : typeof error,
+        ...(code ? { code } : {}), ...(typeof (error as { status?: unknown })?.status === "number" ? { status: (error as { status: number }).status } : {}),
+        ...(error instanceof Error && error.name === "ProductError" ? { message: error.message.slice(0, 200) } : {}) }));
       // A transport failure must not be interpreted as permission to retry an effect.
       return context.json({ error: "The workflow activity could not be confirmed." }, 503);
     }

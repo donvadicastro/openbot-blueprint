@@ -96,8 +96,7 @@ test('default Compose provisions custom registration and separate model environm
   assert.equal(bot.environment.OPENBOT_TOOL_URL, 'http://server:3001/api/agent-tools/call');
   assert.equal(bot.ports, undefined);
   assert.deepEqual(Object.keys(bot.networks), ['agents']);
-  const revision = JSON.parse(await readFile(join(root, 'deploy/openbot/upstream.json'), 'utf8')).revision;
-  assert.ok(bot.build.context.endsWith(`#${revision}`));
+  assert.equal(bot.build.dockerfile, 'deploy/openbot/implementer.Dockerfile');
 
   const compatibility = spawnSync('docker', [...base, '-f', `${dirname(path)}/deployment/compose.custom-bot.yml`, 'config', '--format', 'json'], options);
   assert.equal(compatibility.status, 0, 'Reference override must remain compatible');

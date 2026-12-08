@@ -80,3 +80,25 @@ test('VM workspace requires a provider, verified image identity, and resource co
     assert.ok(errors(changed).length > 0);
   }
 });
+
+test('VM workspace accepts a pinned Node toolchain and rejects loose or unknown ones', () => {
+  const sha256 = { arm64: 'a'.repeat(64), x64: 'b'.repeat(64) };
+  const value = business();
+  value.initialization.workspace = {
+    kind: 'vm', provider: 'lima', image: 'https://example.invalid/guest.img',
+    imageDigest: `sha256:${'a'.repeat(64)}`, cpus: 2, memoryMb: 2048, diskGb: 10,
+    toolchain: { node: { version: 'v22.23.5', sha256 } },
+  };
+  assert.deepEqual(errors(value), []);
+  for (const change of [
+    b => { b.initialization.workspace.toolchain.node.version = 'latest'; },
+    b => { delete b.initialization.workspace.toolchain.node.sha256.x64; },
+    b => { b.initialization.workspace.toolchain.node.sha256.arm64 = 'abc'; },
+    b => { b.initialization.workspace.toolchain.python = { version: 'v3.12.0' }; },
+    b => { b.initialization.workspace.toolchain = {}; },
+  ]) {
+    const changed = structuredClone(value);
+    change(changed);
+    assert.ok(errors(changed).length > 0);
+  }
+});

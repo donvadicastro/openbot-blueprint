@@ -1,9 +1,11 @@
 import { ProductError, type ProductActor } from "./access.js";
+import { releaseSummary } from "./release-summary.js";
 import { requireNativeBotContext, type VerifiedNativeRun } from "./native-context.js";
 import { boundGuidance } from "./feedback-context.js";
 import { readGuidance, readGuidanceConflicts } from "./feedback.js";
 import { resolveAssignedArtifact, roleMayReadArtifact, type ArtifactRoleGrant } from "./store.js";
 import { requireReadyReports } from "./readiness-gate.js";
+import { readWorkflowEngineState } from "./workflow-reconcile.js";
 import type { ProductModule } from "./module.js";
 
 type Callback = { name: string; args: Record<string, unknown>; botId: string; actorId: string; run: VerifiedNativeRun };
@@ -46,8 +48,8 @@ export async function callNativeProjectTool(module: ProductModule, actor: Produc
           where w.project_id=$1 and w.native_channel_id=$2 order by r.created_at desc,r.id desc limit 25 for share of w,r`, [project.id,channelId]);
         const visibleRuns = [];
         for (const run of runs) {
-          const outputs = await transaction.unsafe<{ artifactId: string; revisionId: string; type: string }>(`
-            select distinct artifact.id as "artifactId",revision.id as "revisionId",artifact.type_key as type
+          const outputs = await transaction.unsafe<{ artifactId: string; revisionId: string; type: string; payload: unknown }>(`
+            select distinct artifact.id as "artifactId",revision.id as "revisionId",artifact.type_key as type,revision.payload as payload
             from bp_phase_results result join bp_action_attempts attempt on (attempt.project_id,attempt.run_id,attempt.occurrence_id,attempt.attempt)=(result.project_id,result.run_id,result.occurrence_id,result.attempt)
             cross join lateral jsonb_array_elements(result.result->'outputs') ref
             join bp_artifact_revisions revision on revision.project_id=result.project_id and revision.id=ref->>'revisionId'
@@ -72,10 +74,12 @@ export async function callNativeProjectTool(module: ProductModule, actor: Produc
                       where ir.project_id=proposal.project_id and ir.id=proposal.evidence->>dependency.field and ia.type_key=dependency.type and ia.status='supplied'
                         and (ia.allowed_user_ids is null or $3=any(ia.allowed_user_ids))))))
             order by artifact.type_key,revision.id limit 100`, [project.id,run.runId,actor.id]);
+          // Summarize only the fixed release fields so the outcome never depends on a second tool call
           visibleRuns.push({ ...run, outputs: outputs.filter(output => roleMayReadArtifact(
-            version.definition.business?.artifactTypes?.find(type => type.id === output.type), assignment.role)) });
+            version.definition.business?.artifactTypes?.find(type => type.id === output.type), assignment.role))
+            .map(({ payload, ...output }) => output.type === 'deployment-evidence' ? { ...output, release: releaseSummary(payload) } : output) });
         }
-        return { runs: visibleRuns };
+        return { runs: visibleRuns, projectId: project.id };
       }
       if (input.name === "project_workflows") {
         const business = version.definition.business;
@@ -128,11 +132,34 @@ export async function callNativeProjectTool(module: ProductModule, actor: Produc
       return { projectId: project.id, projectName: project.name, blueprintKey: project.blueprintKey,
         blueprintVersion: project.blueprintVersion, state, assignmentId, role: assignment.role, isTeamLead: assignment.role === business.teamLeadRole, artifacts };
     });
+    if (input.name === "project_work") {
+      // Enrich after the read transaction so engine calls never hold database locks
+      const work = value as { runs: WorkRun[]; projectId: string };
+      await withEngineState(module, actor, work.projectId, work.runs);
+      return { text: JSON.stringify({ runs: work.runs }), isError: false };
+    }
     return { text: JSON.stringify(value), isError: false };
   } catch (error) {
     if (error instanceof ProductError) return { text: refusal, isError: true };
     throw error;
   }
+}
+
+type WorkRun = { workItemId: string; runId: string; state: string; engineState?: string; reasonCode?: string };
+const engineStateCheckLimit = 10;
+
+/** Attach the engine's view of each active run so a held run is never reported as progressing. */
+async function withEngineState(module: ProductModule, actor: ProductActor, projectId: string, runs: WorkRun[]) {
+  const active = runs.filter(run => run.state === "Running");
+  await Promise.all(active.map(async (run, index) => {
+    // Bound engine calls per tool call; the rest are marked so they are not read as healthy
+    if (index >= engineStateCheckLimit) { run.engineState = "unchecked"; return; }
+    try {
+      const engine = await readWorkflowEngineState(module, actor, projectId, run.workItemId, run.runId) as { state: string; reasonCode?: string };
+      run.engineState = engine.state;
+      if (engine.reasonCode) run.reasonCode = engine.reasonCode;
+    } catch { run.engineState = "unavailable"; }
+  }));
 }
 
 /** Build native tools only for a verified project turn; each call rechecks access. */
@@ -174,7 +201,7 @@ export async function nativeProjectTools<T, U>(module: ProductModule, actor: Pro
       execute: async (args: unknown) => (await invoke("project_artifact_read", args))!.text },
     ...(isTeamLead ? [{ name: "project_workflows", ref: "project/project_workflows", description: "Read published workflows, their phases and transitions, and available roles and actions to select or propose a process. Availability does not mean a workflow has started.", parameters,
       execute: async (args: unknown) => (await invoke("project_workflows", args))!.text },
-      { name: "project_work", ref: "project/project_work", description: "Read workflow progress for work in this conversation; use authorized artifacts to verify outcomes.", parameters,
+      { name: "project_work", ref: "project/project_work", description: "Read workflow progress for work in this conversation; use authorized artifacts to verify outcomes. Each active run includes engineState (running, waiting, uncertain, blocked, complete, unavailable or unchecked) and sometimes a reasonCode; a state of Running alone does not mean the work is progressing.", parameters,
         execute: async (args: unknown) => (await invoke("project_work", args))!.text }] : []),
   ];
 }

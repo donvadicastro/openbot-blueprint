@@ -2,7 +2,8 @@ import { condition, defineQuery, defineSignal, proxyActivities, setHandler, slee
 import type { PhaseOutcome, PhaseRequest, RunInput, WorkflowActivities, WorkflowSnapshot } from './contracts.js';
 
 const activities = proxyActivities<WorkflowActivities>({
-  startToCloseTimeout: '5 minutes',
+  // Backstop above the longest configurable specialist turn (30 minutes); workflow code cannot read the environment
+  startToCloseTimeout: '35 minutes',
   // Unknown effects are reconciled explicitly; Temporal must not repeat them.
   retry: { maximumAttempts: 1 },
 });

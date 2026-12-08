@@ -10,6 +10,7 @@ import { captureSource } from "./source-import.js";
 import { registryTransaction } from "../../src/file-lock.js";
 import { guestIsolationSetup, guestIsolationVerify, guestProjectAccess } from "./guest-isolation.js";
 import { guestQaAction } from "./qa-sandbox.js";
+import { guestNodeInstall, nodeInstallArguments } from "./guest-toolchain.js";
 import { startWorkspaceEgressGateway, type WorkspaceEgressConfig, type WorkspaceEgressGateway } from "./egress-runtime.js";
 const execute = promisify(execFile);
 
@@ -59,6 +60,16 @@ export class LimaWorkspaceProvider {
   }
   private async configureIsolation(id: string) {
     await this.command(["shell", id, "--", "sudo", "-n", "sh", "-eu", "-c", guestIsolationSetup + guestIsolationVerify]);
+  }
+  /** Install the blueprint's pinned tools as root, outside the project namespace; idempotent. */
+  private async ensureToolchain(id: string, profile: Extract<BusinessWorkspace, { kind: "vm" }>) {
+    const args = nodeInstallArguments(profile);
+    if (!args) return;
+    try { await this.command(["shell", id, "--", "sudo", "-n", "sh", "-eu", "-c", guestNodeInstall, "openbot-node", ...args]); }
+    catch (error) {
+      if (error instanceof LimaPathError) throw error;
+      throw new Error("The VM toolchain could not be installed or verified.");
+    }
   }
   private async prepareProject(id: string) {
     await this.command(["shell", id, "--", "sh", "-eu", "-c", guestProjectAccess]);
@@ -157,15 +168,20 @@ test "$(stat -c '%u:%g:%a' /usr/local/share/ca-certificates/openbot-project-egre
     const id = this.id(installation, project);
     return registryTransaction(this.lockDirectory(id), async () => {
     const existing = await this.check(id);
-    if (existing.ready) return existing;
+    if (existing.ready) {
+      await this.ensureToolchain(id, profile);
+      return existing;
+    }
     if (existing.status === "IsolationUnverified") {
       await this.configureIsolation(id);
+      await this.ensureToolchain(id, profile);
       return this.check(id);
     }
     if (existing.status === "Unreachable") return existing;
     if (existing.status !== "Missing") {
       await this.command(["start", "--tty=false", id]);
       await this.configureIsolation(id);
+      await this.ensureToolchain(id, profile);
       return this.check(id);
     }
     const directory = await mkdtemp(join(tmpdir(), "openbot-lima-profile-"));
@@ -183,6 +199,7 @@ test "$(stat -c '%u:%g:%a' /usr/local/share/ca-certificates/openbot-project-egre
       }));
       await this.command(["start", "--tty=false", "--plain", "--name=" + id, config]);
       await this.configureIsolation(id);
+      await this.ensureToolchain(id, profile);
       return this.check(id);
     } finally {
       await rm(directory, { recursive: true, force: true });
