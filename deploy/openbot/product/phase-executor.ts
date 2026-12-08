@@ -219,7 +219,7 @@ export function createPhaseExecutor(module: ProductModule, runTurn: RunTurn): Wo
         // Error name and HTTP status are bounded identifiers; the message is never logged
         const name = error instanceof Error ? error.name.replace(/[^A-Za-z0-9]/g, '').slice(0, 60) : typeof error;
         const status = typeof (error as { status?: unknown })?.status === 'number' ? (error as { status: number }).status : undefined;
-        console.warn(JSON.stringify({ event: 'workflow-turn-ended', reason: ended, errorName: name, ...(status !== undefined ? { status }: {}), ...(name === 'RoutineTurnRunError' && error instanceof Error ? { agentError: error.message.slice(0, 200) } : {}), phase: request.phase, occurrence: request.occurrence, savedOutputs: savedOutputs.length }));
+        console.warn(JSON.stringify({ event: 'workflow-turn-ended', reason: ended, errorName: name, ...(status !== undefined ? { status }: {}), ...(name === 'RoutineTurnRunError' ? { agentErrorClass: classifyAgentError(error) } : {}), phase: request.phase, occurrence: request.occurrence, savedOutputs: savedOutputs.length }));
         const closing = ended === 'empty-reply' ? await requestClosing() : undefined;
         if (closing === undefined) {
           await recordRejection(module, request, phase.occurrenceId, phase.attempt, contentDigest({ turnEnded: ended }), 'turn_ended');
@@ -295,6 +295,13 @@ function classifyTurnEnd(error: unknown) {
   if (message.startsWith('The turn finished without saying anything')) return 'empty-reply';
   if (message.startsWith('The turn stopped to ask a question')) return 'asked-question';
   return 'failed';
+}
+
+// Fixed enum for agent-side failures; the text itself is never logged because it may carry model or user content
+function classifyAgentError(error: unknown) {
+  const message = error instanceof Error ? error.message : '';
+  if (/context length|too many tokens|tokens to keep/i.test(message)) return 'context-length';
+  return 'other';
 }
 
 // Persist only a digest and code, bound to the original claim of a running receipt
