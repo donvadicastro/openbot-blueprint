@@ -208,3 +208,7 @@ Primary references for the pinned source: [native Compose file](https://github.c
 Put project folders under `./projects` beside the Compose file, or set `PROJECTS_HOST_DIR` in `.env` to the host directory you want to browse. A relative value is resolved against the Compose directory for the containers and against the working directory for the host workspace provider, so start the provider from the repository root. Run `docker compose up -d server agent-computer` after changing it. Compose mounts the directory at `/projects` with read-only access in both services. Choose **Projects → New project**, browse to a folder, then select **Use this folder** and **Create project**.
 
 The picker lists folders under the configured root for signed-in OpenBot users. Individual bot environments still need their own workspace access where applicable.
+
+### Disposable staging fixture (acceptance only)
+
+To exercise an approved staging release, create a git-ignored `.env.staging` with `STAGING_TARGET_TOKEN` (random, at least 32 characters) and `STAGING_TARGET_ID` (for example `staging-fixture`). `scripts/start-all.sh` then adds `deploy/workflow/staging-fixture.compose.yml` automatically; without that file the stack starts with no staging target and release deployment stays held. Supply the project's `release-runbook` and a `release-target` whose `url` equals `STAGING_TARGET_ID` through project initialization. `scripts/start-all.sh` also sets `WORKFLOW_TURN_TIMEOUT_MS` to 20 minutes unless `.env` already sets it.

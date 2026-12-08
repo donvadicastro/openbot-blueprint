@@ -27,7 +27,17 @@ sleep 2
 kill -0 "$new" 2>/dev/null || { echo "Provider failed to start:" >&2; tail -20 .provider.log >&2; exit 1; }
 echo "Provider running (PID $new, log: .provider.log)"
 
+# Workflow turns may take long with a local model; keep an explicit setting from .env
+export WORKFLOW_TURN_TIMEOUT_MS="${WORKFLOW_TURN_TIMEOUT_MS:-1200000}"
+
+# Add the disposable staging fixture only when its credentials file exists (never committed)
+set -- --env-file .env -f docker-compose.yml
+if [ -f .env.staging ]; then
+  set -- --env-file .env --env-file .env.staging -f docker-compose.yml -f deploy/workflow/staging-fixture.compose.yml
+  echo "Including the staging fixture overlay (.env.staging)"
+fi
+
 # Build and start the Compose stack
-docker compose --profile build-only build implementer-upstream
-docker compose build
-docker compose up -d --force-recreate
+docker compose "$@" --profile build-only build implementer-upstream
+docker compose "$@" build
+docker compose "$@" up -d --force-recreate
