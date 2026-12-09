@@ -315,6 +315,12 @@ function classifyTurnEnd(error: unknown) {
 function classifyAgentError(error: unknown) {
   const message = error instanceof Error ? error.message : '';
   if (/context length|too many tokens|tokens to keep/i.test(message)) return 'context-length';
+  if (/ECONNREFUSED|ECONNRESET|ENOTFOUND|fetch failed|socket|connection/i.test(message)) return 'connection';
+  if (/\b429\b|rate.?limit/i.test(message)) return 'rate-limited';
+  if (/\b5\d\d\b|internal server error|bad gateway|unavailable/i.test(message)) return 'server-error';
+  if (/idle|stalled|no output|inactiv/i.test(message)) return 'idle';
+  if (/abort|cancel/i.test(message)) return 'aborted';
+  if (/model|provider|unloaded|not loaded/i.test(message)) return 'model';
   return 'other';
 }
 
