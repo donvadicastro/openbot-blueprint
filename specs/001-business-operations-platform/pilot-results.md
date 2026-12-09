@@ -590,3 +590,14 @@ target and runbook are supplied and the release path is exercised.
 - Finding: the QA model stops after marking scenarios running. The closing handoff is meant for a turn that did its work
   and only forgot to answer; here the work (run the tests, record results, save `qa-evidence`) was not done, and a
   tool-less turn cannot do it. A continuation turn with tools would fit; not implemented.
+
+### QA continuation turn (2026-12-09, not yet shown live)
+
+- After run 0960a9a5: when a QA turn ends with an empty reply (or a reply that is not JSON) after saving the `test-plan`
+  but before saving `qa-evidence`, the executor now runs one more turn with tools (`workflow-turn-continued`), once per
+  occurrence, before falling back to the tool-less closing handoff. Its instruction carries the saved plan, the saved
+  output ids and the latest recorded state of each scenario, and tells the model not to save the plan again and to
+  reconcile rather than repeat a command already started.
+- Verified: `npm run check` (130 tests) and the PostgreSQL integration script pass. No integration probe drives the
+  continuation itself (the QA fixture in the script shares state with later assertions); it is unproven until a live
+  QA run hits it.

@@ -213,6 +213,33 @@ export function createPhaseExecutor(module: ProductModule, runTurn: RunTurn): Wo
           return undefined;
         }
       };
+      // QA stopped before its work was done (plan saved, no qa-evidence): one more turn with tools, once per occurrence
+      let continued = false;
+      const requestContinue = async (): Promise<string | undefined> => {
+        const plan = savedOutputs.find(output => output.type === 'test-plan');
+        if (continued || !plan || !phase.action.outputTypes.includes('qa-evidence') || savedOutputs.some(output => output.type === 'qa-evidence')) return undefined;
+        continued = true;
+        try {
+          // Read back the saved plan and the latest recorded state of each scenario, so the follow-up needs no memory of the first turn
+          const state = await module.database.begin(async tx => {
+            const [revision] = await tx.unsafe<{ payload: unknown }>('select payload from bp_artifact_revisions where project_id=$1 and id=$2', [request.projectId, plan.revisionId]);
+            const scenarios = await tx.unsafe<{ scenarioId: string; status: string }>(`select distinct on (scenario_id) scenario_id as "scenarioId",status
+              from bp_qa_scenario_events where project_id=$1 and run_id=$2 and occurrence_id=$3 and attempt=$4 order by scenario_id,sequence desc`,
+            [request.projectId, request.runId, phase.occurrenceId, phase.attempt]);
+            return { plan: revision?.payload ?? null, scenarios };
+          });
+          const retry = (await runTurn({ ownerUserId: phase.actorId, agentId: phase.botId, instruction: [instruction,
+            'Your previous turn ended before the QA work was finished: the test plan was saved, but no qa-evidence was saved and the scenarios were not completed. Continue from here; do not start over and do not save the test plan again.',
+            `Saved by the earlier turn: ${JSON.stringify(savedOutputs)}. The saved test plan: ${JSON.stringify(state.plan)}. Recorded scenario states now: ${JSON.stringify(state.scenarios)}.`,
+            'Run the tests with project_phase_workspace and tool test-runner (use project_phase_reconcile instead if a command was already started), record each scenario with project_qa_progress using an exact observed line and the returned evidenceId, save qa-evidence with project_phase_output, then return the JSON object using only revisionId values the tools returned.'].join('\n'),
+          tools, projectMcp: { request, grants: configuredMcp } })).replyText;
+          console.info(JSON.stringify({ event: 'workflow-turn-continued', phase: request.phase, occurrence: request.occurrence }));
+          return retry;
+        } catch (error) {
+          console.warn(JSON.stringify({ event: 'workflow-turn-continue-failed', errorName: error instanceof Error ? error.name.replace(/[^A-Za-z0-9]/g, '').slice(0, 60) : typeof error, phase: request.phase, occurrence: request.occurrence }));
+          return undefined;
+        }
+      };
       // Refusals are fixed server sentences, never specialist text; log them so a stalled protocol can be diagnosed
       for (const tool of tools) {
         const run = tool.execute;
@@ -234,7 +261,7 @@ export function createPhaseExecutor(module: ProductModule, runTurn: RunTurn): Wo
         const name = error instanceof Error ? error.name.replace(/[^A-Za-z0-9]/g, '').slice(0, 60) : typeof error;
         const status = typeof (error as { status?: unknown })?.status === 'number' ? (error as { status: number }).status : undefined;
         console.warn(JSON.stringify({ event: 'workflow-turn-ended', reason: ended, errorName: name, ...(status !== undefined ? { status }: {}), ...(name === 'RoutineTurnRunError' ? { agentErrorClass: classifyAgentError(error) } : {}), phase: request.phase, occurrence: request.occurrence, savedOutputs: savedOutputs.length }));
-        const closing = ended === 'empty-reply' ? await requestClosing() : undefined;
+        const closing = ended === 'empty-reply' ? await requestContinue() ?? await requestClosing() : undefined;
         if (closing === undefined) {
           await recordRejection(module, request, phase.occurrenceId, phase.attempt, contentDigest({ turnEnded: ended }), 'turn_ended');
           return { kind: 'uncertain', reason: 'The specialist turn did not return a confirmed structured result.' };
@@ -246,7 +273,7 @@ export function createPhaseExecutor(module: ProductModule, runTurn: RunTurn): Wo
       const parse = (text: string) => { try { const value = parseSpecialistJson(text); return value && typeof value === 'object' && !Array.isArray(value) ? value : undefined; } catch { return undefined; } };
       reply = parse(replyText);
       if (reply === undefined) {
-        const closing = await requestClosing();
+        const closing = await requestContinue() ?? await requestClosing();
         if (closing !== undefined) { replyText = closing; reply = parse(replyText); }
       }
       if (reply === undefined) {
