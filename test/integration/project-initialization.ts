@@ -299,7 +299,7 @@ process.env.WORKSPACE_PROVIDER_URL = `http://127.0.0.1:${phaseProvider.port}`; p
 await database.unsafe("update bp_project_vms set provider_id='chain-vm',state='Ready' where project_id=$1", [chainProject.id]);
 await database.begin(tx => reservePhaseWorkspace(tx, chainRequest, 'test-runner', ['true']));
 let changedCommandRejected = false;
-try { await database.begin(tx => reservePhaseWorkspace(tx, chainRequest, 'test-runner', ['false'])); } catch (error: any) { changedCommandRejected = error.code === 'workspace_command_conflict'; }
+try { await database.begin(tx => reservePhaseWorkspace(tx, chainRequest, 'test-runner', ['false'])); } catch (error: any) { changedCommandRejected = error.code === 'workspace_command_conflict' && error.message.includes('Step 1 already holds a different command') && error.message.includes('was started but not confirmed'); }
 if (!changedCommandRejected) throw Error('workspace reservation accepted a changed command');
 const phaseRun = await database.begin(tx => runPhaseWorkspace(serviceModule, tx, chainRequest, 'test-runner', ['true']));
 const phaseReconcile = await database.begin(tx => runPhaseWorkspace(serviceModule, tx, chainRequest, 'test-runner'));
@@ -309,6 +309,9 @@ let workspaceEvidenceImmutable = false;
 try { await database.unsafe("update bp_phase_workspace_evidence set stdout='forged' where project_id=$1 and evidence_id=$2", [chainProject.id, phaseRun.evidenceId]); }
 catch { workspaceEvidenceImmutable = true; }
 if (!workspaceEvidenceImmutable) throw Error('workspace execution evidence was mutable');
+let completedStepGuidance = false;
+try { await database.begin(tx => reservePhaseWorkspace(tx, chainRequest, 'test-runner', ['false'])); } catch (error: any) { completedStepGuidance = error.code === 'workspace_command_conflict' && error.message.includes('Steps 1 to 1 are complete') && error.message.includes('Use step 2'); }
+if (!completedStepGuidance) throw Error('A completed workspace step did not tell the specialist which step number is next');
 phaseProviderOutput = 'changed';
 let changedReceiptRejected = false;
 try { await database.begin(tx => runPhaseWorkspace(serviceModule, tx, chainRequest, 'test-runner')); } catch (error: any) { changedReceiptRejected = error.code === 'workspace_evidence_conflict'; }

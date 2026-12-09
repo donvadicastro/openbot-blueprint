@@ -67,11 +67,22 @@ export async function reservePhaseWorkspace(tx: ProductQuery, request: PhaseRequ
     const [previous] = await tx.unsafe(`select 1 from bp_phase_workspace_evidence
       where project_id=$1 and run_id=$2 and occurrence_id=$3 and tool_key=$4 and step=$5 for share`,
     [request.projectId, request.runId, phase.occurrenceId, tool, step - 1]);
-    if (!previous) throw new ProductError(409, 'workspace_step_pending', 'Confirm the preceding workspace step before starting this one.');
+    if (!previous) throw new ProductError(409, 'workspace_step_pending', await stepGuidance(tx, request, phase.occurrenceId, tool));
   }
   await tx.unsafe(`insert into bp_phase_workspace_commands(project_id,run_id,occurrence_id,tool_key,argv_digest,step) values($1,$2,$3,$4,$5,$6) on conflict do nothing`, [request.projectId,request.runId,phase.occurrenceId,tool,digest,step]);
   const [command] = await tx.unsafe<{ tool: string; digest: string }>('select tool_key as tool,argv_digest as digest from bp_phase_workspace_commands where project_id=$1 and run_id=$2 and occurrence_id=$3 and step=$4 for share', [request.projectId,request.runId,phase.occurrenceId,step]);
-  if (!command || command.tool !== tool || command.digest !== digest) throw new ProductError(409, 'workspace_command_conflict', 'This phase is already bound to a different workspace command.');
+  if (!command || command.tool !== tool || command.digest !== digest) throw new ProductError(409, 'workspace_command_conflict', `Step ${step} already holds a different command. ${await stepGuidance(tx, request, phase.occurrenceId, tool)}`);
+}
+
+/** Tell the specialist which step number is valid next; only server-computed integers appear in the message. */
+async function stepGuidance(tx: ProductQuery, request: PhaseRequest, occurrenceId: string, tool: string) {
+  const [state] = await tx.unsafe<{ lastDone: number | null; lastReserved: number | null }>(`select
+    (select max(step) from bp_phase_workspace_evidence where project_id=$1 and run_id=$2 and occurrence_id=$3 and tool_key=$4) as "lastDone",
+    (select max(step) from bp_phase_workspace_commands where project_id=$1 and run_id=$2 and occurrence_id=$3 and tool_key=$4) as "lastReserved"`,
+  [request.projectId, request.runId, occurrenceId, tool]);
+  const done = state?.lastDone ?? 0, reserved = state?.lastReserved ?? 0;
+  if (reserved > done) return `Step ${reserved} was started but not confirmed: repeat the identical command for step ${reserved}, or call project_phase_reconcile with that step, before using another step number.`;
+  return `Steps 1 to ${done} are complete and a step number is never reused, even after a command that exited non-zero. Use step ${done + 1} for the next command.`;
 }
 
 /** Use only from the server-owned tool for the current claimed phase. */
@@ -99,7 +110,7 @@ export async function runPhaseWorkspace(module: ProductModule, tx: ProductQuery,
   const [command] = await tx.unsafe<{ tool: string; digest: string }>(`select tool_key as tool,argv_digest as digest from bp_phase_workspace_commands
     where project_id=$1 and run_id=$2 and occurrence_id=$3 and step=$4 for share`, [request.projectId,request.runId,phase.occurrenceId,step]);
   if (!command || command.tool !== tool || (qaRevision && command.digest === 'legacy-unverified') ||
-      (argv && command.digest !== contentDigest((qaRevision ? { argv, qaRevision } : argv) as unknown as JsonValue))) throw new ProductError(409, 'workspace_command_conflict', 'This phase is already bound to a different workspace command.');
+      (argv && command.digest !== contentDigest((qaRevision ? { argv, qaRevision } : argv) as unknown as JsonValue))) throw new ProductError(409, 'workspace_command_conflict', `Step ${step} holds a different command than the one supplied. ${await stepGuidance(tx, request, phase.occurrenceId, tool)}`);
   const operationKey = step === 1 ? request.operationKey : contentDigest([request.operationKey, 'workspace-step', step]);
   const result = await authorizedWorkspaceActionInTransaction(module, tx, { actor: { id: phase.actorId, role: 'user' }, projectId: request.projectId,
     assignmentId: phase.assignmentId, nativeBotId: phase.botId, actionId: phase.actionId, channelId: phase.channelId,
