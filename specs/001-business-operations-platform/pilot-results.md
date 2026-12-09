@@ -710,3 +710,15 @@ configured skill and an authorized MCP tool, plus refusal of an unauthorized one
 3. In-chat report and status accuracy (T048).
 4. Live feedback and reconnect (T031), then the temporary workflow live (T031, T048, SC-013, SC-014).
 5. T040 and T044, then the full pass (T043).
+
+## Held-run recovery docs and status for finished runs (2026-12-09)
+
+- T045 ticked: held-run recovery is now documented in `docs/docker-compose.md` ("Held runs and recovery"), and the normal
+  root-stack workflow acceptance was met by runs 2c0ac319 and 8df3c0ed plus the restart and crash recoveries above.
+- Status endpoint fix: it only looked at runs whose state was `Running`, so a completed run answered
+  `work_item_not_found`. It now includes `Blocked` and `Completed`. Live after a restart: run 8df3c0ed answers
+  `{"state":"complete"}`. The first call right after the restart failed with `workflow_unavailable`, probably because
+  the cold worker needed longer than the server's 5-second limit to replay a closed workflow; later calls took about
+  40 ms. Not fixed.
+- Skill/MCP: the SWE blueprint declares no native MCP refs or resource bindings (opt-in), so the T046 live case needs an
+  MCP server and a skill chosen and configured first.
