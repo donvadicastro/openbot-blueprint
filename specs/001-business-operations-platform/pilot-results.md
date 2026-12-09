@@ -601,3 +601,15 @@ target and runbook are supplied and the release path is exercised.
 - Verified: `npm run check` (130 tests) and the PostgreSQL integration script pass. No integration probe drives the
   continuation itself (the QA fixture in the script shares state with later assertions); it is unproven until a live
   QA run hits it.
+
+## Run 8df3c0ed, first run to pass QA on the clean checkout (2026-12-09)
+
+- Clarify, discover, implement (about 17 minutes, closing handoff) and verify succeeded; the run is `waiting` at the ship
+  decision, which stays with the user. The VM project is on a fresh branch from baseline `ec77e2e` with one Engineering
+  commit (clean checkout, fourth live confirmation).
+- QA: `test-plan` saved, both scenarios queued then running then `passed`, `qa-evidence` verdict `passed`.
+- Live: the new schema refusal fired and the model corrected itself ("$.results[0]: unknown property evidenceId;
+  $.results[1]: unknown property evidenceId. Correct those fields and save again."). A second refusal ("QA output must
+  match the assigned candidate, scenarios and workspace evidence.") then preceded the accepted save.
+- Not exercised: the QA continuation turn (`workflow-turn-continued` did not fire; QA finished in one turn), the QA
+  progress refusal messages, and the step guidance.
