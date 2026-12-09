@@ -398,7 +398,7 @@ if [ ! -d "$dir" ] || [ ! -s "$HOME/.openbot/base-commit" ]; then echo no-baseli
 base=$(cat "$HOME/.openbot/base-commit")
 case "$base" in *[!a-f0-9]*) echo uncertain; exit 0 ;; esac
 cd "$dir" || { echo uncertain; exit 0; }
-outcome=$(sudo -n ip netns exec openbot-project unshare --mount --propagation private sh -c 'mount -t tmpfs -o nosuid,nodev,mode=755 tmpfs /run || exit 125; exec runuser -u openbot-project -- setpriv --no-new-privs -- "$@"' openbot-exec env GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null sh -eu -c 'g() { git -c core.hooksPath=/dev/null -c core.fsmonitor=false "$@"; }
+outcome=$(sudo -n ip netns exec openbot-project unshare --mount --propagation private sh -c 'mount -t tmpfs -o nosuid,nodev,mode=755 tmpfs /run || exit 125; exec runuser -u openbot-project -- setpriv --no-new-privs -- "$@"' openbot-exec env GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null GIT_NO_REPLACE_OBJECTS=1 GIT_ATTR_NOSYSTEM=1 sh -eu -c 'g() { git -c core.hooksPath=/dev/null -c core.fsmonitor=false "$@"; }
 g cat-file -e "$1^{commit}" || { echo uncertain; exit 0; }
 g checkout -q -f --no-recurse-submodules -B "$2" "$1"
 g clean -fdxq
