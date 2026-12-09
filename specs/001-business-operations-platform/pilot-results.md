@@ -537,3 +537,11 @@ target and runbook are supplied and the release path is exercised.
   plain folder and a folder with commits and uncommitted files.
 - Not verified: the live path. Reset fails closed: a VM with no `base-commit` refuses the implement step (`workspace_baseline_missing`) until re-imported; the test project's VM needs a replace re-import, and the host provider must be restarted with the new code.
   No automated test drives the server-side hook through an implement step.
+
+### Live baseline on the test project VM (2026-12-09)
+
+- Restarted the host provider (new code) and rebuilt the Compose stack with `scripts/start-all.sh`.
+- A replace import with an unchanged source revision is a no-op, so existing VMs had no migration path. The old project
+  was moved to `$HOME/.openbot/backups/source-Hs7s84XU/project` inside VM `obot-3f11daecb1c3b74f9a7f3e7b`, then the import
+  was re-run: `$HOME/.openbot/base-commit` = `ec77e2e…`, project is a single "Imported source" commit, clean tree.
+- Gap: no supported way to add a baseline to an existing VM except this manual move. Not yet exercised by an implement run.
