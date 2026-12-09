@@ -4,6 +4,8 @@ import type { PhaseOutcome, PhaseRequest, RunInput, WorkflowActivities, Workflow
 const activities = proxyActivities<WorkflowActivities>({
   // Backstop above the longest configurable specialist turn (30 minutes); workflow code cannot read the environment
   startToCloseTimeout: '35 minutes',
+  // A restarted or lost worker stops heartbeating; surface that within minutes instead of the full backstop
+  heartbeatTimeout: '2 minutes',
   // Unknown effects are reconciled explicitly; Temporal must not repeat them.
   retry: { maximumAttempts: 1 },
 });

@@ -1,5 +1,6 @@
 import { request as httpRequest } from 'node:http';
 import { request as httpsRequest } from 'node:https';
+import { Context } from '@temporalio/activity';
 import type { PhaseOutcome, PhaseRequest, WorkflowActivities } from './contracts.js';
 
 function parseOutcome(value: unknown, reconcile: boolean): PhaseOutcome | { kind: 'not-started' } {
@@ -44,15 +45,22 @@ function post(url: URL, headers: Record<string, string>, body: string, timeoutMs
 }
 
 /** The endpoint is a private OpenBot policy adapter, never a model-provided URL. */
-export function createActivities(endpoint: string, token: string, turnTimeoutMs?: number): WorkflowActivities {
+export function createActivities(endpoint: string, token: string, turnTimeoutMs?: number, heartbeatMs = 30000): WorkflowActivities {
   const base = new URL(endpoint);
   if (!['http:', 'https:'].includes(base.protocol) || base.username || base.password || token.length < 32) throw new Error('Configure the private workflow activity endpoint and token.');
   if (turnTimeoutMs !== undefined && (!Number.isInteger(turnTimeoutMs) || turnTimeoutMs < 60000 || turnTimeoutMs > 1800000)) throw new Error('The workflow turn timeout must be a whole number of milliseconds from 60000 to 1800000.');
   // Outlast the server's specialist turn limit so a late result is not abandoned by the worker
   const callTimeoutMs = turnTimeoutMs === undefined ? 240000 : turnTimeoutMs + 30000;
+  // Report liveness while the long call runs so Temporal notices a lost worker without waiting for the full timeout
+  async function withHeartbeat<T>(work: Promise<T>) {
+    const beat = () => { try { Context.current().heartbeat(); } catch { /* not running inside an activity */ } };
+    beat();
+    const timer = setInterval(beat, heartbeatMs);
+    try { return await work; } finally { clearInterval(timer); }
+  }
   async function call(operation: 'execute' | 'reconcile', request: PhaseRequest) {
-    const response = await post(new URL(`/internal/workflow-activities/${operation}`, base),
-      { 'content-type': 'application/json', authorization: `Bearer ${token}` }, JSON.stringify(request), callTimeoutMs);
+    const response = await withHeartbeat(post(new URL(`/internal/workflow-activities/${operation}`, base),
+      { 'content-type': 'application/json', authorization: `Bearer ${token}` }, JSON.stringify(request), callTimeoutMs));
     if (!response.ok) throw new Error('The OpenBot workflow activity was not confirmed.');
     return parseOutcome(response.json(), operation === 'reconcile');
   }

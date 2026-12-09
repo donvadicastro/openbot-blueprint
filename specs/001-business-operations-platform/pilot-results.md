@@ -461,3 +461,36 @@ target and runbook are supplied and the release path is exercised.
   expects 3 turns and asserts reconcile adds none. After that the script exited 0, including the new
   release-summary assertion (`project_work` returns the verified target, candidate and receipt).
 - This covers the PostgreSQL-backed probe only; it is not a substitute for the live acceptance tasks.
+
+## Interruption case: workflow worker restart mid-implement (2026-12-08, run 10feafe6)
+
+- Setup: fresh run (`farewell(name)` request). The workflow worker container was restarted at 16:37:21 EST
+  while the Engineering turn was running.
+- The Engineering turn was not interrupted: it finished once (one receipt, one result, 17 workspace commands, no
+  repeated turn or effect; an empty closing reply was recovered by the handoff request). The server moved the run to `verify`.
+- Gap: Temporal kept the lost `executePhase` activity as `Started` (owned by the killed worker) until its
+  35-minute start-to-close timeout (22:12:04 UTC; the activity has no heartbeat and one attempt). The engine then
+  reported `uncertain` / `phase-result-unconfirmed` while the database already showed `verify`.
+- Recovery: `POST .../reconcile` returned accepted; verify ran once (attempt 1), QA succeeded, and the run is
+  waiting on the ship decision. Recovery therefore works, but only after the 35-minute wait plus a manual reconcile.
+- Not fixed: adding an activity heartbeat or shortening the timeout would detect a lost worker in about a minute.
+  That is a change to `deploy/workflow/src` and has not been made.
+- Pending at the time of writing: decision 59cb6118 (ship / verify-only) belongs to the user.
+
+## Interruption case re-run with activity heartbeat (2026-12-09, run 426d6485)
+
+- Fix: `executePhase`/`reconcilePhase` now heartbeat every 30 seconds while the call to OpenBot runs, and the
+  workflow sets `heartbeatTimeout: '2 minutes'` (`deploy/workflow/src`). `@temporalio/activity` 1.25.0 is now an
+  explicit dependency (already locked as a transitive dependency of the worker; no new package).
+  Unit test: heartbeats repeat during a slow call and stop afterwards. The three Temporal-test-server tests could
+  not run here (the test server cannot be downloaded), so the recovery tests were not re-run.
+- Live result: worker restarted at 09:56:06 during implement; the engine reported `uncertain`
+  (`phase-result-unconfirmed`) at 09:58:08, about 2 minutes later, instead of 35 minutes (run 10feafe6).
+- The Engineering turn kept running on the server and finished once (one receipt, no repeated turn or effect).
+  After `POST .../reconcile` the run moved to verify.
+- Separate failure: the QA turn then failed (two refused `project_qa_progress` calls, then a refused `qa-evidence`
+  save), so the run is held `uncertain` in verify; reconcile does not retry because the QA step holds workspace
+  evidence. This is the known QA tool-discipline flakiness, not the restart or heartbeat.
+- Also: run 56ab689d never left clarify (three `invalid_action_result` rejections of Team Lead's brief), so the
+  Team Lead clarify step is flaky for some request wordings; cause not established (only a digest is stored).
+- Open for T048: skill/MCP case; Team Lead over-claim; QA and clarify model reliability.

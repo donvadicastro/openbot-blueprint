@@ -60,3 +60,19 @@ test('the worker call keeps its own deadline and no longer relies on fetch', asy
 test('the specialist turn timeout is optional and bounded', () => {
   for (const bad of [0, 59999, 1800001, 1.5, Number.NaN]) assert.throws(() => createActivities('http://service', token, bad), /turn timeout/);
 });
+
+test('a slow phase call heartbeats while it runs and stops afterwards', async () => {
+  const { MockActivityEnvironment } = await import('@temporalio/testing');
+  let beats = 0;
+  const environment = new MockActivityEnvironment();
+  environment.on('heartbeat', () => { beats++; });
+  await withServer((res) => setTimeout(() => reply(200, { kind: 'advance', nextPhase: 'next' })(res), 250), async (endpoint) => {
+    const activities = createActivities(endpoint, token, undefined, 40);
+    const outcome = await environment.run(() => activities.executePhase(request));
+    assert.deepEqual(outcome, { kind: 'advance', nextPhase: 'next' });
+  });
+  assert.ok(beats >= 3, `expected repeated heartbeats, saw ${beats}`);
+  const settled = beats;
+  await new Promise(resolve => setTimeout(resolve, 150));
+  assert.equal(beats, settled);
+});
