@@ -199,6 +199,20 @@ export function createPhaseExecutor(module: ProductModule, runTurn: RunTurn): Wo
         }
         return undefined;
       };
+      // A reply cited outputs that were never saved. When the output tool is the only tool, nothing else can have changed, so one more turn may save them
+      const requestSave = async (rejected: string): Promise<string | undefined> => {
+        if (savedOutputs.length || tools.length !== 1) return undefined;
+        try {
+          const retry = (await runTurn({ ownerUserId: phase.actorId, agentId: phase.botId, instruction: [instruction,
+            `The server rejected your previous reply: ${rejected} None of your outputs was saved, so the revision IDs you returned do not exist. Call project_phase_output for every required output now, then return the JSON object using only the revisionId values that tool returns.`].join('\n'),
+          tools, projectMcp: { request, grants: configuredMcp } })).replyText;
+          console.info(JSON.stringify({ event: 'workflow-turn-save-requested', phase: request.phase, occurrence: request.occurrence }));
+          return retry;
+        } catch (error) {
+          console.warn(JSON.stringify({ event: 'workflow-turn-save-failed', errorName: error instanceof Error ? error.name.replace(/[^A-Za-z0-9]/g, '').slice(0, 60) : typeof error, phase: request.phase, occurrence: request.occurrence }));
+          return undefined;
+        }
+      };
       // Refusals are fixed server sentences, never specialist text; log them so a stalled protocol can be diagnosed
       for (const tool of tools) {
         const run = tool.execute;
@@ -240,7 +254,7 @@ export function createPhaseExecutor(module: ProductModule, runTurn: RunTurn): Wo
         return { kind: 'uncertain', reason: 'The specialist returned an invalid result.' };
       }
       let value = reply as Record<string, unknown>;
-      // One corrective follow-up is allowed after the server rejects a handoff whose outputs were really saved
+      // One corrective follow-up is allowed after the server rejects a handoff, whether its outputs were saved or never saved
       for (let pass = 0; ; pass++) {
         // Bounded diagnostics only: no reply text, reasons or revision IDs
         console.info(JSON.stringify({ event: 'workflow-turn-result', phase: request.phase, occurrence: request.occurrence,
@@ -262,7 +276,7 @@ export function createPhaseExecutor(module: ProductModule, runTurn: RunTurn): Wo
             // The message is a fixed server sentence, never specialist text
             console.warn(JSON.stringify({ event: 'workflow-result-rejected', code: error.code, message: error.message.slice(0, 200), phase: request.phase, occurrence: request.occurrence }));
             if (pass === 0 && error.code === 'invalid_action_result') {
-              const corrected = parse(await requestClosing(error.message) ?? '');
+              const corrected = parse(await requestClosing(error.message) ?? await requestSave(error.message) ?? '');
               if (corrected !== undefined) { value = corrected as Record<string, unknown>; continue; }
             }
             // Validation failed inside a rolled-back transaction. Preserve only a

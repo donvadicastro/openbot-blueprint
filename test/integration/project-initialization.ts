@@ -499,6 +499,28 @@ const correctedExecutor = createPhaseExecutor(serviceModule, async turn => {
 });
 if ((await correctedExecutor.execute(correctedRequest)).kind === 'uncertain' || correctedTurns !== 2 || !correctedInstruction.includes('The server rejected your closing reply') || !correctedInstruction.includes(correctedSaved))
   throw Error('A rejected handoff was not corrected with exactly one follow-up');
+// A reply citing outputs that were never saved gets one follow-up turn that must save them first
+const unsavedRequest = await createRetryFixture('handoff-unsaved');
+let unsavedTurns = 0; let unsavedInstruction = '';
+const unsavedExecutor = createPhaseExecutor(serviceModule, async turn => {
+  unsavedTurns++;
+  if (unsavedTurns === 1) return { replyText: JSON.stringify({ status: 'succeeded', outputs: [{ type: 'service-request', revisionId: 'made-up-id' }], evidence: { confirmed: 'made-up-id' } }) };
+  unsavedInstruction = turn.instruction;
+  const saved = JSON.parse(await turn.tools[0].execute({ type: 'service-request', payload: { status: 'ready' } })).revisionId;
+  return { replyText: JSON.stringify({ status: 'succeeded', outputs: [{ type: 'service-request', revisionId: saved }], evidence: { confirmed: saved } }) };
+});
+if ((await unsavedExecutor.execute(unsavedRequest)).kind === 'uncertain' || unsavedTurns !== 2 || !unsavedInstruction.includes('None of your outputs was saved'))
+  throw Error('A reply citing unsaved outputs was not corrected with exactly one saving turn');
+// If that turn fabricates again the phase is held and nothing is repeated
+const unsavedAgainRequest = await createRetryFixture('handoff-unsaved-again');
+let unsavedAgainTurns = 0;
+const unsavedAgainExecutor = createPhaseExecutor(serviceModule, async () => {
+  unsavedAgainTurns++;
+  return { replyText: JSON.stringify({ status: 'succeeded', outputs: [{ type: 'service-request', revisionId: 'made-up-id' }], evidence: { confirmed: 'made-up-id' } }) };
+});
+// Nothing was saved, so a later explicit reconcile may retry within its own budget; the first execution stops after one follow-up
+if ((await unsavedAgainExecutor.execute(unsavedAgainRequest)).kind !== 'uncertain' || unsavedAgainTurns !== 2)
+  throw Error('A repeated unsaved reply was retried more than once');
 // A rejected correction is held, not asked again
 const stubbornRequest = await createRetryFixture('handoff-stubborn');
 let stubbornTurns = 0;
