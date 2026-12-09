@@ -613,3 +613,13 @@ target and runbook are supplied and the release path is exercised.
   match the assigned candidate, scenarios and workspace evidence.") then preceded the accepted save.
 - Not exercised: the QA continuation turn (`workflow-turn-continued` did not fire; QA finished in one turn), the QA
   progress refusal messages, and the step guidance.
+
+### Run 8df3c0ed shipped and released to staging (2026-12-09)
+
+- The user answered `ship` (decision `4e807a97`); `prepare-release` succeeded about a minute later, then the user approved
+  the staging release (decision `f05ceb39`). The run reached `released` / `Completed`.
+- Release effect `Confirmed` with verification `verified`; `deployment-evidence` records target `staging-fixture`,
+  receipt `4d9b9415-…` and `candidateRevision` equal to the run's own candidate revision (`59a8bc60…`, the `chant(text)`
+  commit on its clean-checkout branch). This is the first full run (clarify to released) on the clean checkout.
+- Observation: the run status endpoint answers `work_item_not_found` once the run is complete; the database holds the
+  completed state.
