@@ -507,3 +507,19 @@ target and runbook are supplied and the release path is exercised.
 - Live: the same `shout(text)` request (run 90a9ca5f) passed clarify on the existing closing-handoff path
   (`workflow-turn-handoff-requested`, one `request-brief` saved). The new saving turn did not fire, so it is verified
   only by the integration probe, not yet by a live occurrence.
+
+## Run 98c63f4c and QA/Engineering protocol fixes (2026-12-09)
+
+- Clarify saving turn verified live: the reply was rejected (`invalid_action_result`), `workflow-turn-save-requested`
+  fired, the follow-up saved the `request-brief`, and the run advanced to discover.
+- Earlier failures addressed by `16f3925` (QA progress refusals now name the field) and `295ad53` (workspace step
+  refusals name the next valid step; a failed command still completes its step). Not yet shown live: run 98c63f4c
+  did not reach verify.
+- Run 98c63f4c: the Engineering turn ended after about 12 minutes with `RoutineTurnRunError` (class `other`, no
+  outputs saved); the engine reports `uncertain` / `specialist-result-unconfirmed` and reconcile will not retry
+  because the phase holds workspace evidence. Cause unknown (the message is deliberately not logged); `87c3ed9` adds
+  more bounded classes (connection, rate-limited, server-error, idle, aborted, model).
+- Finding: the project VM working tree is shared across runs and keeps untracked files from earlier failed runs
+  (`git status` listed `src/shout.js` and `test/shout.test.js` at step 1). The Engineer's `node --test` then failed
+  on tests that belong to other runs (step 7, exit 1). Needs a policy: start each run from a clean checkout of the
+  recorded source revision, or build on the last released candidate. Not implemented.
