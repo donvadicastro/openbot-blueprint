@@ -212,3 +212,35 @@ The picker lists folders under the configured root for signed-in OpenBot users. 
 ### Disposable staging fixture (acceptance only)
 
 To exercise an approved staging release, create a git-ignored `.env.staging` with `STAGING_TARGET_TOKEN` (random, at least 32 characters) and `STAGING_TARGET_ID` (for example `staging-fixture`). `scripts/start-all.sh` then adds `deploy/workflow/staging-fixture.compose.yml` automatically; without that file the stack starts with no staging target and release deployment stays held. Supply the project's `release-runbook` and a `release-target` whose `url` equals `STAGING_TARGET_ID` through project initialization. `scripts/start-all.sh` also sets `WORKFLOW_TURN_TIMEOUT_MS` to 30 minutes unless `.env` already sets it.
+
+## Held runs and recovery
+
+A workflow run is held, not failed, when the server cannot confirm what a phase did. The run status
+(`GET /api/products/<project>/work-items/<work item>/runs/<run>/status`) then answers `{"state":"uncertain","reasonCode":"…"}`.
+Nothing is repeated automatically: an effect (a workspace command, a release) is never run twice. Read the reason
+code, then decide whether a reconcile can help.
+
+| `reasonCode` | Meaning | Usual cause |
+|---|---|---|
+| `phase-result-unconfirmed` | The engine lost the phase activity before it returned (heartbeat missed for 2 minutes). | A worker or database restart while a specialist turn ran. The turn may have finished on the server. |
+| `specialist-result-unconfirmed` | The specialist turn ended without a result the server could confirm. | Turn timeout (`WORKFLOW_TURN_TIMEOUT_MS`), an empty reply, or a handoff the server rejected. |
+| `specialist-result-invalid`, `specialist-result-shape` | The specialist's handoff was not valid. | Model output that broke the declared contract. |
+| `release-reconciliation`, `release-verification` | A staging effect was started or recorded but is not verified. | An interruption between the deployment and its receipt. |
+
+To recover, send `POST …/runs/<run>/reconcile` as an authorized operator (it answers `{"accepted":true}`) and read the status again after
+a few seconds. A reconcile never repeats a command. It can:
+
+- confirm a phase whose result was recorded after the engine lost track of it (the common case after a restart), after which the
+  run continues from the recorded outcome;
+- confirm or finish a staging deployment from its recorded effect;
+- for a specialist turn that ended or returned an invalid handoff **without running any workspace command**, record that
+  attempt as failed and let the blueprint's retry budget start a new attempt.
+
+A reconcile cannot resume a phase that already ran workspace commands and then lost its handoff: that phase stays held
+(`specialist-result-unconfirmed`) so its effects are not repeated. Start a new run for the request instead. Held runs
+are safe to leave in place; they do not block other runs.
+
+After a restart of the stack, check that the workflow worker is healthy
+(`docker compose ps`), then look at runs that report `uncertain`. The run's database row can still read `Running`
+while the workflow is held, so use the status endpoint, not the stored state. The status endpoint answers
+`work_item_not_found` once a run has completed; the completed state is in the database.
