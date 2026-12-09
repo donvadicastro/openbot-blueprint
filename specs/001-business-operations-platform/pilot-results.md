@@ -623,3 +623,90 @@ target and runbook are supplied and the release path is exercised.
   commit on its clean-checkout branch). This is the first full run (clarify to released) on the clean checkout.
 - Observation: the run status endpoint answers `work_item_not_found` once the run is complete; the database holds the
   completed state.
+
+## Evidence map for the open tasks (2026-12-09)
+
+No open task qualifies to be ticked. Each entry lists evidence recorded in this file, what is still missing, and the
+live run that supports it. "Live" means the real app, real project VM and local models; "fixture" means disposable
+tests; "earlier" means evidence in sections dated before 2026-12-08.
+
+### T048 live SWE workflow (not met)
+
+| Requirement | Status | Evidence |
+|---|---|---|
+| Operational project, real specialist turns, Team Lead routing | Met (live) | runs 2c0ac319, 8df3c0ed |
+| PM brief, Engineering in the project VM | Met (live) | clean checkout verified four times (`run-4828ada…`, `run-0af9be1f…`, 8df3c0ed branch); fresh branch from baseline `ec77e2e` each run |
+| Protected QA with evidence | Met (live) | 2c0ac319, 8df3c0ed: both scenarios `passed`, `qa-evidence` verdict `passed`; the new schema refusal fired live and was corrected |
+| Approved disposable staging outcome | Met (live) | 2c0ac319 and 8df3c0ed: one effect `Confirmed`, `verified`, candidate revision equals the verified candidate |
+| In-chat report of the outcome | Not met | Team Lead reports only on request; project page shows `{}` for artifacts; no automatic completion post |
+| Accurate user-facing status | Partly | `project_work` returns the release summary (live); Team Lead status was wrong in the ambiguity check and still over-claims tests; status endpoint answers `work_item_not_found` after completion; run row says `Running` while a workflow is held |
+| Supported temporary process | Not shown live | fixture only (SC-013) |
+| Ambiguity case | Met with a flaw | "Make the app better." created no run and drew clarifying questions, but the reply misstated the project state |
+| Interruption case | Met (live) | worker restart (10feafe6, 426d6485): `uncertain` in about 2 minutes with the heartbeat, one effect, recovered by reconcile; Postgres crash during 711ca099 detected the same way |
+| Skill / MCP case | Not exercised | |
+
+Remaining: in-chat report, temporary process live, skill/MCP, status accuracy and over-claiming. Model reliability is
+the recurring risk (clarify, QA, Engineering): 7 of 9 runs this stretch needed a protocol fix or ended held.
+
+### T031 workflow, handoff, QA, feedback and reconnect (not met)
+
+- Met live: handoffs (brief, candidate, QA evidence) on a real VM, QA through the protected workspace, approved staging
+  outcome, recoverable interruption with reconcile, decision waits on a published workflow.
+- Fixture only: decision waits and retry on a temporary workflow, restore/replay (earlier), reconnect with progress deltas
+  (Chrome fixture, December 2).
+- Missing: feedback correction and chat reconnect exercised on a live run; the QA 75%/rework path through the live app.
+
+### T040 concurrent installations and second blueprint (not met)
+
+- Fixture evidence only (earlier): two Compose installations, binding reuse, isolation across restart, two VMs on one folder.
+- Missing: a supported workflow through the second blueprint, and cross-installation access refusal on live data. Nothing
+  this stretch touched a second installation.
+
+### T043 full acceptance (not met)
+
+Blocked on T031, T040, T044-T046 and T048. Status by criterion:
+
+| Criterion | This stretch | Still open |
+|---|---|---|
+| SC-001 | earlier (setup section) | rerun in the final pass |
+| SC-002 | feature change request path live (8df3c0ed) | product-recommendation path to the PM not rerun |
+| SC-003 | approved release live twice | blocked cases (missing runbook/target, missing approval, changed candidate) not shown live; failed QA hold observed (426d6485) |
+| SC-004 | earlier fixtures | live second installation (T040) |
+| SC-005 | interruption plus single effect via fixtures and live worker restart | restart while waiting for the release approval, live |
+| SC-006 | earlier | rerun |
+| SC-007 | live handoffs; schema refusals returned for correction | wrong-type and invalid-reference probes live |
+| SC-008 | earlier two-VM fixtures; clean checkout now isolates run work | app restart on the first project's VM |
+| SC-009 | ambiguity and unusable-input cases (live) | specialist-raised conflict live |
+| SC-010 | live: two scenarios 100% (8df3c0ed); failed-QA hold (426d6485) | three-pass/one-fail 75% rework and blocked cases live |
+| SC-011 | none | skill and authorized MCP under a live workflow (T046) |
+| SC-012 | earlier Chrome fixture | live view update, reconnect, restricted viewer |
+| SC-013 | published workflow live | temporary workflow live, restart resume |
+| SC-014 | published workflow interrupted live | temporary workflow; interruption after an unrecorded effect (fixture only) |
+| DC-001 to DC-006 | no new evidence | final record against the criteria |
+
+### T044 dependency egress (not met)
+
+No work this stretch; the provider still denies all outbound access. Trusted integration, namespace wiring and
+host-profile egress tests are outstanding.
+
+### T045 durable engine in the provisioning path (closest to done)
+
+- New live evidence: the ordinary root Compose stack (`scripts/start-all.sh`, no experimental overlay; only the optional
+  staging fixture) started, ran governed workflows, paused at decisions, resumed after answers and after a worker
+  restart, and recovered held runs through reconcile. This is the "normal app workflow acceptance" the task listed as open.
+- Missing: setup and recovery documentation. `docs/docker-compose.md` covers the settings (turn timeout, staging
+  fixture) but not the held-run recovery procedure (`uncertain` states, `POST .../reconcile`, what cannot resume). Write
+  that, then T045 can be ticked.
+
+### T046 skills and MCP in workflow turns (not met)
+
+No live evidence this stretch. Missing: a new workflow after restart using a QA feedback correction together with a
+configured skill and an authorized MCP tool, plus refusal of an unauthorized one, against a live run (SC-011).
+
+### Suggested order
+
+1. T045: write the recovery documentation (small, then tick).
+2. T046 and the skill/MCP part of T048 (needs a configured skill and an authorized MCP tool; one live run covers both and SC-011).
+3. In-chat report and status accuracy (T048).
+4. Live feedback and reconnect (T031), then the temporary workflow live (T031, T048, SC-013, SC-014).
+5. T040 and T044, then the full pass (T043).
