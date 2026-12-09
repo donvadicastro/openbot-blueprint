@@ -635,7 +635,7 @@ tests; "earlier" means evidence in sections dated before 2026-12-08.
 | Requirement | Status | Evidence |
 |---|---|---|
 | Operational project, real specialist turns, Team Lead routing | Met (live) | runs 2c0ac319, 8df3c0ed |
-| PM brief, Engineering in the project VM | Met (live) | clean checkout verified four times (`run-4828ada…`, `run-0af9be1f…`, 8df3c0ed branch); fresh branch from baseline `ec77e2e` each run |
+| PM brief, Engineering in the project VM | Met (live) | clean checkout verified on runs 711ca099, cb041582, 0960a9a5 and 8df3c0ed: a fresh branch from baseline `ec77e2e` each time |
 | Protected QA with evidence | Met (live) | 2c0ac319, 8df3c0ed: both scenarios `passed`, `qa-evidence` verdict `passed`; the new schema refusal fired live and was corrected |
 | Approved disposable staging outcome | Met (live) | 2c0ac319 and 8df3c0ed: one effect `Confirmed`, `verified`, candidate revision equals the verified candidate |
 | In-chat report of the outcome | Not met | Team Lead reports only on request; project page shows `{}` for artifacts; no automatic completion post |
@@ -646,7 +646,7 @@ tests; "earlier" means evidence in sections dated before 2026-12-08.
 | Skill / MCP case | Not exercised | |
 
 Remaining: in-chat report, temporary process live, skill/MCP, status accuracy and over-claiming. Model reliability is
-the recurring risk (clarify, QA, Engineering): 7 of 9 runs this stretch needed a protocol fix or ended held.
+the recurring risk (clarify, QA, Engineering): several runs this stretch ended held or needed a protocol fix.
 
 ### T031 workflow, handoff, QA, feedback and reconnect (not met)
 
