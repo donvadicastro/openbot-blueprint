@@ -464,11 +464,10 @@ else
   rm -rf "$stage"
   mkdir "$stage"
   tar -xf - -C "$stage"
+  rm -rf "$stage/.git"
   git -C "$stage" init -q -b master
-  git -C "$stage" add -A
-  if ! git -C "$stage" rev-parse -q --verify HEAD >/dev/null || ! git -C "$stage" diff --cached --quiet; then
-    git -C "$stage" -c user.name=OpenBot -c user.email=openbot@localhost commit -q --allow-empty -m "Imported source $1"
-  fi
+  git -C "$stage" -c core.hooksPath=/dev/null -c core.fsmonitor=false add -A
+  git -C "$stage" -c core.hooksPath=/dev/null -c core.fsmonitor=false -c user.name=OpenBot -c user.email=openbot@localhost commit -q --no-verify --allow-empty -m "Imported source $1"
   git -C "$stage" update-ref refs/openbot/base HEAD
   printf '%s' "$1" > "$HOME/.openbot/source-revision.pending"
   mv "$stage" "$HOME/project"
