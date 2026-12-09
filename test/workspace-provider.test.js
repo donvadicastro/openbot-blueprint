@@ -235,34 +235,49 @@ test('workspace reset returns the project to its baseline once per key', async t
   t.after(() => rm(dir, { recursive: true, force: true }));
   const provider = new LimaWorkspaceProvider('ignored', join(dir, 'instances'));
   const id = provider.id('install', 'project');
-  // Run the guest script locally: sudo/runuser are replaced by a shim that runs the command as the current user
+  // Run the guest script locally: the sandbox wrappers are replaced by shims that run the command as the current user
   const bin = join(dir, 'bin'), home = join(dir, 'home'), project = join(home, 'project');
-  await mkdir(bin, { recursive: true }); await mkdir(project, { recursive: true });
-  await writeFile(join(bin, 'sudo'), '#!/bin/sh\nshift 4\n[ "$1" = -- ] && shift\nexec "$@"\n');
-  await chmod(join(bin, 'sudo'), 0o755);
+  await mkdir(bin, { recursive: true }); await mkdir(project, { recursive: true }); await mkdir(join(home, '.openbot'), { recursive: true });
+  const shim = async (name, body) => { await writeFile(join(bin, name), `#!/bin/sh\n${body}\n`); await chmod(join(bin, name), 0o755); };
+  const chain = [];
+  await shim('sudo', `echo sudo >> "${join(dir, 'chain')}"; shift 1; exec "$@"`);
+  await shim('ip', `echo ip >> "${join(dir, 'chain')}"; shift 3; exec "$@"`);
+  await shim('unshare', `echo unshare >> "${join(dir, 'chain')}"; shift 3; exec "$@"`);
+  await shim('mount', 'exit 0');
+  await shim('runuser', `echo runuser >> "${join(dir, 'chain')}"; shift 3; exec "$@"`);
+  await shim('setpriv', `echo setpriv >> "${join(dir, 'chain')}"; shift 2; exec "$@"`);
   const env = { ...process.env, PATH: `${bin}:${process.env.PATH}`, HOME: home, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1' };
   const git = (...args) => execFileSync('git', args, { cwd: project, env, encoding: 'utf8' }).trim();
-  let scripts = [];
   provider.command = async args => {
     assert.deepEqual(args.slice(0, 4), ['shell', id, '--', 'sh']);
-    scripts.push(args);
     return { stdout: execFileSync('sh', ['-c', args[5], args[6], args[7]], { env, encoding: 'utf8' }), stderr: '' };
   };
   const commit = (message) => git('-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '--allow-empty', '-m', message);
   git('init', '-q', '-b', 'master'); await writeFile(join(project, 'app.js'), 'base\n'); git('add', '-A'); commit('base');
-  // Without a baseline nothing is touched
+  // Without a recorded baseline nothing is touched
   assert.deepEqual(await provider.resetWorkspace(id, 'op-1'), { status: 'no-baseline' });
-  git('update-ref', 'refs/openbot/base', 'HEAD');
+  const baseline = git('rev-parse', 'HEAD');
+  await writeFile(join(home, '.openbot', 'base-commit'), baseline);
   // A previous run left a commit, a tracked change and untracked files
   await writeFile(join(project, 'app.js'), 'previous run\n'); await writeFile(join(project, 'leftover.js'), 'x\n');
   git('add', 'app.js'); commit('previous run');
   await writeFile(join(project, 'untracked.js'), 'y\n');
+  // The project user can rewrite refs and config; neither may redirect the reset or run code
+  git('update-ref', 'refs/openbot/base', 'HEAD');
+  const pwned = join(dir, 'PWNED');
+  await mkdir(join(project, 'hooks'), { recursive: true });
+  await writeFile(join(project, 'hooks', 'post-checkout'), `#!/bin/sh\ntouch "${pwned}-hook"\n`); await chmod(join(project, 'hooks', 'post-checkout'), 0o755);
+  git('config', 'core.hooksPath', join(project, 'hooks')); git('config', 'core.fsmonitor', `touch ${pwned}-fsmonitor`);
   assert.deepEqual(await provider.resetWorkspace(id, 'op-1'), { status: 'reset' });
   assert.equal(await readFile(join(project, 'app.js'), 'utf8'), 'base\n');
   await assert.rejects(access(join(project, 'untracked.js')));
   await assert.rejects(access(join(project, 'leftover.js')));
+  await assert.rejects(access(`${pwned}-hook`));
+  await assert.rejects(access(`${pwned}-fsmonitor`));
   assert.match(git('branch', '--show-current'), /^run-[a-f0-9]{24}$/);
-  assert.equal(git('rev-parse', 'HEAD'), git('rev-parse', 'refs/openbot/base'));
+  assert.equal(git('rev-parse', 'HEAD'), baseline);
+  // The reset ran through the same confinement chain as project actions
+  assert.deepEqual([...new Set((await readFile(join(dir, 'chain'), 'utf8')).trim().split('\n'))], ['sudo', 'ip', 'unshare', 'runuser', 'setpriv']);
   // The earlier run's commit stays reachable on its own branch
   assert.equal(git('log', '--oneline', '--all').split('\n').length, 2);
   // A repeat with the same key never discards this run's own work
@@ -272,6 +287,11 @@ test('workspace reset returns the project to its baseline once per key', async t
   // A new key resets again
   assert.deepEqual(await provider.resetWorkspace(id, 'op-2'), { status: 'reset' });
   await assert.rejects(access(join(project, 'mine.js')));
+  // An unreadable anchor or a missing object is never reported as success
+  await writeFile(join(home, '.openbot', 'base-commit'), 'not-a-commit!');
+  assert.deepEqual(await provider.resetWorkspace(id, 'op-4'), { status: 'uncertain' });
+  await writeFile(join(home, '.openbot', 'base-commit'), 'a'.repeat(40));
+  assert.deepEqual(await provider.resetWorkspace(id, 'op-5'), { status: 'uncertain' });
   // Failures and bad input are never reported as success
   provider.command = async () => { throw new Error('vm unreachable'); };
   assert.deepEqual(await provider.resetWorkspace(id, 'op-3'), { status: 'uncertain' });

@@ -118,8 +118,8 @@ export async function runPhaseWorkspace(module: ProductModule, tx: ProductQuery,
     let reset: { status?: string };
     try { reset = await workspaceCall('reset', { installationId: request.installationId, projectId: request.projectId, operationKey: `reset:${contentDigest([request.operationKey, 'workspace-reset'])}` }); }
     catch { throw new ProductError(409, 'workspace_reset_unconfirmed', 'The workspace could not be returned to its clean source. Repeat this step.'); }
-    if (reset.status === 'no-baseline') console.warn(JSON.stringify({ event: 'workspace-reset-skipped', reason: 'no-baseline', phase: request.phase, occurrence: request.occurrence }));
-    else if (reset.status !== 'reset' && reset.status !== 'already') throw new ProductError(409, 'workspace_reset_unconfirmed', 'The workspace could not be returned to its clean source. Repeat this step.');
+    if (reset.status === 'no-baseline') throw new ProductError(409, 'workspace_baseline_missing', 'The project has no clean source baseline. Re-import the project source folder to create one, then repeat this step.');
+    if (reset.status !== 'reset' && reset.status !== 'already') throw new ProductError(409, 'workspace_reset_unconfirmed', 'The workspace could not be returned to its clean source. Repeat this step.');
   }
   const operationKey = step === 1 ? request.operationKey : contentDigest([request.operationKey, 'workspace-step', step]);
   const result = await authorizedWorkspaceActionInTransaction(module, tx, { actor: { id: phase.actorId, role: 'user' }, projectId: request.projectId,

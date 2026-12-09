@@ -528,13 +528,12 @@ target and runbook are supplied and the release path is exercised.
 
 - Problem: the project VM repo had no pristine baseline (its root commit was an Engineering commit) and kept untracked
   files from earlier failed runs, so later runs ran `node --test` against other runs' leftovers.
-- Change: source import now records `refs/openbot/base` (the imported tree, committed if the folder had no commit);
+- Change: source import records the baseline commit id in `$HOME/.openbot/base-commit` (VM-user-owned, outside the project the sandbox user can write; the tree is committed if the folder had no commit, and archive `.git` metadata is discarded);
   the provider has an idempotent `POST /reset` that puts the project on a fresh `run-<key>` branch from that baseline
-  and removes untracked and ignored files; the server calls it once before step 1 of an implementation phase (never
+  and removes untracked and ignored files, running confined like project actions (netns, private mount, `runuser`, `setpriv --no-new-privs`, hooks and fsmonitor disabled, no submodule recursion); the server calls it once before step 1 of an implementation phase (never
   on reconcile or retry, so a run's own work is not discarded). Earlier runs' commits stay reachable on their branches.
 - Verified: unit test runs the real guest script against a temporary Git repository (reset once, `already` on repeat,
-  new key resets again, no-baseline reported, failures reported `uncertain`); the import baseline snippet was run on a
+  new key resets again, no-baseline reported, failures reported `uncertain`, hostile `core.hooksPath`/`core.fsmonitor`, a tampered ref and a corrupt anchor all ignored or refused; mutation check: removing the hook protection makes the test fail); the import baseline snippet was run on a
   plain folder and a folder with commits and uncommitted files.
-- Not verified: the live path. Existing VMs have no baseline (the server logs `workspace-reset-skipped` and proceeds as
-  before); the test project's VM needs a replace re-import, and the host provider must be restarted with the new code.
+- Not verified: the live path. Reset fails closed: a VM with no `base-commit` refuses the implement step (`workspace_baseline_missing`) until re-imported; the test project's VM needs a replace re-import, and the host provider must be restarted with the new code.
   No automated test drives the server-side hook through an implement step.

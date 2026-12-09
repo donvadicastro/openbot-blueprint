@@ -389,15 +389,20 @@ printf "\\n%s%s\\n" "$marker" "$code" >&2`;
     if (!/^obot-[a-f0-9]{24}$/.test(id)) throw new Error("Invalid project VM.");
     if (!/^[a-zA-Z0-9._:-]{1,200}$/.test(operationKey)) throw new Error("Invalid operation key.");
     const key = createHash("sha256").update(operationKey).digest("hex").slice(0, 24);
+    // The anchor is owned by the VM user, outside the project the sandbox user can write; the Git commands run
+    // in the same network namespace and privilege confinement as project actions, with repository-controlled execution disabled.
     const script = `set -eu
 key="$1"; dir="$HOME/project"; marker="$HOME/.openbot/resets/$key"
 if [ -e "$marker" ]; then echo already; exit 0; fi
-if [ ! -d "$dir" ]; then echo no-baseline; exit 0; fi
-outcome=$(sudo -n runuser -u openbot-project -- sh -eu -c 'cd "$1" || exit 0
-if ! git rev-parse -q --verify refs/openbot/base >/dev/null 2>&1; then echo no-baseline; exit 0; fi
-git checkout -q -f -B "$2" refs/openbot/base
-git clean -fdxq
-echo reset' openbot-reset "$dir" "run-$key")
+if [ ! -d "$dir" ] || [ ! -s "$HOME/.openbot/base-commit" ]; then echo no-baseline; exit 0; fi
+base=$(cat "$HOME/.openbot/base-commit")
+case "$base" in *[!a-f0-9]*) echo uncertain; exit 0 ;; esac
+cd "$dir" || { echo uncertain; exit 0; }
+outcome=$(sudo -n ip netns exec openbot-project unshare --mount --propagation private sh -c 'mount -t tmpfs -o nosuid,nodev,mode=755 tmpfs /run || exit 125; exec runuser -u openbot-project -- setpriv --no-new-privs -- "$@"' openbot-exec env GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null sh -eu -c 'g() { git -c core.hooksPath=/dev/null -c core.fsmonitor=false "$@"; }
+g cat-file -e "$1^{commit}" || { echo uncertain; exit 0; }
+g checkout -q -f --no-recurse-submodules -B "$2" "$1"
+g clean -fdxq
+echo reset' openbot-reset "$base" "run-$key") || outcome=uncertain
 if [ "$outcome" = reset ]; then mkdir -p "$HOME/.openbot/resets" && : > "$marker"; fi
 echo "$outcome"`;
     return registryTransaction(this.lockDirectory(id), async () => {
@@ -441,9 +446,10 @@ else
   rm -rf "$stage"
   git clone --no-local "$file" "$stage"
   test "$(git -C "$stage" rev-parse HEAD)" = "$1"
-  git -C "$stage" update-ref refs/openbot/base HEAD
+  git -C "$stage" rev-parse HEAD > "$HOME/.openbot/base-commit.pending"
   printf '%s' "$1" > "$HOME/.openbot/source-revision.pending"
   mv "$stage" "$HOME/project"
+  mv "$HOME/.openbot/base-commit.pending" "$HOME/.openbot/base-commit"
   mv "$HOME/.openbot/source-revision.pending" "$HOME/.openbot/source-revision"
 fi
 rm -f "$file"
@@ -468,9 +474,10 @@ else
   git -C "$stage" init -q -b master
   git -C "$stage" -c core.hooksPath=/dev/null -c core.fsmonitor=false add -A
   git -C "$stage" -c core.hooksPath=/dev/null -c core.fsmonitor=false -c user.name=OpenBot -c user.email=openbot@localhost commit -q --no-verify --allow-empty -m "Imported source $1"
-  git -C "$stage" update-ref refs/openbot/base HEAD
+  git -C "$stage" rev-parse HEAD > "$HOME/.openbot/base-commit.pending"
   printf '%s' "$1" > "$HOME/.openbot/source-revision.pending"
   mv "$stage" "$HOME/project"
+  mv "$HOME/.openbot/base-commit.pending" "$HOME/.openbot/base-commit"
   mv "$HOME/.openbot/source-revision.pending" "$HOME/.openbot/source-revision"
 fi
 sync`;
