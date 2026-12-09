@@ -25,7 +25,12 @@ export async function savePhaseOutput(tx: ProductQuery, request: PhaseRequest, t
   if (!artifact || !phase.action.outputTypes.includes(typeKey) || !artifact.producers.includes(phase.role.id)) {
     throw new ProductError(403, 'output_denied', 'This specialist cannot produce that output for this action.');
   }
-  if (validateSchema(payload, artifact.schema as Schema).length) throw new ProductError(422, 'invalid_output', 'The output does not match the declared schema.');
+  const schemaErrors = validateSchema(payload, artifact.schema as Schema);
+  if (schemaErrors.length) {
+    // Name the failing fields (path and rule only, never values) so the specialist can correct them
+    const detail = schemaErrors.slice(0, 3).map(error => error.replace(/[^\w$.\[\]:,<>=() -]/g, '').slice(0, 100)).join('; ');
+    throw new ProductError(422, 'invalid_output', `The output does not match the declared schema: ${detail}. Correct those fields and save again.`);
+  }
   if (phase.definition.projectType === 'software-development' && typeKey === 'change-brief') requireChangeBrief(payload);
   if (phase.definition.projectType === 'software-development' && typeKey === 'candidate') {
     await requireCandidateProvenance(tx, request, phase, payload);
