@@ -138,7 +138,7 @@ export async function readWorkflowEngineState(module: ProductModule, actor: impo
       join bp_conversations c on c.project_id=w.project_id and c.native_channel_id=w.native_channel_id
       join channel_memberships cm on cm.channel_id=c.native_channel_id and cm.user_id=$4
       join channels ch on ch.id=c.native_channel_id and ch.deleted_at is null
-      where r.project_id=$1 and w.id=$2 and r.id=$3 and w.requested_by=$4 and r.state='Running'
+      where r.project_id=$1 and w.id=$2 and r.id=$3 and w.requested_by=$4 and r.state in ('Running','Blocked','Completed')
       for share of r,w,p,c,cm,ch`, [projectId,workItemId,runId,actor.id]);
     if (!run) throw new ProductError(404, 'work_item_not_found', 'Work item not found.');
     let response: Response;
