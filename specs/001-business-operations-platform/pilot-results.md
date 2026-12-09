@@ -494,3 +494,16 @@ target and runbook are supplied and the release path is exercised.
 - Also: run 56ab689d never left clarify (three `invalid_action_result` rejections of Team Lead's brief), so the
   Team Lead clarify step is flaky for some request wordings; cause not established (only a digest is stored).
 - Open for T048: skill/MCP case; Team Lead over-claim; QA and clarify model reliability.
+
+## Clarify rejection: cause and fix (2026-12-09)
+
+- Cause (run 56ab689d, three rejections): Team Lead's clarify reply cited a `request-brief` revision that was never
+  saved (no `request-brief` row exists for that run). The server correctly rejected it as `invalid_action_result`.
+  The executor's corrective follow-up is tool-less and only runs when something was saved, so nothing corrected it.
+- Fix: when a reply is rejected, nothing was saved, and the output tool is the phase's only tool (no workspace or QA
+  tools), the executor allows exactly one more turn with tools that must save the outputs first
+  (`workflow-turn-save-requested`). Phases with workspace tools keep the old behaviour, so no command repeats.
+  PostgreSQL integration probe: a saving follow-up recovers; a repeated fabrication is held after two turns.
+- Live: the same `shout(text)` request (run 90a9ca5f) passed clarify on the existing closing-handoff path
+  (`workflow-turn-handoff-requested`, one `request-brief` saved). The new saving turn did not fire, so it is verified
+  only by the integration probe, not yet by a live occurrence.
