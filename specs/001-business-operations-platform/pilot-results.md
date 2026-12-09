@@ -562,3 +562,15 @@ target and runbook are supplied and the release path is exercised.
   reconcile was accepted but the run stayed `uncertain` (`specialist-result-unconfirmed`): the phase holds workspace
   evidence, so reconcile does not retry it. The new refusal text was not exercised live, and the QA refusal messages
   and step guidance remain unshown live.
+
+## Run cb041582 (2026-12-09)
+
+- Clean checkout again verified live: a new branch `run-0af9be1f…` from baseline `ec77e2e`, one Engineering commit
+  ("Add shriek(text) function with unit tests"); the earlier run's branch was not carried over.
+- Clarify and discover succeeded. Implement made 15 sequential workspace steps (about 1.3 minutes each with the local
+  model, no refusals or step deadlock) and saved the `candidate` at 19:53:55 UTC, 20 seconds before the 20-minute turn
+  timeout (`WORKFLOW_TURN_TIMEOUT_MS`, default 1200000) ended the turn (`workflow-turn-ended` reason `timed-out`,
+  `savedOutputs` 1). The run is `uncertain` (`specialist-result-unconfirmed`); reconcile was accepted but did not
+  release it (the phase holds workspace evidence). Cause is the turn budget against a slow local model, not a protocol
+  fault. The activity's startToClose is 35 minutes, so the turn timeout can be raised to about 30 minutes.
+- QA was not reached, so the new schema refusal text and the QA refusal messages are still not shown live.
