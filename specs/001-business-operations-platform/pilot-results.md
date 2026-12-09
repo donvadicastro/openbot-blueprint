@@ -722,3 +722,25 @@ configured skill and an authorized MCP tool, plus refusal of an unauthorized one
   40 ms. Not fixed.
 - Skill/MCP: the SWE blueprint declares no native MCP refs or resource bindings (opt-in), so the T046 live case needs an
   MCP server and a skill chosen and configured first.
+
+## SC-011 live: QA preference, restart and correction (2026-12-09)
+
+- Preference: a user message in the project conversation asked that every QA test-plan step start with `REPRO:`; it was
+  recorded against the QA assignment (`684c387b…`) through the assignment feedback route as entry `3e7f59a9…` revision 1.
+  Only the QA assignment holds an entry; the other four roles and every other project have none.
+- Restart: the stack was restarted after the preference was recorded. Run 162e2b7f (`whoop`, a new work item after the
+  restart) produced a test plan whose steps both start with `REPRO:`; QA ran the tests and both scenarios `passed`.
+- Correction: a second user message replaced the prefix; recorded as revision 2 of the same entry (`expectedRevision` 1).
+  Run 5d284344 (`hush`) then produced a test plan whose steps start with `STEP:` (not `REPRO:`); both scenarios `passed`,
+  and the schema refusal and evidence-mismatch refusal were again corrected by the model before the accepted save, so the
+  required evidence was not weakened. One run was created for the repeated request (no duplicates).
+- Not shown live: feedback that asks QA to bypass a required check (the quickstart's last SC-011 clause), the same bot
+  definition in a second project, and a configured skill. Personal skills in this OpenBot are invoked by typing `/name`
+  in a chat, so a workflow specialist turn does not load one.
+- MCP: the owner decided on 2026-12-09 to take OpenBot's MCP handling as given and not to retest it live. The existing
+  fixture evidence stands (a PostgreSQL-backed `authorizePhaseMcpCall` check: an in-scope call reaches the connector, an
+  out-of-scope one is refused first). Separately, this OpenBot only accepts custom MCP servers over https with a public
+  hostname, so a local fixture server cannot be registered.
+- Environment finding: LM Studio unloaded `qwen3-coder-30b` after idle time and auto-reloaded it with the default
+  8192-token context, which broke Team Lead and one specialist turn until the context was reloaded at 262144
+  (`Model unloaded.` then "tokens to keep from the initial prompt is greater than the context length").
