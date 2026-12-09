@@ -2092,7 +2092,7 @@ const planQueue = await database.unsafe("select scenario_id from bp_qa_scenario_
 if (planQueue.map(row => row.scenario_id).join(',') !== 'scenario-one,scenario-two') throw Error('Saving the plan did not queue each scenario exactly once');
 await database.begin(tx => recordQaProgress(tx, qaRequest, { ...progressInput, status: 'running' }));
 let inventedQaEvidenceRejected = false;
-try { await database.begin(tx => recordQaProgress(tx, qaRequest, { ...progressInput, status: 'passed', observed: 'fixture passes', evidenceId: 'missing' })); } catch (error: any) { inventedQaEvidenceRejected = error.code === 'invalid_qa_progress'; }
+try { await database.begin(tx => recordQaProgress(tx, qaRequest, { ...progressInput, status: 'passed', observed: 'fixture passes', evidenceId: 'missing' })); } catch (error: any) { inventedQaEvidenceRejected = error.code === 'invalid_qa_progress' && error.message.includes('evidenceId must be the evidenceId returned'); }
 if (!inventedQaEvidenceRejected) throw Error('QA progress accepted invented test evidence');
 await database.begin(tx => reservePhaseWorkspace(tx, qaRequest, 'test-runner', ['true']));
 qaCapability = false;
@@ -2103,6 +2103,9 @@ qaCapability = true;
 const qaExecution = await database.begin(tx => runPhaseWorkspace(sweModule, tx, qaRequest, 'test-runner', ['true']));
 if (qaExecution.status !== 'completed' || !qaExecution.evidenceId || qaProviderRequests[0]?.qa?.revision !== candidatePayload.revision) throw Error('QA did not dispatch the exact candidate to its protected workspace');
 const qaReceipt = qaExecution.evidenceId;
+let paraphrasedQaRejected = false;
+try { await database.begin(tx => recordQaProgress(tx, qaRequest, { ...progressInput, status: 'passed', observed: 'every check went fine', evidenceId: qaReceipt })); } catch (error: any) { paraphrasedQaRejected = error.code === 'invalid_qa_progress' && error.message.includes('copied exactly'); }
+if (!paraphrasedQaRejected) throw Error('QA progress did not explain that observed text must be copied exactly');
 const passedProgress = await database.begin(tx => recordQaProgress(tx, qaRequest, { ...progressInput, status: 'passed', observed: 'fixture passes', evidenceId: qaReceipt }));
 if (passedProgress.sequence !== 3) throw Error('QA final progress did not follow its running state');
 const passedReplay = await database.begin(tx => recordQaProgress(tx, qaRequest, { ...progressInput, status: 'passed', observed: 'fixture passes', evidenceId: qaReceipt }));
@@ -2111,7 +2114,7 @@ let changedProgressRejected = false;
 try { await database.begin(tx => recordQaProgress(tx, qaRequest, { ...progressInput, status: 'passed', observed: 'fixture', evidenceId: qaReceipt })); } catch (error: any) { changedProgressRejected = error.code === 'qa_progress_conflict'; }
 if (!changedProgressRejected) throw Error('QA progress replay changed its observation');
 let reversedQaProgressRejected = false;
-try { await database.begin(tx => recordQaProgress(tx, qaRequest, { ...progressInput, status: 'running' })); } catch (error: any) { reversedQaProgressRejected = error.code === 'invalid_qa_progress'; }
+try { await database.begin(tx => recordQaProgress(tx, qaRequest, { ...progressInput, status: 'running' })); } catch (error: any) { reversedQaProgressRejected = error.code === 'invalid_qa_progress' && error.message.includes('not allowed from'); }
 if (!reversedQaProgressRejected) throw Error('final QA progress was allowed to move backwards');
 await database.begin(tx => recordQaProgress(tx, qaRequest, { ...progressInput, scenarioId: 'scenario-two', status: 'blocked', reason: 'Fixture unavailable' }));
 const qaReport = { candidateRevision: 'candidate-record-revision', briefRevision: 'brief-record-revision', planRevision: savedPlan.revisionId, environment: 'test', verdict: 'pending', passPercentage: 50,
