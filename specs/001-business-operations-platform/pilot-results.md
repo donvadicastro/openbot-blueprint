@@ -574,3 +574,19 @@ target and runbook are supplied and the release path is exercised.
   release it (the phase holds workspace evidence). Cause is the turn budget against a slow local model, not a protocol
   fault. The activity's startToClose is 35 minutes, so the turn timeout can be raised to about 30 minutes.
 - QA was not reached, so the new schema refusal text and the QA refusal messages are still not shown live.
+
+## Run 0960a9a5, 30-minute turn budget (2026-12-09)
+
+- `WORKFLOW_TURN_TIMEOUT_MS` is 1800000 in the server and worker (set in `.env` by the user; the script default is also 30 minutes).
+- Clarify, discover and implement succeeded; implement took about 14 minutes (empty reply, closing handoff saved the
+  `candidate`). The VM was on a fresh branch from the baseline with one Engineering commit ("Add murmur(text) function
+  and unit tests"), so the clean checkout held a third time.
+- Verify: QA saved the `test-plan` and marked both scenarios `running` (20:16:27 to 20:16:31 UTC), then ended with an
+  empty reply (`workflow-turn-ended` `empty-reply`, `savedOutputs` 1) without running the `test-runner` or recording
+  any result. The tool-less closing handoff returned two outputs that the engine rejected (`invalid_action_result`: an
+  output is duplicated, unavailable, unauthorized or the wrong type), a second handoff failed, and the run is
+  `uncertain` in verify. No `project_phase_output` or QA progress refusals occurred, so the new refusal texts were not
+  exercised.
+- Finding: the QA model stops after marking scenarios running. The closing handoff is meant for a turn that did its work
+  and only forgot to answer; here the work (run the tests, record results, save `qa-evidence`) was not done, and a
+  tool-less turn cannot do it. A continuation turn with tools would fit; not implemented.
