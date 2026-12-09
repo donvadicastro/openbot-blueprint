@@ -545,3 +545,20 @@ target and runbook are supplied and the release path is exercised.
   was moved to `$HOME/.openbot/backups/source-Hs7s84XU/project` inside VM `obot-3f11daecb1c3b74f9a7f3e7b`, then the import
   was re-run: `$HOME/.openbot/base-commit` = `ec77e2e…`, project is a single "Imported source" commit, clean tree.
 - Gap: no supported way to add a baseline to an existing VM except this manual move. Not yet exercised by an implement run.
+
+## Run 711ca099, the first run on a clean checkout (2026-12-09)
+
+- Clean checkout verified live: the VM project moved to branch `run-4828ada…` cut from the baseline commit `ec77e2e`
+  (`$HOME/.openbot/base-commit`), one Engineering commit on top, clean tree, no earlier-run leftovers.
+- Clarify (saving turn again), discover and implement succeeded (implement ended with an empty reply and passed through
+  the closing handoff).
+- A Postgres backend crashed at 17:23:42 UTC (automatic recovery in about one second) while the implement activity was
+  running; the worker heartbeat failed ("shard status unknown"), the activity timed out and the workflow went
+  `uncertain` (`phase-result-unconfirmed`). The implement turn itself finished at 17:34, so the run row read
+  `verify`/`Running` while the workflow was idle. Reconcile released it. Gap: the run row's state does not show the
+  held workflow, so a watcher on that column cannot see the stall.
+- Verify: the QA turn made 18 `project_phase_output` calls refused with the generic schema sentence and ended with no
+  outputs. `bdc66ca` now names up to three failing paths and rules (never values). After a restart with that code a
+  reconcile was accepted but the run stayed `uncertain` (`specialist-result-unconfirmed`): the phase holds workspace
+  evidence, so reconcile does not retry it. The new refusal text was not exercised live, and the QA refusal messages
+  and step guidance remain unshown live.
