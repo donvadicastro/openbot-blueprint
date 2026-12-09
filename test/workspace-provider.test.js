@@ -224,3 +224,56 @@ test('workspace action endpoints validate authorization, project binding and arg
   assert.deepEqual((await send('/reconcile', base))[1], { status: 'unknown' });
   assert.deepEqual(calls, [['install-project', 'stable-1', ['pwd']], ['install-project', 'qa-1', ['pwd'], { revision: 'a'.repeat(40) }], ['install-project'], ['install-project', 'stable-1']]);
 });
+
+test('workspace reset returns the project to its baseline once per key', async t => {
+  const { mkdtemp, mkdir, writeFile, rm, readFile, access, chmod } = await import('node:fs/promises');
+  const { join } = await import('node:path');
+  const { tmpdir } = await import('node:os');
+  const { execFileSync } = await import('node:child_process');
+  const { LimaWorkspaceProvider } = await import('../dist/deploy/workspace-provider/lima.js');
+  const dir = await mkdtemp(join(tmpdir(), 'openbot-reset-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const provider = new LimaWorkspaceProvider('ignored', join(dir, 'instances'));
+  const id = provider.id('install', 'project');
+  // Run the guest script locally: sudo/runuser are replaced by a shim that runs the command as the current user
+  const bin = join(dir, 'bin'), home = join(dir, 'home'), project = join(home, 'project');
+  await mkdir(bin, { recursive: true }); await mkdir(project, { recursive: true });
+  await writeFile(join(bin, 'sudo'), '#!/bin/sh\nshift 4\n[ "$1" = -- ] && shift\nexec "$@"\n');
+  await chmod(join(bin, 'sudo'), 0o755);
+  const env = { ...process.env, PATH: `${bin}:${process.env.PATH}`, HOME: home, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1' };
+  const git = (...args) => execFileSync('git', args, { cwd: project, env, encoding: 'utf8' }).trim();
+  let scripts = [];
+  provider.command = async args => {
+    assert.deepEqual(args.slice(0, 4), ['shell', id, '--', 'sh']);
+    scripts.push(args);
+    return { stdout: execFileSync('sh', ['-c', args[5], args[6], args[7]], { env, encoding: 'utf8' }), stderr: '' };
+  };
+  const commit = (message) => git('-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '--allow-empty', '-m', message);
+  git('init', '-q', '-b', 'master'); await writeFile(join(project, 'app.js'), 'base\n'); git('add', '-A'); commit('base');
+  // Without a baseline nothing is touched
+  assert.deepEqual(await provider.resetWorkspace(id, 'op-1'), { status: 'no-baseline' });
+  git('update-ref', 'refs/openbot/base', 'HEAD');
+  // A previous run left a commit, a tracked change and untracked files
+  await writeFile(join(project, 'app.js'), 'previous run\n'); await writeFile(join(project, 'leftover.js'), 'x\n');
+  git('add', 'app.js'); commit('previous run');
+  await writeFile(join(project, 'untracked.js'), 'y\n');
+  assert.deepEqual(await provider.resetWorkspace(id, 'op-1'), { status: 'reset' });
+  assert.equal(await readFile(join(project, 'app.js'), 'utf8'), 'base\n');
+  await assert.rejects(access(join(project, 'untracked.js')));
+  await assert.rejects(access(join(project, 'leftover.js')));
+  assert.match(git('branch', '--show-current'), /^run-[a-f0-9]{24}$/);
+  assert.equal(git('rev-parse', 'HEAD'), git('rev-parse', 'refs/openbot/base'));
+  // The earlier run's commit stays reachable on its own branch
+  assert.equal(git('log', '--oneline', '--all').split('\n').length, 2);
+  // A repeat with the same key never discards this run's own work
+  await writeFile(join(project, 'mine.js'), 'work\n');
+  assert.deepEqual(await provider.resetWorkspace(id, 'op-1'), { status: 'already' });
+  assert.equal(await readFile(join(project, 'mine.js'), 'utf8'), 'work\n');
+  // A new key resets again
+  assert.deepEqual(await provider.resetWorkspace(id, 'op-2'), { status: 'reset' });
+  await assert.rejects(access(join(project, 'mine.js')));
+  // Failures and bad input are never reported as success
+  provider.command = async () => { throw new Error('vm unreachable'); };
+  assert.deepEqual(await provider.resetWorkspace(id, 'op-3'), { status: 'uncertain' });
+  await assert.rejects(provider.resetWorkspace(id, 'bad key!'));
+});

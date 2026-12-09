@@ -523,3 +523,18 @@ target and runbook are supplied and the release path is exercised.
   (`git status` listed `src/shout.js` and `test/shout.test.js` at step 1). The Engineer's `node --test` then failed
   on tests that belong to other runs (step 7, exit 1). Needs a policy: start each run from a clean checkout of the
   recorded source revision, or build on the last released candidate. Not implemented.
+
+## Clean checkout per implementation run (2026-12-09)
+
+- Problem: the project VM repo had no pristine baseline (its root commit was an Engineering commit) and kept untracked
+  files from earlier failed runs, so later runs ran `node --test` against other runs' leftovers.
+- Change: source import now records `refs/openbot/base` (the imported tree, committed if the folder had no commit);
+  the provider has an idempotent `POST /reset` that puts the project on a fresh `run-<key>` branch from that baseline
+  and removes untracked and ignored files; the server calls it once before step 1 of an implementation phase (never
+  on reconcile or retry, so a run's own work is not discarded). Earlier runs' commits stay reachable on their branches.
+- Verified: unit test runs the real guest script against a temporary Git repository (reset once, `already` on repeat,
+  new key resets again, no-baseline reported, failures reported `uncertain`); the import baseline snippet was run on a
+  plain folder and a folder with commits and uncommitted files.
+- Not verified: the live path. Existing VMs have no baseline (the server logs `workspace-reset-skipped` and proceeds as
+  before); the test project's VM needs a replace re-import, and the host provider must be restarted with the new code.
+  No automated test drives the server-side hook through an implement step.

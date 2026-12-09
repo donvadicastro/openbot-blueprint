@@ -1,5 +1,5 @@
 import { ProductError } from "./access.js";
-export async function workspaceCall(operation: "ensure" | "check" | "source" | "import" | "run" | "reconcile", input: Record<string, unknown>) {
+export async function workspaceCall(operation: "ensure" | "check" | "source" | "import" | "run" | "reconcile" | "reset", input: Record<string, unknown>) {
   const endpoint = process.env.WORKSPACE_PROVIDER_URL;
   const token = process.env.WORKSPACE_PROVIDER_TOKEN;
   if (!endpoint || !token) throw new ProductError(409, "workspace_unconfigured", "Configure the project workspace provider before initialization.");

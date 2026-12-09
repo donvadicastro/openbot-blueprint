@@ -381,6 +381,33 @@ printf "\\n%s%s\\n" "$marker" "$code" >&2`;
       return { status: "completed", ...result };
     }, 300000);
   }
+  /**
+   * Return the project to its imported baseline on a fresh branch before an implementation run.
+   * The marker makes the reset happen once per operation key, so a retry never discards the run's own work.
+   */
+  async resetWorkspace(id: string, operationKey: string) {
+    if (!/^obot-[a-f0-9]{24}$/.test(id)) throw new Error("Invalid project VM.");
+    if (!/^[a-zA-Z0-9._:-]{1,200}$/.test(operationKey)) throw new Error("Invalid operation key.");
+    const key = createHash("sha256").update(operationKey).digest("hex").slice(0, 24);
+    const script = `set -eu
+key="$1"; dir="$HOME/project"; marker="$HOME/.openbot/resets/$key"
+if [ -e "$marker" ]; then echo already; exit 0; fi
+if [ ! -d "$dir" ]; then echo no-baseline; exit 0; fi
+outcome=$(sudo -n runuser -u openbot-project -- sh -eu -c 'cd "$1" || exit 0
+if ! git rev-parse -q --verify refs/openbot/base >/dev/null 2>&1; then echo no-baseline; exit 0; fi
+git checkout -q -f -B "$2" refs/openbot/base
+git clean -fdxq
+echo reset' openbot-reset "$dir" "run-$key")
+if [ "$outcome" = reset ]; then mkdir -p "$HOME/.openbot/resets" && : > "$marker"; fi
+echo "$outcome"`;
+    return registryTransaction(this.lockDirectory(id), async () => {
+      try {
+        const result = await this.command(["shell", id, "--", "sh", "-c", script, "openbot-reset", key]);
+        const status = result.stdout.trim().split("\n").pop();
+        return { status: status === "reset" || status === "already" || status === "no-baseline" ? status : "uncertain" };
+      } catch { return { status: "uncertain" }; }
+    }, 300000);
+  }
   async importSource(id: string, root: string, source: string, replacement?: { expectedRevision: string }) {
     if (!/^obot-[a-f0-9]{24}$/.test(id)) throw new Error("Invalid project VM.");
     if (replacement && (typeof replacement.expectedRevision !== "string" || !/^[a-f0-9]{40,64}$/.test(replacement.expectedRevision))) throw new Error("Invalid source revision.");
@@ -414,6 +441,7 @@ else
   rm -rf "$stage"
   git clone --no-local "$file" "$stage"
   test "$(git -C "$stage" rev-parse HEAD)" = "$1"
+  git -C "$stage" update-ref refs/openbot/base HEAD
   printf '%s' "$1" > "$HOME/.openbot/source-revision.pending"
   mv "$stage" "$HOME/project"
   mv "$HOME/.openbot/source-revision.pending" "$HOME/.openbot/source-revision"
@@ -436,6 +464,12 @@ else
   rm -rf "$stage"
   mkdir "$stage"
   tar -xf - -C "$stage"
+  git -C "$stage" init -q -b master
+  git -C "$stage" add -A
+  if ! git -C "$stage" rev-parse -q --verify HEAD >/dev/null || ! git -C "$stage" diff --cached --quiet; then
+    git -C "$stage" -c user.name=OpenBot -c user.email=openbot@localhost commit -q --allow-empty -m "Imported source $1"
+  fi
+  git -C "$stage" update-ref refs/openbot/base HEAD
   printf '%s' "$1" > "$HOME/.openbot/source-revision.pending"
   mv "$stage" "$HOME/project"
   mv "$HOME/.openbot/source-revision.pending" "$HOME/.openbot/source-revision"

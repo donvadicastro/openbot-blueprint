@@ -47,6 +47,9 @@ export function workspaceServer(options: {
           operation.finally(() => pending.delete(id)).catch(() => {});
         }
         result = await operation;
+      } else if (request.url === "/reset") {
+        if (typeof input.operationKey !== "string" || !/^[a-zA-Z0-9._:-]{1,200}$/.test(input.operationKey)) throw new Error("Invalid operation key.");
+        result = await provider.resetWorkspace(id, input.operationKey);
       } else if (request.url === "/run" || request.url === "/reconcile") {
         if (typeof input.operationKey !== "string" || !/^[a-zA-Z0-9._:-]{1,200}$/.test(input.operationKey)) throw new Error("Invalid operation key.");
         if (request.url === "/run") {

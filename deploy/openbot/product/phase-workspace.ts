@@ -1,4 +1,5 @@
 import { ProductError, type ProductQuery } from './access.js';
+import { workspaceCall } from './workspace.js';
 import type { ProductModule } from './module.js';
 import { contentDigest, type JsonValue } from './store.js';
 import { resolvePhaseActivity, type PhaseRequest } from './phase-activity.js';
@@ -111,6 +112,15 @@ export async function runPhaseWorkspace(module: ProductModule, tx: ProductQuery,
     where project_id=$1 and run_id=$2 and occurrence_id=$3 and step=$4 for share`, [request.projectId,request.runId,phase.occurrenceId,step]);
   if (!command || command.tool !== tool || (qaRevision && command.digest === 'legacy-unverified') ||
       (argv && command.digest !== contentDigest((qaRevision ? { argv, qaRevision } : argv) as unknown as JsonValue))) throw new ProductError(409, 'workspace_command_conflict', `Step ${step} holds a different command than the one supplied. ${await stepGuidance(tx, request, phase.occurrenceId, tool)}`);
+  // An implementation run starts from the imported baseline, never from another run's leftovers.
+  // The provider resets once per key, so a retry or reconcile cannot discard this run's own work.
+  if (step === 1 && argv && tool === 'workspace-edit' && phase.action.outputTypes.includes('candidate')) {
+    let reset: { status?: string };
+    try { reset = await workspaceCall('reset', { installationId: request.installationId, projectId: request.projectId, operationKey: `reset:${contentDigest([request.operationKey, 'workspace-reset'])}` }); }
+    catch { throw new ProductError(409, 'workspace_reset_unconfirmed', 'The workspace could not be returned to its clean source. Repeat this step.'); }
+    if (reset.status === 'no-baseline') console.warn(JSON.stringify({ event: 'workspace-reset-skipped', reason: 'no-baseline', phase: request.phase, occurrence: request.occurrence }));
+    else if (reset.status !== 'reset' && reset.status !== 'already') throw new ProductError(409, 'workspace_reset_unconfirmed', 'The workspace could not be returned to its clean source. Repeat this step.');
+  }
   const operationKey = step === 1 ? request.operationKey : contentDigest([request.operationKey, 'workspace-step', step]);
   const result = await authorizedWorkspaceActionInTransaction(module, tx, { actor: { id: phase.actorId, role: 'user' }, projectId: request.projectId,
     assignmentId: phase.assignmentId, nativeBotId: phase.botId, actionId: phase.actionId, channelId: phase.channelId,
