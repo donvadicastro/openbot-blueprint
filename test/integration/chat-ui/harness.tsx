@@ -51,6 +51,7 @@ let sawRunningScenario=false;
 let sawReleaseEvidence=false;
 let sawRecovery=false;
 let sawHeld=false;
+let sawInterrupted=false;
 let sawRunningWithoutRecovery=false;
 let sawRejection=false;
 let sawFeedback=false;
@@ -80,11 +81,12 @@ const interval=setInterval(()=>{
   }
   const brief=[...document.querySelectorAll('summary')].find(el=>el.textContent?.includes('change-brief')) as HTMLElement | undefined;
   if(brief && !brief.parentElement?.hasAttribute('open')) brief.click();
+  if(text.includes('Live updates were interrupted')) sawInterrupted=true;
   const summaries=[...document.querySelectorAll('summary')].map(item=>item.textContent?.trim());
   if(text.includes('Release evidence') && summaries.includes('candidate') && summaries.includes('qa-evidence') && summaries.includes('release-target') && text.includes('candidate-sha') && text.includes('staging-fixture')) sawReleaseEvidence=true;
   const approve=[...document.querySelectorAll('button')].find(b=>b.textContent==='approve') as HTMLButtonElement | undefined;
   if(approve && sawReleaseEvidence && sawRecovery && !approved) approve.click();
-  if(qaConnections >= 2 && sawRunningScenario && sawAwaiting && verifiedQa && sawReleaseEvidence && approved && recoveryRequested && sawRecovery && sawHeld && sawRunningWithoutRecovery && sawRejection && sawFeedback && !text.includes('specialist result was rejected') && !text.includes('Waiting for feedback clarification.') && text.includes('Attempt 2') && text.includes('Verified release to staging-fixture.') && text.includes('Run finished (released)') && text.includes('Product Manager') && text.includes('Deliver a useful feature') && text.includes('scenario-one') && text.includes('It works')) {
+  if(qaConnections >= 2 && sawInterrupted && sawRunningScenario && sawAwaiting && verifiedQa && sawReleaseEvidence && approved && recoveryRequested && sawRecovery && sawHeld && sawRunningWithoutRecovery && sawRejection && sawFeedback && !text.includes('specialist result was rejected') && !text.includes('Waiting for feedback clarification.') && text.includes('Attempt 2') && text.includes('Verified release to staging-fixture.') && text.includes('Run finished (released)') && text.includes('Product Manager') && text.includes('Deliver a useful feature') && text.includes('scenario-one') && text.includes('It works')) {
     document.body.dataset.testResult='PASS'; clearInterval(interval);
   } else if(Date.now()>deadline) { document.body.dataset.testResult='FAIL'; clearInterval(interval); }
 },100);

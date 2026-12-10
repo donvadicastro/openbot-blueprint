@@ -147,6 +147,8 @@ export function createProductRoutes(module: ProductModule, requireUser: Middlewa
         }
         const event = chatStateEvent(previous, projection);
         if (event) await stream.writeSSE({ data: JSON.stringify(event) });
+        // A comment frame keeps a quiet stream from hitting the server's idle timeout; clients ignore it
+        else if (iteration % 3 === 2) await stream.write(': keepalive\n\n');
         previous = projection;
         await stream.sleep(1500);
       }

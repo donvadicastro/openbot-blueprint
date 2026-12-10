@@ -149,6 +149,8 @@ function ChatDecision({ projectId, workItemId, runId, decision, onSaved }: { pro
 
 function LiveDomainView({ projectId, conversationId, workItemId, runId, viewId, releaseSummary = false }: { projectId: string; conversationId: string; workItemId: string; runId: string; viewId: string; releaseSummary?: boolean }) {
   const [state, setState] = useState<QaState | null>(null);
+  // True while the stream is down, so the shown state is marked as the last known one
+  const [interrupted, setInterrupted] = useState(false);
   useEffect(() => {
     const controller = new AbortController();
     setState(null);
@@ -181,10 +183,10 @@ function LiveDomainView({ projectId, conversationId, workItemId, runId, viewId, 
               else throw new Error('Invalid state sequence');
               if (value === null) { setState(null); await reader.cancel(); break; }
               if (!value || value.projectId !== projectId || value.conversationId !== conversationId || value.workItemId !== workItemId || value.runId !== runId || value.viewId !== viewId || !Array.isArray(value.qaProgress) || !Array.isArray(value.records)) throw new Error('Invalid state binding');
-              setState(value);
+              setState(value); setInterrupted(false);
             }
           }
-        } catch { /* Retain the last state during a transient disconnect. */ }
+        } catch { /* Retain the last state during a transient disconnect, marked as last known. */ if (!controller.signal.aborted) setInterrupted(true); }
         if (!controller.signal.aborted) await new Promise(resolve => setTimeout(resolve, 1000));
       }
     }
@@ -194,6 +196,7 @@ function LiveDomainView({ projectId, conversationId, workItemId, runId, viewId, 
   if (!state || (!state.qaProgress.length && !state.records.length)) return null;
   const deployment = releaseSummary ? state.records.find(record => record.type === 'deployment-evidence' && record.fields.verified === true && typeof record.fields.target === 'string' && !record.stale) : undefined;
   return <div className="space-y-2">
+    {interrupted && <p role="status">Live updates were interrupted. Showing the last known state; it refreshes when the connection returns.</p>}
     {deployment && <p role="status" className="font-medium">Verified release to {String(deployment.fields.target)}.</p>}
     {!!state.qaProgress.length && <QaProgressView scenarios={state.qaProgress} />}
     {state.records.map(record => <details key={`${record.type}:${record.revisionId}`} className="rounded border p-2">
