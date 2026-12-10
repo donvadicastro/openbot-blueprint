@@ -744,3 +744,14 @@ configured skill and an authorized MCP tool, plus refusal of an unauthorized one
 - Environment finding: LM Studio unloaded `qwen3-coder-30b` after idle time and auto-reloaded it with the default
   8192-token context, which broke Team Lead and one specialist turn until the context was reloaded at 262144
   (`Model unloaded.` then "tokens to keep from the initial prompt is greater than the context length").
+
+## T048 in-chat report check (2026-12-09, live UI)
+
+Checked the "Project work in this conversation" panel in the Team Lead conversation by selecting each work item.
+
+- Released work items show a "Release evidence" block ("Verified release to staging-fixture"), the QA result (2 of 2 scenarios passed) and the record types qa-evidence, test-plan, deployment-evidence, release-runbook and release-target. The chat can show the outcome.
+- The panel is collapsed by default and nothing is posted to the conversation when a run finishes, so the report is pull-only. "Without being asked" is not met.
+- Status accuracy gap: held items show "Attempt 1 · Running" beside "Check and recover interrupted work", and one item shows a passing QA summary beside "Awaiting report". The phase label reads "Running" while the workflow is held or waiting.
+- A supported temporary workflow was not exercised live.
+
+T048 stays open.
