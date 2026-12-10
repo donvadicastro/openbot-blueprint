@@ -755,3 +755,13 @@ Checked the "Project work in this conversation" panel in the Team Lead conversat
 - A supported temporary workflow was not exercised live.
 
 T048 stays open.
+
+### T048 follow-up: finished-run notice and status labels (2026-12-10)
+
+- The work panel now opens by default and selects the newest item. Attempts are labelled from the workflow status: Held (uncertain), Waiting (waiting for a decision), Blocked. A run waiting for a ship decision reads "Waiting", not "Held".
+- Finished runs are announced above the collapsible panel ("Run finished (released): <request>", "Run blocked: <request>", up to three, each with "Show outcome"). The text is fixed server-side wording; no model is involved.
+- Live check after rebuilding the server: the conversation lists two released runs and one blocked run in the notice, without expanding anything.
+- Not a transcript message. Team Lead messages live in the upstream Intelligence thread store, and no supported way to append a bot-authored message from the workflow was found. The notice is part of our panel, so it appears only in this UI.
+- The Chrome fixture test asserts the notice after approval. A truly held run was not seen live in this check.
+
+T048 stays open: a temporary workflow has not been run live.
