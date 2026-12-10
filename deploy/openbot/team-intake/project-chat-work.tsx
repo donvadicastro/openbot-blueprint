@@ -14,6 +14,7 @@ type QaState = { projectId: string; conversationId: string; workItemId: string; 
 export function ProjectChatWork({ projectId, conversationId }: { projectId: string; conversationId: string }) {
   const [selected, setSelected] = useState('');
   const [selectedView, setSelectedView] = useState('');
+  const [open, setOpen] = useState(true);
   const items = useQuery({ queryKey: ['chat-work', projectId, conversationId], refetchInterval: 10000,
     queryFn: async ({ signal }): Promise<WorkSummary[]> => {
       const response = await tryClient(`/api/products/${encodeURIComponent(projectId)}/work-items`, { signal });
@@ -31,6 +32,8 @@ export function ProjectChatWork({ projectId, conversationId }: { projectId: stri
         return { ...view, label: data.agents?.find(agent => agent.id === role?.agentId)?.name ?? view.role };
       });
     } });
+  // Select the newest work item so its outcome is shown without a click
+  useEffect(() => { if (!selected && items.data?.length) setSelected(items.data[0].id); }, [selected, items.data]);
   const visible = !items.isError && items.data?.some(item => item.id === selected);
   const detail = useQuery({ queryKey: ['chat-work-detail', projectId, selected], enabled: Boolean(visible), refetchInterval: 5000,
     queryFn: async ({ signal }): Promise<WorkDetail> => {
@@ -42,7 +45,7 @@ export function ProjectChatWork({ projectId, conversationId }: { projectId: stri
   const activeView = blueprint.data?.find(view => view.id === selectedView) ?? blueprint.data?.find(view => view.role === preferredRole) ?? blueprint.data?.[0];
   const approvalView = blueprint.data?.find(view => view.recordTypes.includes('release-target') && view.recordTypes.includes('qa-evidence'));
   if (items.isError || !items.data?.length) return null;
-  return <details className="border-b px-3 py-2 text-sm">
+  return <details className="border-b px-3 py-2 text-sm" open={open} onToggle={event => setOpen(event.currentTarget.open)}>
     <summary className="cursor-pointer font-medium">Project work in this conversation</summary>
     <div className="space-y-2 py-2">
       <ul>{items.data.map(item => <li key={item.id}><button type="button" className="text-left underline" aria-pressed={selected === item.id} onClick={() => setSelected(item.id)}>{item.request}</button></li>)}</ul>
@@ -53,7 +56,7 @@ export function ProjectChatWork({ projectId, conversationId }: { projectId: stri
       </label>}
       {visible && !detail.isError && detail.data?.conversationId === conversationId && detail.data.runs.map(run => <div key={run.id} className="space-y-2 rounded border p-2">
         <p>Phase {run.currentPhase}{run.canRecover ? null : ` · ${run.state}`}</p>
-        {run.attempts.at(-1) && <p>Attempt {run.attempts.at(-1)?.retryNumber ?? 1} · {run.attempts.at(-1)?.state}</p>}
+        {run.attempts.at(-1) && <p>Attempt {run.attempts.at(-1)?.retryNumber ?? 1} · {run.canRecover && run.attempts.at(-1)?.state === 'Running' ? 'Held' : run.attempts.at(-1)?.state}</p>}
         {run.attempts.at(-1)?.reason && <p>{run.attempts.at(-1)?.reason}</p>}
         {run.state === 'Running' && run.attempts.at(-1)?.feedbackClarification && <p role="status">Waiting for feedback clarification. Clarify the conflicting feedback with the specialist to continue.</p>}
         {run.state === 'Running' && run.attempts.at(-1)?.state === 'Running' && !!run.attempts.at(-1)?.rejections?.length && <p role="status">The specialist result was rejected and needs attention.</p>}
