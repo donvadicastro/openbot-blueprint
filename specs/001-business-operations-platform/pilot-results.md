@@ -765,3 +765,13 @@ T048 stays open.
 - The Chrome fixture test asserts the notice after approval. A truly held run was not seen live in this check.
 
 T048 stays open: a temporary workflow has not been run live.
+
+## T031 live reconnect (2026-12-10)
+
+- Defect found live: the QA events stream (`.../views/qa-view/events`) failed with `ERR_INCOMPLETE_CHUNKED_ENCODING` about every 12 seconds (1,167 console errors over about four hours on one open page, all for run 5d284344, which was waiting for a decision). A quiet run wrote no bytes, so the server's idle timeout cut the connection and the client reconnected in a loop.
+- Fix: the stream writes a comment keepalive when nothing changed, and the chat view now says "Live updates were interrupted. Showing the last known state; it refreshes when the connection returns." while the stream is down (spec edge case, line 149).
+- Verified live after rebuilding the server: no console errors over about 75 seconds, which is past the 60-second stream limit. Then the server container was restarted while the page stayed open. The marker appeared during the outage, the page reconnected on its own without a reload, the marker cleared and the QA scenarios (2 of 2 passed) were shown again.
+- Going offline in the browser did not cut the already-open stream, so it was not used as evidence.
+- Chrome fixture test: now requires the interrupted marker as well as the earlier reconnect checks.
+- Feedback on live runs: SC-011 above (preference recorded, restart, correction, replacement, required evidence intact).
+- Still not shown live: the QA 75% / rework path (needs a run where one scenario fails) and feedback that asks QA to bypass a required check. T031 stays open.
