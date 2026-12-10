@@ -56,11 +56,11 @@ export function ProjectChatWork({ projectId, conversationId }: { projectId: stri
       </label>}
       {visible && !detail.isError && detail.data?.conversationId === conversationId && detail.data.runs.map(run => <div key={run.id} className="space-y-2 rounded border p-2">
         <p>Phase {run.currentPhase}{run.canRecover ? null : ` · ${run.state}`}</p>
-        {run.attempts.at(-1) && <p>Attempt {run.attempts.at(-1)?.retryNumber ?? 1} · {run.canRecover && run.attempts.at(-1)?.state === 'Running' ? 'Held' : run.attempts.at(-1)?.state}</p>}
+        {run.attempts.at(-1) && !run.canRecover && <p>Attempt {run.attempts.at(-1)?.retryNumber ?? 1} · {run.attempts.at(-1)?.state}</p>}
         {run.attempts.at(-1)?.reason && <p>{run.attempts.at(-1)?.reason}</p>}
         {run.state === 'Running' && run.attempts.at(-1)?.feedbackClarification && <p role="status">Waiting for feedback clarification. Clarify the conflicting feedback with the specialist to continue.</p>}
         {run.state === 'Running' && run.attempts.at(-1)?.state === 'Running' && !!run.attempts.at(-1)?.rejections?.length && <p role="status">The specialist result was rejected and needs attention.</p>}
-        {run.canRecover && <WorkflowStatus projectId={projectId} workItemId={selected} runId={run.id} />}
+        {run.canRecover && <WorkflowStatus projectId={projectId} workItemId={selected} runId={run.id} attempt={run.attempts.at(-1)} />}
         {!blueprint.isError && activeView && <LiveDomainView key={activeView.id} projectId={projectId} conversationId={conversationId} workItemId={selected} runId={run.id} viewId={activeView.id} releaseSummary={activeView.id === approvalView?.id} />}
         {!blueprint.isError && approvalView && approvalView.id !== activeView?.id && (run.decisions.some(decision => decision.state === 'Pending' && decision.approval) || (run.state === 'Completed' && run.currentPhase === 'released')) && <div className="space-y-1">
           <p className="font-medium">Release evidence</p>
@@ -72,17 +72,23 @@ export function ProjectChatWork({ projectId, conversationId }: { projectId: stri
   </details>;
 }
 
-function WorkflowStatus({ projectId, workItemId, runId }: { projectId: string; workItemId: string; runId: string }) {
+type AttemptLine = { retryNumber?: number; state: string } | undefined;
+
+function WorkflowStatus({ projectId, workItemId, runId, attempt }: { projectId: string; workItemId: string; runId: string; attempt?: AttemptLine }) {
   const status = useQuery({ queryKey: ['workflow-status', projectId, workItemId, runId], refetchInterval: 5000, retry: false,
     queryFn: async ({ signal }): Promise<{ state: string; reasonCode?: string }> => {
       const response = await tryClient(`/api/products/${encodeURIComponent(projectId)}/work-items/${encodeURIComponent(workItemId)}/runs/${encodeURIComponent(runId)}/status`, { signal });
       if (!response.ok) throw new Error('Workflow status unavailable');
       return response.json();
     } });
-  if (status.data?.state === 'uncertain') return <div><p role="status">{workflowStatusMessage(status.data.reasonCode)}</p><RecoveryButton projectId={projectId} workItemId={workItemId} runId={runId} /></div>;
-  if (status.data?.state === 'blocked') return <p role="status">The workflow is blocked. Review the work details for available information.</p>;
-  if (status.isError) return <div><p>Workflow status is unavailable.</p><RecoveryButton projectId={projectId} workItemId={workItemId} runId={runId} /></div>;
-  return <p role="status">{status.data ? `Workflow status · ${status.data.state}` : 'Checking workflow status…'}</p>;
+  // Name the attempt by the workflow's real state, not the stored attempt row
+  const attemptState = status.data?.state === 'uncertain' ? 'Held' : status.data?.state === 'blocked' ? 'Blocked'
+    : status.data?.state === 'waiting' && attempt?.state === 'Running' ? 'Waiting' : attempt?.state;
+  const attemptLine = attempt ? <p>Attempt {attempt.retryNumber ?? 1} · {attemptState}</p> : null;
+  if (status.data?.state === 'uncertain') return <div>{attemptLine}<p role="status">{workflowStatusMessage(status.data.reasonCode)}</p><RecoveryButton projectId={projectId} workItemId={workItemId} runId={runId} /></div>;
+  if (status.data?.state === 'blocked') return <div>{attemptLine}<p role="status">The workflow is blocked. Review the work details for available information.</p></div>;
+  if (status.isError) return <div>{attemptLine}<p>Workflow status is unavailable.</p><RecoveryButton projectId={projectId} workItemId={workItemId} runId={runId} /></div>;
+  return <div>{attemptLine}<p role="status">{status.data ? `Workflow status · ${status.data.state}` : 'Checking workflow status…'}</p></div>;
 }
 
 function RecoveryButton({ projectId, workItemId, runId }: { projectId: string; workItemId: string; runId: string }) {
