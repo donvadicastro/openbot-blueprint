@@ -4,7 +4,7 @@ import { tryClient } from '@/lib/client';
 import { QaProgressView, type WorkDetail } from './business-projects';
 import { workflowStatusMessage } from './workflow-status-message';
 
-type WorkSummary = { id: string; request: string; conversationId: string };
+type WorkSummary = { id: string; request: string; conversationId: string; runState?: string | null; runPhase?: string | null };
 type RoleView = { id: string; role: string; label: string; recordTypes: string[] };
 type QaState = { projectId: string; conversationId: string; workItemId: string; runId: string; viewId: string;
   records: { type: string; revisionId: string; stale: boolean; fields: Record<string, unknown> }[];
@@ -45,7 +45,16 @@ export function ProjectChatWork({ projectId, conversationId }: { projectId: stri
   const activeView = blueprint.data?.find(view => view.id === selectedView) ?? blueprint.data?.find(view => view.role === preferredRole) ?? blueprint.data?.[0];
   const approvalView = blueprint.data?.find(view => view.recordTypes.includes('release-target') && view.recordTypes.includes('qa-evidence'));
   if (items.isError || !items.data?.length) return null;
-  return <details className="border-b px-3 py-2 text-sm" open={open} onToggle={event => setOpen(event.currentTarget.open)}>
+  // Finished runs are announced outside the collapsible panel so nobody has to open it to learn the outcome
+  const finished = items.data.filter(item => item.runState === 'Completed' || item.runState === 'Blocked').slice(0, 3);
+  return <>
+  {finished.length > 0 && <div className="space-y-1 border-b px-3 py-2 text-sm" role="status" aria-label="Finished work">
+    {finished.map(item => <p key={item.id}>
+      <span className="font-medium">{item.runState === 'Completed' ? `Run finished (${item.runPhase ?? 'complete'})` : 'Run blocked'}</span>{': '}{item.request}{' '}
+      <button type="button" className="underline" onClick={() => { setSelected(item.id); setOpen(true); }}>Show outcome</button>
+    </p>)}
+  </div>}
+  <details className="border-b px-3 py-2 text-sm" open={open} onToggle={event => setOpen(event.currentTarget.open)}>
     <summary className="cursor-pointer font-medium">Project work in this conversation</summary>
     <div className="space-y-2 py-2">
       <ul>{items.data.map(item => <li key={item.id}><button type="button" className="text-left underline" aria-pressed={selected === item.id} onClick={() => setSelected(item.id)}>{item.request}</button></li>)}</ul>
@@ -69,7 +78,8 @@ export function ProjectChatWork({ projectId, conversationId }: { projectId: stri
         {run.decisions.filter(decision => decision.state === 'Pending').map(decision => <ChatDecision key={decision.id} projectId={projectId} workItemId={selected} runId={run.id} decision={decision} onSaved={() => { void detail.refetch(); }} />)}
       </div>)}
     </div>
-  </details>;
+  </details>
+  </>;
 }
 
 type AttemptLine = { retryNumber?: number; state: string } | undefined;

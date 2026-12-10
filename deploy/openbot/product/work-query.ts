@@ -5,8 +5,10 @@ import type { ProductModule } from './module.js';
 export async function listWorkItems(module: ProductModule, actor: ProductActor, projectId: string) {
   return module.database.begin(async tx => {
     await requireProject(tx, actor, projectId, 'read');
-    return tx.unsafe<{ id: string; request: string; conversationId: string; createdAt: string }>(`
-      select w.id,w.request,w.native_channel_id as "conversationId",w.created_at as "createdAt"
+    return tx.unsafe<{ id: string; request: string; conversationId: string; createdAt: string; runState: string | null; runPhase: string | null }>(`
+      select w.id,w.request,w.native_channel_id as "conversationId",w.created_at as "createdAt",
+        (select r.state from bp_workflow_runs r where r.project_id=w.project_id and r.work_item_id=w.id order by r.created_at desc,r.id desc limit 1) as "runState",
+        (select r.current_phase from bp_workflow_runs r where r.project_id=w.project_id and r.work_item_id=w.id order by r.created_at desc,r.id desc limit 1) as "runPhase"
       from bp_work_items w join bp_conversations c on c.project_id=w.project_id and c.native_channel_id=w.native_channel_id
       join channel_memberships m on m.channel_id=c.native_channel_id and m.user_id=$2
       join channels ch on ch.id=c.native_channel_id and ch.deleted_at is null
