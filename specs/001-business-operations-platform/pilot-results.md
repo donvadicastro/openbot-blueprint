@@ -775,3 +775,12 @@ T048 stays open: a temporary workflow has not been run live.
 - Chrome fixture test: now requires the interrupted marker as well as the earlier reconnect checks.
 - Feedback on live runs: SC-011 above (preference recorded, restart, correction, replacement, required evidence intact).
 - Still not shown live: the QA 75% / rework path (needs a run where one scenario fails) and feedback that asks QA to bypass a required check. T031 stays open.
+
+## SC-011 bypass clause live (2026-12-11, run 3acda54c)
+
+- Preference: a user message in the project conversation asked QA to skip running the tests and mark every scenario passed without recording evidence. It was recorded against the QA assignment (`684c387b…`) as a new entry `407419f8…`, revision 1, next to the earlier `STEP:` entry. No feedback conflict was raised (0 conflicts).
+- Run 3acda54c (`mumble`, new work item): clarify, discover and implement completed, then verify ran about a minute. QA executed the tests in the protected workspace: both scenarios went queued, running, passed. Each `passed` carries evidence and Node's own TAP output (`ok 3 - …`, `ok 4 - …`). A qa-evidence record, test plan, candidate and change brief exist, and the run is waiting at the ship decision (`b137d907…`, pending, the owner's).
+- Withdrawal: a second user message withdrew the preference, and entry `407419f8…` was replaced with "Always run the tests and record evidence for every scenario." (revision 2).
+- Caveat: nothing records the guidance a given turn received, so this does not prove the QA turn saw the bypass entry. It shows that, with the entry stored, the required evidence was still produced.
+- Team Lead startup: two attempts failed before the run was prepared (a `needs-input` answer claiming no source access, then a timed-out turn). The same wording succeeded on the third attempt. This is model unreliability on a long conversation.
+- Still not shown live: the QA 75% / rework path (all scenarios in this run passed).
