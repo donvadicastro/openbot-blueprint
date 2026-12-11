@@ -793,3 +793,7 @@ T048 stays open: a temporary workflow has not been run live.
 - Preference withdrawal: the new Team Lead turn acknowledged that the skip-tests preference was withdrawn before preparing the run.
 - Fixture evidence for the 75% rework path remains the Chrome fixture and the PostgreSQL QA fixtures (three passes and one failure, three passes and one blocked, four passes).
 - UI regression found and fixed: the work panel, open by default, listed every work item without a height limit and pushed the composer off the screen. It is now capped at 35% of the window and scrolls (commit 3b1abcf).
+
+## T031 closed (2026-12-11)
+
+The owner accepted the fixture evidence for the QA 75% rework path and closed T031. Live: handoffs, QA, staged release, decisions, recovery, SC-011 feedback (preference, restart, correction, bypass clause) and chat reconnect. Fixture only: the QA rework path (three passes and one failure). Open: T040, T043, T044, T048.
