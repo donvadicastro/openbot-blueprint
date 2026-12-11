@@ -48,7 +48,7 @@ export function ProjectChatWork({ projectId, conversationId }: { projectId: stri
   // Finished runs are announced outside the collapsible panel so nobody has to open it to learn the outcome
   const finished = items.data.filter(item => item.runState === 'Completed' || item.runState === 'Blocked').slice(0, 3);
   return <>
-  {finished.length > 0 && <div className="space-y-1 border-b px-3 py-2 text-sm" role="status" aria-label="Finished work">
+  {finished.length > 0 && <div className="max-h-24 space-y-1 overflow-y-auto border-b px-3 py-2 text-sm" role="status" aria-label="Finished work">
     {finished.map(item => <p key={item.id}>
       <span className="font-medium">{item.runState === 'Completed' ? `Run finished (${item.runPhase ?? 'complete'})` : 'Run blocked'}</span>{': '}{item.request}{' '}
       <button type="button" className="underline" onClick={() => { setSelected(item.id); setOpen(true); }}>Show outcome</button>
@@ -56,7 +56,7 @@ export function ProjectChatWork({ projectId, conversationId }: { projectId: stri
   </div>}
   <details className="border-b px-3 py-2 text-sm" open={open} onToggle={event => setOpen(event.currentTarget.open)}>
     <summary className="cursor-pointer font-medium">Project work in this conversation</summary>
-    <div className="space-y-2 py-2">
+    <div className="max-h-[35vh] space-y-2 overflow-y-auto py-2">
       <ul>{items.data.map(item => <li key={item.id}><button type="button" className="text-left underline" aria-pressed={selected === item.id} onClick={() => setSelected(item.id)}>{item.request}</button></li>)}</ul>
       {visible && !!blueprint.data?.length && <label className="block">Specialist view{' '}
         <select className="rounded border bg-background px-2 py-1" value={activeView?.id ?? ''} onChange={event => setSelectedView(event.target.value)}>
