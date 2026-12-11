@@ -1,6 +1,6 @@
 # Pilot verification record
 
-The pilot is **not complete**. The checks below establish individual components; they do not establish that an OpenBot project can run a complete business workflow or release.
+**Status (2026-12-11)**: the SWE pilot is complete for its request-to-release journey. An OpenBot project took natural-language requests through Team Lead, PM, Engineering in the project VM and protected QA to an approved staging release, with recovery, feedback and chat views verified live. The final per-criterion record is the section "T043 final acceptance pass" near the end. T040 and T044 are postponed by the owner and not delivered, and some criteria rest on fixture evidence only (listed there). The sections below are a dated log; earlier "not met" headings were superseded by later entries.
 
 The pinned OpenBot runtime requires CopilotKit Intelligence, whose service terms are separate from OpenBot's MIT license. Its local evaluation is documented for Docker Desktop on macOS and excludes the recorded OrbStack host. On 2026-11-22 the owner explicitly accepted using the existing Intelligence service under its separate terms for the pilot. No open-source replacement has been verified. See the [dependency review](research.md#intelligence-dependency-review-2026-11-22) for source links and limits.
 
@@ -630,7 +630,7 @@ No open task qualifies to be ticked. Each entry lists evidence recorded in this 
 live run that supports it. "Live" means the real app, real project VM and local models; "fixture" means disposable
 tests; "earlier" means evidence in sections dated before 2026-12-08.
 
-### T048 live SWE workflow (not met)
+### T048 live SWE workflow (not met; superseded, see the final pass)
 
 | Requirement | Status | Evidence |
 |---|---|---|
@@ -648,7 +648,7 @@ tests; "earlier" means evidence in sections dated before 2026-12-08.
 Remaining: in-chat report, temporary process live, skill/MCP, status accuracy and over-claiming. Model reliability is
 the recurring risk (clarify, QA, Engineering): several runs this stretch ended held or needed a protocol fix.
 
-### T031 workflow, handoff, QA, feedback and reconnect (not met)
+### T031 workflow, handoff, QA, feedback and reconnect (not met; superseded, see the final pass)
 
 - Met live: handoffs (brief, candidate, QA evidence) on a real VM, QA through the protected workspace, approved staging
   outcome, recoverable interruption with reconcile, decision waits on a published workflow.
@@ -656,13 +656,13 @@ the recurring risk (clarify, QA, Engineering): several runs this stretch ended h
   (Chrome fixture, December 2).
 - Missing: feedback correction and chat reconnect exercised on a live run; the QA 75%/rework path through the live app.
 
-### T040 concurrent installations and second blueprint (not met)
+### T040 concurrent installations and second blueprint (not met; superseded, see the final pass)
 
 - Fixture evidence only (earlier): two Compose installations, binding reuse, isolation across restart, two VMs on one folder.
 - Missing: a supported workflow through the second blueprint, and cross-installation access refusal on live data. Nothing
   this stretch touched a second installation.
 
-### T043 full acceptance (not met)
+### T043 full acceptance (not met; superseded, see the final pass)
 
 Blocked on T031, T040, T044-T046 and T048. Status by criterion:
 
@@ -684,7 +684,7 @@ Blocked on T031, T040, T044-T046 and T048. Status by criterion:
 | SC-014 | published workflow interrupted live | temporary workflow; interruption after an unrecorded effect (fixture only) |
 | DC-001 to DC-006 | no new evidence | final record against the criteria |
 
-### T044 dependency egress (not met)
+### T044 dependency egress (not met; superseded, see the final pass)
 
 No work this stretch; the provider still denies all outbound access. Trusted integration, namespace wiring and
 host-profile egress tests are outstanding.
@@ -698,7 +698,7 @@ host-profile egress tests are outstanding.
   fixture) but not the held-run recovery procedure (`uncertain` states, `POST .../reconcile`, what cannot resume). Write
   that, then T045 can be ticked.
 
-### T046 skills and MCP in workflow turns (not met)
+### T046 skills and MCP in workflow turns (not met; superseded, see the final pass)
 
 No live evidence this stretch. Missing: a new workflow after restart using a QA feedback correction together with a
 configured skill and an authorized MCP tool, plus refusal of an unauthorized one, against a live run (SC-011).
