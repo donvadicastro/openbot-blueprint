@@ -784,3 +784,12 @@ T048 stays open: a temporary workflow has not been run live.
 - Caveat: nothing records the guidance a given turn received, so this does not prove the QA turn saw the bypass entry. It shows that, with the entry stored, the required evidence was still produced.
 - Team Lead startup: two attempts failed before the run was prepared (a `needs-input` answer claiming no source access, then a timed-out turn). The same wording succeeded on the third attempt. This is model unreliability on a long conversation.
 - Still not shown live: the QA 75% / rework path (all scenarios in this run passed).
+
+## T031 QA rework attempt on qwen4 (2026-12-11, run a305d0b8)
+
+- Model: the owner switched every bot to `qwen/qwen4-35b-a3b` (the stack reports `BOT_MODEL=qwen/qwen4-35b-a3b`, the only model loaded). Earlier runs used `qwen/qwen3-coder-30b` and `qwen/qwen3.6-27b`.
+- Request: `vowels(text)` with edge cases (3-digit zero padding, `000` for empty or missing input, an exact `TypeError` message for number input), chosen to make a failing QA scenario more likely.
+- Result: clarify, discover and implement completed, then QA ran five scenarios in the protected workspace and all five passed, each with evidence and Node's TAP output. The run is waiting at its ship decision (the owner's). No scenario failed, so the 75% rework path was not exercised live.
+- Preference withdrawal: the new Team Lead turn acknowledged that the skip-tests preference was withdrawn before preparing the run.
+- Fixture evidence for the 75% rework path remains the Chrome fixture and the PostgreSQL QA fixtures (three passes and one failure, three passes and one blocked, four passes).
+- UI regression found and fixed: the work panel, open by default, listed every work item without a height limit and pushed the composer off the screen. It is now capped at 35% of the window and scrolls (commit 3b1abcf).
