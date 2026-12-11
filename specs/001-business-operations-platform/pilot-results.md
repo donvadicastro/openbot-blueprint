@@ -857,3 +857,12 @@ Models: runs through 2026-12-09 used `qwen3-coder-30b` and `qwen3.6-27b`; runs f
 - Model behaviour: Team Lead can still over-claim in its own prose, and clarify, QA and Engineering were unreliable on the earlier models; the first temporary run blocked because the specialist wrongly said it had no save tool.
 - Chat: the completion report is a notice and release evidence in the work panel, not a message in the Team Lead transcript.
 - Open ship decisions (the owner's): 59cb6118, 317249e3-de2f-452c-a8bd-b52eaf11d5ca, 5d284344, b137d907-91d8-4fdf-b601-0fc1086d3264 and a305d0b8's decision.
+
+## Pending decisions closed (2026-12-11)
+
+On the owner's instruction ("process decisions on your own to match criteria"), the five open ship decisions were answered by the assistant with this rule: ship only when every QA scenario in the run passed with evidence; approve a release only when the proposal targets the configured disposable `staging-fixture`, carries passing QA evidence and shows the candidate commit.
+
+- Ship (all five runs had every scenario passed with evidence): 10feafe6 (1 scenario), 162e2b7f (2), 5d284344 (2), 3acda54c (2), a305d0b8 (5).
+- Approve: 10feafe6, 162e2b7f, 5d284344, a305d0b8 on first presentation; 3acda54c after a recovery (its release preparation returned an invalid specialist result and was held `uncertain`; reconcile retried it and a proposal followed).
+- Outcome: all five runs `Completed` at `released`, one `Confirmed` deployment effect each (seven runs in total now carry one confirmed effect: also 2c0ac319 and 8df3c0ed), no decision pending. The deployments went only to the disposable staging fixture.
+- This also adds live evidence for SC-003 (four more approved releases on the pinned definition) and SC-005 (decision waits survived several restarts before being answered). It does not change the fixture-only items listed in the final pass.
