@@ -183,13 +183,20 @@ export function readinessOperations(module: ProductModule, probe?: ReadinessProb
               return type && (type.owner === role.id || (Array.isArray(type.producers) && type.producers.includes(role.id)) || (Array.isArray(type.consumers) && type.consumers.includes(role.id)));
             });
             const sourceScoped = business.artifactTypes?.some(type => type.id === "source-code") ?? false;
-            result = await probe({
+            const probeInput = {
               projectId, assignmentId: assignment.id, nativeBotId: assignment.nativeBotId,
               roleKey: role.id, actorId: actor.id, checks: required, artifacts: roleArtifacts,
               workspace: sourceScoped && !roleArtifacts.some(artifact => artifact.typeKey === "source-code") ? null : workspace ?? null,
-            });
-          } catch {
+            };
+            // One fresh retry: a small local model occasionally returns malformed readiness JSON
+            try { result = await probe(probeInput); } catch { result = await probe(probeInput); }
+          } catch (error) {
             probeFailed = true;
+            // Bounded identifiers only; the specialist's reply text is never logged
+            // The probe only throws fixed validation sentences or turn-runner infrastructure errors, so a short sanitized message is safe
+            const known = error instanceof Error ? error.message.replace(/[^A-Za-z0-9 .,:_()-]/g, '').slice(0, 120) || undefined : undefined;
+            console.warn(JSON.stringify({ event: 'readiness-probe-failed', role: role.id,
+              errorName: error instanceof Error ? error.name.replace(/[^A-Za-z0-9]/g, '').slice(0, 60) : typeof error, ...(known ? { message: known } : {}) }));
           }
         }
         const checks = Array.isArray(result?.checks) ? result.checks.filter(item => item && typeof item.id === "string" && item.id.length <= 200 &&
