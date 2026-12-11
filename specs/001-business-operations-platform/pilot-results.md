@@ -797,3 +797,12 @@ T048 stays open: a temporary workflow has not been run live.
 ## T031 closed (2026-12-11)
 
 The owner accepted the fixture evidence for the QA 75% rework path and closed T031. Live: handoffs, QA, staged release, decisions, recovery, SC-011 feedback (preference, restart, correction, bypass clause) and chat reconnect. Fixture only: the QA rework path (three passes and one failure). Open: T040, T043, T044, T048.
+
+## T048 temporary workflow live (2026-12-11)
+
+- Request with no published match (a short written plan for rotating the staging fixture credentials, no code): Team Lead judged that neither published workflow fits and proposed a temporary workflow.
+- Defect found and fixed: the planning tool typed `temporary` as unknown and never described its shape, so Team Lead was refused three times ("A temporary workflow needs a rationale and guidance references") and honestly reported that no plan was saved. The tool description now states the required shape. After the rebuild, the server's validation errors named each missing field one by one and Team Lead corrected them (saved as run 45a30dfb, `temporary: true`).
+- Run 45a30dfb blocked in clarify: the specialist wrongly said no save tool was configured, so nothing was saved and the server held the run blocked with the reason. The same role saved its output in every published run, so this was model behaviour.
+- Second attempt, run 28bab56b (`temporary: true`): clarify saved a request-brief and the run Completed at `done`. The temporary plan used only the published clarify action, so the deliverable is a brief, not the written rotation plan itself, and Team Lead said so rather than claiming the plan was written.
+- In-chat status: the finished-run notice lists the run ("Run finished (done)") and the blocked run ("Run blocked") without opening the panel; the composer stays on screen.
+- Not done live: skill/MCP (the owner waived MCP live testing on 2026-12-09).
