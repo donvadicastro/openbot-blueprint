@@ -806,3 +806,54 @@ The owner accepted the fixture evidence for the QA 75% rework path and closed T0
 - Second attempt, run 28bab56b (`temporary: true`): clarify saved a request-brief and the run Completed at `done`. The temporary plan used only the published clarify action, so the deliverable is a brief, not the written rotation plan itself, and Team Lead said so rather than claiming the plan was written.
 - In-chat status: the finished-run notice lists the run ("Run finished (done)") and the blocked run ("Run blocked") without opening the panel; the composer stays on screen.
 - Not done live: skill/MCP (the owner waived MCP live testing on 2026-12-09).
+
+## T043 final acceptance pass (2026-12-11)
+
+### Automated checks run today
+
+| Check | Result |
+|---|---|
+| `npm run check` | Passed: 130 tests, 0 failed, 2 skipped; blueprint validation passed |
+| `sh test/integration/chat-ui.sh` (pinned OpenBot build, Chrome) | Passed after the last panel change: QA progress, role fields, release evidence, approval, verified outcome, recovery, interrupted-stream marker, finished-run notice |
+| `sh test/integration/project-initialization.sh` (disposable PostgreSQL) | Passed: identity, concurrent import, readiness, feedback reload in a new server process, snapshot restore, held uncertain activity stays held |
+| `sh test/integration/workflow-adapter-compose.sh` | Passed: published and temporary workflows survived decision waits and worker replacement; the temporary retry did not repeat a failed turn |
+| `sh test/integration/release-recovery-compose.sh` | Passed: published and temporary workflows survived worker interruption with one verified staging effect each |
+| `OPENBOT_TEST_IMAGE=openbot-blueprint-server:ab9855c19848 sh test/integration/server-typecheck.sh` | Passed (`tsc --noEmit` printed no errors) |
+
+Not rerun today: `node test/integration/concurrent-installations.mjs` (last passed 2026-11-25), the Lima workspace checks (last passed earlier), and the egress tests.
+
+### Criteria
+
+Models: runs through 2026-12-09 used `qwen3-coder-30b` and `qwen3.6-27b`; runs from 2026-12-11 used `qwen4-35b-a3b`. Live means a real run in the app; fixture means a disposable test stack.
+
+| Criterion | Status | Evidence | Gap |
+|---|---|---|---|
+| SC-001 | Met | live: Operational project, VM Ready, 5 of 5 specialists Ready; initialization suite passes today | |
+| SC-002 | Partly | change request through Engineering and QA to a visible outcome with evidence, many live runs | the product-recommendation path to the PM was not rerun in the final pass |
+| SC-003 | Met | live: two approved staging releases (2c0ac319, 8df3c0ed) with receipt; failed-QA hold (426d6485) | missing runbook or target, missing approval and changed candidate are blocked in fixtures only |
+| SC-004 | Partly | fixtures: two installations, binding reuse, isolation across restart, two VMs on one folder | no live second installation (T040 postponed) |
+| SC-005 | Met | live: decision waits survived repeated stack restarts (3acda54c, 5d284344, a305d0b8 stayed waiting); worker restart recovered by reconcile (10feafe6); release-recovery fixture passes today with one effect | a restart while waiting on the release approval itself is fixture only |
+| SC-006 | Met | initialization suite: readiness reports, refusals while blocked or stale, start once fixed | |
+| SC-007 | Met | live: handoffs; invented revisions, unknown properties and evidence mismatches refused for correction and corrected by the model | wrong record type is covered by tests, not by a live probe |
+| SC-008 | Partly | fixtures: same folder, two VMs, edit and build output survive a VM restart; live: clean checkout per run, repeated app restarts with the same VM | no live check of an edit and build output surviving an app restart on the live project |
+| SC-009 | Partly | live: unusable input and unresolved-scope cases earlier; the temporary request made Team Lead state the missing capability | a specialist-raised conflict is fixture only |
+| SC-010 | Partly | live: 100% with next phase allowed (many runs); failed-QA hold; fixtures: three passes with one failure (75% rework), blocked 75%, missing or duplicate results, stale candidate | the 75% rework path is fixture only (owner accepted this on 2026-12-11); no live scenario failed in 3acda54c or a305d0b8 |
+| SC-011 | Mostly met | live: preference, restart, new work item followed it, correction replaced it; other roles and the other project hold no entry; a bypass preference did not remove the evidence requirement | skill and MCP not exercised live (owner waived MCP on 2026-12-09); the guidance a turn received is not recorded |
+| SC-012 | Partly | live: view updates without refresh, final summary with release evidence, interrupted stream marked and resynchronized after a server restart, final report available after reload | the rework outcome shown before expansion, a restricted viewer and a different role's records are fixture only |
+| SC-013 | Met | live: published workflow for a feature request; temporary workflow with recorded rationale and guidance (28bab56b completed); tool fixed so the plan shape is described; fixtures: temporary run resumes after restart, unavailable role or omitted approval refused | the temporary plan used only the clarify action, so it produced a brief, not the written plan |
+| SC-014 | Met | fixtures today: published and temporary, decision waits, worker replacement, single effect; live: published workflow interrupted and recovered with a single effect | the temporary workflow was not interrupted live |
+| DC-001 | Met | `plan.md` and `research.md` record the reuse-first choices (OpenBot, AG-UI, Temporal) | |
+| DC-002 | Partly | `plan.md` maps functional requirements to reuse and acceptance checks; custom code is justified per capability in `research.md` | no single table of every capability with its gap evidence |
+| DC-003 | Met | `research.md` lists dependencies, licenses (MIT and PostgreSQL licenses) and self-hosting paths; the separately licensed Intelligence service was accepted for the pilot | |
+| DC-004 | Met | AG-UI 1.0 state snapshots and replace deltas; initial state, live updates and resync on reconnect verified live and in the Chrome fixture | |
+| DC-005 | Met | provisioning reuses one binding per blueprint identity; distinct blueprints run side by side (fixtures) | no live second installation |
+| DC-006 | Met | supported OpenBot orchestration evaluated first; self-hosted Temporal with durable storage is the engine for published and temporary workflows | |
+
+### Gaps carried forward
+
+- Postponed by the owner and not delivered: T040 (live second blueprint and cross-installation refusals) and T044 (authorized dependency egress; workspaces keep default-deny, so projects that need package downloads cannot get them).
+- Fixture only: 75% rework path, restricted viewer, specialist-raised conflict, release-approval restart, blocked release cases.
+- Not tested live: skill and MCP under a workflow turn.
+- Model behaviour: Team Lead can still over-claim in its own prose, and clarify, QA and Engineering were unreliable on the earlier models; the first temporary run blocked because the specialist wrongly said it had no save tool.
+- Chat: the completion report is a notice and release evidence in the work panel, not a message in the Team Lead transcript.
+- Open ship decisions (the owner's): 59cb6118, 317249e3-de2f-452c-a8bd-b52eaf11d5ca, 5d284344, b137d907-91d8-4fdf-b601-0fc1086d3264 and a305d0b8's decision.
