@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { ProductError, type ProductActor, type ProductQuery } from './access.js';
-import { recordGuidance, type FeedbackTranscript } from './feedback.js';
+import { recordGuidance, type FeedbackTranscript, type ProposalInput } from './feedback.js';
 import type { ProductModule } from './module.js';
 import { requireNativeBotContext, type VerifiedNativeRun } from './native-context.js';
 
@@ -14,7 +14,7 @@ export async function callNativeFeedbackTool(module: ProductModule, actor: Produ
   if (!run || input.actorId !== actor.id || run.actorId !== actor.id || input.botId !== run.botId ||
       typeof run.runId !== 'string' || !run.runId || run.runId.length > 200 ||
       !args || typeof args !== 'object' || Array.isArray(args) ||
-      Object.keys(args).some(key => !['messageId','guidance','entryId','expectedRevision','conflict','resolveConflictId'].includes(key)) ||
+      Object.keys(args).some(key => !['messageId','guidance','entryId','expectedRevision','conflict','resolveConflictId','applicability','proposal'].includes(key)) ||
       typeof args.messageId !== 'string' || !args.messageId || args.messageId.length > 200 || typeof args.guidance !== 'string') {
     return { text: refusal, isError: true };
   }
@@ -31,13 +31,16 @@ export async function callNativeFeedbackTool(module: ProductModule, actor: Produ
       return context;
     }
     const context = await module.database.begin(resolve);
-    const key = 'bot-feedback:' + createHash('sha256').update(JSON.stringify([actor.id, input.botId, run.runId, args.messageId, args.entryId ?? null])).digest('hex');
+    const key = 'bot-feedback:' + createHash('sha256').update(JSON.stringify([actor.id, input.botId, run.runId, args.messageId, args.entryId ?? null, ...(args.proposal !== undefined ? [args.proposal] : [])])).digest('hex');
     const result = await recordGuidance(module, actor, context.project.id, context.assignmentId, {
       guidance: args.guidance, source: { conversationId: context.channelId, messageId: args.messageId },
       ...(args.entryId !== undefined ? { entryId: args.entryId as string } : {}),
       ...(args.expectedRevision !== undefined ? { expectedRevision: args.expectedRevision as number } : {}),
       ...(args.conflict !== undefined ? { conflict: args.conflict as boolean } : {}),
       ...(args.resolveConflictId !== undefined ? { resolveConflictId: args.resolveConflictId as string } : {}),
+      ...(args.applicability !== undefined ? { applicability: args.applicability as string } : {}),
+      // A rule or skill change is applied only if the signed user may manage the project; otherwise it waits for approval.
+      ...(args.proposal !== undefined ? { proposal: args.proposal as ProposalInput } : {}),
     }, key, transcript, async tx => {
       const current = await resolve(tx);
       if (current.project.id !== context.project.id || current.assignmentId !== context.assignmentId || current.channelId !== context.channelId) {

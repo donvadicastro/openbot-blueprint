@@ -14,6 +14,33 @@
 
 Own the theme tokens and scoped CSS in the overlay. Apply them to blueprint-owned components and named project surfaces. Use OpenBot's available extension points and theme hooks where possible. Document necessary upstream component bindings, token mappings, and mount points where the overlay is installed. Keep selectors tied to owned markup or an upstream extension contract. A missing required binding fails the overlay build with a focused diagnostic. Theme compatibility checks run the same menu, chat, details, readiness, focus, and narrow-layout cases against the configured deployment revision and a newer compatible candidate.
 
+### Mount points and token mappings
+
+All OpenBot-specific bindings live in the top block of `deploy/openbot/team-intake/install.ts` (`THEME_ASSETS`, `THEME_MOUNT`, `THEME_HOST_TOKENS`, `nativeCreateBotHref`). `verifyThemeBindings()` runs first in the app stage and fails the image build with every missing binding named.
+
+| Binding | Where | Used for | If it moves |
+| --- | --- | --- | --- |
+| Assets | `deploy/openbot/server.Dockerfile` copies `project-theme.css` and `project-navigation.tsx` into `app/src/components/channels/` | Blueprint-owned styles and menu components | Build fails: "Overlay asset ... was not copied". |
+| Theme mount | `import "@/components/channels/project-theme.css"` added beside the `currentUserQueryOptions` import in `app/src/components/app-sidebar/app-sidebar.tsx` | Loads the theme on every authenticated page (the sidebar is always mounted) | Build fails: "Theme mount point not found". Update `THEME_MOUNT`. |
+| Sidebar insertion | `<SidebarMenu className="gap-px">` and the per-item `.map(...)` in the same file | `ProjectsMenu` first; `BotsMenu` replaces the Bots item | The generic `edit()` match error names the missing text. |
+| Chat header and history | Header slots and chat bodies in `channel/$channelId.tsx` and `group/$channelId.tsx` | `ProjectChatHeader`, `ProjectScrollback`, `ProjectChatWork` | The generic `edit()` match error names the missing text. |
+| Bots landing | `bots.index.tsx` renders a short note instead of `BotRoster`; the native creation control and deep links stay | `/bots` and native creation links land without an all-bots roster | Update the `<BotRoster />` edit. |
+| Create bot target | The first literal `navigate({ to: "/bots/<name>" })` in `bots.index.tsx`, else `/bots` | Target of the sidebar **+ Create bot** link | Falls back to `/bots` with a build warning. |
+
+| Blueprint token | Host token | Fallback |
+| --- | --- | --- |
+| `--bp-surface` | `--background` (required, complete CSS color) | `Canvas` |
+| `--bp-text` | `--foreground` (required, complete CSS color) | `CanvasText` |
+| `--bp-muted` | `--muted-foreground` | `GrayText` |
+| `--bp-line` | `--border` | 25% of the current color |
+| `--bp-focus` | `--ring` | `Highlight` |
+| `--bp-danger` | `--destructive` | `#b42318` |
+| `--bp-radius` | `--radius` | `0.5rem` |
+
+Owned markup is addressed only through `[data-bp-surface="<name>"]` and `bp-` classes. Surfaces: `projects-menu`, `bots-menu`, `create-project`, `project-header`, `project-details`, `scrollback`. Status colors, typography, spacing, focus, hint and narrow-layout (`max-width: 40rem`) rules are defined once in `project-theme.css`. A host that stores `--background` or `--foreground` as raw HSL components fails the build; wrap the mapping in the matching color function in `project-theme.css`.
+
+History endpoint assumed by `ProjectScrollback`: `GET /api/products/:id/history?cursor=<opaque>&limit=<n>` returning `{ items: [{ conversationId, messageId, author: { name } | string, createdAt, text }], olderCursor: string | null }` with items chronological within a page and pages walking back in time. Items from the open conversation are not repeated; the native chat shows them.
+
 ## Project chat and details
 
 - Canonical chat presents plain-language messages, assignments, decisions, and outcomes in one conversation. Individual work records, proof and approval details stay reachable on demand. The header shows the project name and a **Project details** control. Opening details in one activation and closing it preserves chat position and composer state.

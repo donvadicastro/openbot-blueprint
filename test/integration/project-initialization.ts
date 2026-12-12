@@ -5,7 +5,10 @@ import { projectOperations } from "/app/server/src/product/projects.ts";
 import { readinessOperations } from "/app/server/src/product/readiness.ts";
 import { createProductModule } from "/app/server/src/product/module.ts";
 import { requireReadyReports } from "/app/server/src/product/readiness-gate.ts";
-import { saveWorkflowSelection, selectWorkflow } from "/app/server/src/product/workflow-routing.ts";
+import { selectWorkflow } from "/app/server/src/product/workflow-routing.ts";
+import { saveWorkflowSelection as saveWithoutLead } from "/app/server/src/product/workflow-routing.ts";
+import { requireLeadAdmission } from "/app/server/src/product/lead-requests.ts";
+import { leadAuthorship, leadSelection, legacyRequest } from "./lead-fixture.ts";
 import { archiveProject } from "/app/server/src/product/archive.ts";
 import { dispatchPendingWorkflow } from "/app/server/src/product/workflow-engine.ts";
 import { answerWorkflowDecision, dispatchPendingDecision } from "/app/server/src/product/workflow-decision.ts";
@@ -49,6 +52,7 @@ delete process.env.STAGING_TARGET_ID;
 const client = new SQL({ hostname: "postgres", port: 5432, username: "postgres", password: "probe", database: "postgres" });
 const database = productDatabaseFromNative({ $client: client });
 const actor = { id: "owner", role: "admin" } as const;
+const saveWorkflowSelection = leadSelection(database);
 if (phaseMcpPointerValue({ repository: { path: 'repo-a' } }, '/repository/path') !== 'repo-a' ||
     phaseMcpPointerValue({ repository: { path: 'repo-a' } }, '/repository/other') !== undefined) throw Error('phase MCP JSON Pointer binding is not exact');
 let connectorCalls = 0, scopeChecks = 0;
@@ -1107,7 +1111,8 @@ const conflictInput = { guidance: 'Never include reproduction steps.', source: c
 const conflict = await recordGuidance(serviceModule, actor, serviceProject.id, serviceAssignment.id, conflictInput, 'feedback-conflict');
 const conflictRetry = await recordGuidance(serviceModule, actor, serviceProject.id, serviceAssignment.id, conflictInput, 'feedback-conflict');
 if (conflict.status !== 'needs-clarification' || !conflict.conflictId || conflictRetry.conflictId !== conflict.conflictId) throw Error('feedback conflict was not retained idempotently');
-if ((await currentGuidance(serviceModule, actor, serviceProject.id, serviceAssignment.id)).some(item => item.id === memory.id)) throw Error('ambiguous guidance remained active');
+{ const conflictedEntry = (await currentGuidance(serviceModule, actor, serviceProject.id, serviceAssignment.id)).find((item: any) => item.id === memory.id);
+if (!conflictedEntry || !(conflictedEntry as any).conflicted) throw Error('pending conflict was hidden or not flagged as conflicted'); }
 const conflictedReply = await callNativeProjectTool(serviceModule, actor, { ...signedCall, name: 'project_memory' });
 const conflictedPayload = JSON.parse(conflictedReply!.text);
 if (!conflictedPayload.conflicts.some((item: any) => item.id === conflict.conflictId && item.current.includes('intermittent') && item.proposed.includes('Never'))) throw Error('bot could not inspect feedback conflict');
@@ -1293,6 +1298,7 @@ const [assignment] = await database.unsafe<{ id: string }>('select id from bp_as
 await database.unsafe('insert into bp_work_items(project_id,id,native_channel_id,requested_by,request) values($1,$2,$3,$4,$5)', [first.id, 'item', 'channel-' + first.id, actor.id, 'Test request']);
 await database.unsafe('insert into bp_workflow_runs(project_id,id,work_item_id,blueprint_key,blueprint_version,plan_digest,plan,current_phase,state) values($1,$2,$3,$4,$5,$6,$7::text::jsonb,$8,$9)', [first.id, 'run', 'item', 'swe', '1', 'digest', '{}', 'start', 'Running']);
 await database.unsafe('insert into bp_phase_occurrences(project_id,run_id,id,phase_key,occurrence,action_key,assignment_id,operation_key) values($1,$2,$3,$4,$5,$6,$7,$8)', [first.id, 'run', 'phase', 'start', 1, 'act', assignment.id, 'stable-operation']);
+await legacyRequest(database, first.id, 'run');
 await database.unsafe('insert into bp_action_attempts(project_id,run_id,occurrence_id,attempt,state) values($1,$2,$3,$4,$5)', [first.id, 'run', 'phase', 1, 'Pending']);
 await database.unsafe('insert into bp_dispatch_intents(project_id,run_id,occurrence_id,attempt,operation_key,state) values($1,$2,$3,$4,$5,$6)', [first.id, 'run', 'phase', 1, 'stable-operation', 'Pending']);
 let changedPlanRejected = false;
@@ -1522,6 +1528,7 @@ await database.unsafe("insert into bp_phase_occurrences(project_id,run_id,id,pha
 await database.unsafe("insert into bp_action_attempts(project_id,run_id,occurrence_id,attempt,state) values($1,'qa-executor','qa-prior',1,'Completed')", [sweProject.id]);
 await database.unsafe("insert into bp_phase_results(project_id,run_id,occurrence_id,attempt,result_digest,result) values($1,'qa-executor','qa-prior',1,$2,$3::text::jsonb)", [sweProject.id,contentDigest({ outputs: [{ type: 'change-brief', revisionId: 'brief-record-revision' }] }),JSON.stringify({ outputs: [{ type: 'change-brief', revisionId: 'brief-record-revision' }] })]);
 await database.unsafe("insert into bp_phase_occurrences(project_id,run_id,id,phase_key,occurrence,action_key,assignment_id,operation_key) values($1,'qa-executor','qa-executor-occurrence','verify',1,'verify',$2,'qa-executor:1')", [sweProject.id,qaAssignment.id]);
+await legacyRequest(database, sweProject.id, 'qa-executor');
 await database.unsafe("insert into bp_action_attempts(project_id,run_id,occurrence_id,attempt,state,input_revisions) values($1,'qa-executor','qa-executor-occurrence',1,'Pending',$2::text::jsonb)", [sweProject.id,JSON.stringify(qaInputs)]);
 await database.unsafe("insert into bp_dispatch_intents(project_id,run_id,occurrence_id,attempt,operation_key,state) values($1,'qa-executor','qa-executor-occurrence',1,'qa-executor:1','Dispatched')", [sweProject.id]);
 const executorQaRequest = { installationId: sweProject.installationId, projectId: sweProject.id, runId: 'qa-executor', planDigest: qaDigest, phase: 'verify', occurrence: 1, operationKey: 'qa-executor:1' };
@@ -1557,6 +1564,7 @@ qaMode = 'passed';
 await database.unsafe('insert into bp_work_items(project_id,id,native_channel_id,requested_by,request) values($1,$2,$3,$4,$5)', [sweProject.id,'qa-passing-item',`swe-channel-${sweProject.id}`,actor.id,'Verify fixture']);
 await database.unsafe("insert into bp_workflow_runs(project_id,id,work_item_id,blueprint_key,blueprint_version,workflow_key,plan_digest,plan,current_phase,state,revision) values($1,'qa-passing','qa-passing-item',$2,$3,'feature-development',$4,$5::text::jsonb,'verify','Running',2)", [sweProject.id,sweProject.blueprintKey,sweProject.blueprintVersion,qaDigest,JSON.stringify(qaPlan)]);
 await database.unsafe("insert into bp_phase_occurrences(project_id,run_id,id,phase_key,occurrence,action_key,assignment_id,operation_key) values($1,'qa-passing','qa-passing-occurrence','verify',1,'verify',$2,'qa-passing:1')", [sweProject.id,qaAssignment.id]);
+await legacyRequest(database, sweProject.id, 'qa-passing');
 await database.unsafe("insert into bp_action_attempts(project_id,run_id,occurrence_id,attempt,state,input_revisions) values($1,'qa-passing','qa-passing-occurrence',1,'Pending',$2::text::jsonb)", [sweProject.id,JSON.stringify(qaInputs)]);
 await database.unsafe("insert into bp_dispatch_intents(project_id,run_id,occurrence_id,attempt,operation_key,state) values($1,'qa-passing','qa-passing-occurrence',1,'qa-passing:1','Dispatched')", [sweProject.id]);
 const passingQaRequest = { ...executorQaRequest, runId: 'qa-passing', operationKey: 'qa-passing:1' };
@@ -1583,6 +1591,7 @@ if (process.env.LIVE_WORKFLOW_MODEL && process.env.LIVE_SWE_QA) {
   await database.unsafe('insert into bp_work_items(project_id,id,native_channel_id,requested_by,request) values($1,$2,$3,$4,$5)', [sweProject.id,'live-qa-item',`swe-channel-${sweProject.id}`,actor.id,'Test both fixture scenarios.']);
   await database.unsafe("insert into bp_workflow_runs(project_id,id,work_item_id,blueprint_key,blueprint_version,workflow_key,plan_digest,plan,current_phase,state,revision) values($1,'live-qa','live-qa-item',$2,$3,'feature-development',$4,$5::text::jsonb,'verify','Running',2)", [sweProject.id,sweProject.blueprintKey,sweProject.blueprintVersion,qaDigest,JSON.stringify(qaPlan)]);
   await database.unsafe("insert into bp_phase_occurrences(project_id,run_id,id,phase_key,occurrence,action_key,assignment_id,operation_key) values($1,'live-qa','live-qa-occurrence','verify',1,'verify',$2,'live-qa:1')", [sweProject.id,qaAssignment.id]);
+await legacyRequest(database, sweProject.id, 'live-qa');
   await database.unsafe("insert into bp_action_attempts(project_id,run_id,occurrence_id,attempt,state,input_revisions) values($1,'live-qa','live-qa-occurrence',1,'Pending',$2::text::jsonb)", [sweProject.id,JSON.stringify(qaInputs)]);
   await database.unsafe("insert into bp_dispatch_intents(project_id,run_id,occurrence_id,attempt,operation_key,state) values($1,'live-qa','live-qa-occurrence',1,'live-qa:1','Dispatched')", [sweProject.id]);
   const qaPrompt = await Bun.file('/swe-fixture/prompts/qa.md').text();
@@ -1602,6 +1611,7 @@ await database.unsafe("insert into bp_action_attempts(project_id,run_id,occurren
 const releasePrior = { outputs: qaInputs };
 await database.unsafe("insert into bp_phase_results(project_id,run_id,occurrence_id,attempt,result_digest,result) values($1,'release-run','release-prior',1,$2,$3::text::jsonb)", [sweProject.id,contentDigest(releasePrior),JSON.stringify(releasePrior)]);
 await database.unsafe("insert into bp_phase_occurrences(project_id,run_id,id,phase_key,occurrence,action_key,assignment_id,operation_key) values($1,'release-run','release-qa','verify',1,'verify',$2,'release-run:1')", [sweProject.id,qaAssignment.id]);
+await legacyRequest(database, sweProject.id, 'release-run');
 await database.unsafe("insert into bp_action_attempts(project_id,run_id,occurrence_id,attempt,state,input_revisions) values($1,'release-run','release-qa',1,'Pending',$2::text::jsonb)", [sweProject.id,JSON.stringify(qaInputs)]);
 await database.unsafe("insert into bp_dispatch_intents(project_id,run_id,occurrence_id,attempt,operation_key,state) values($1,'release-run','release-qa',1,'release-run:1','Dispatched')", [sweProject.id]);
 const releaseQaRequest = { ...executorQaRequest, runId: 'release-run', operationKey: 'release-run:1' };
@@ -1681,6 +1691,7 @@ let foreignQaRejected = false;
 try { await database.begin(tx => requireReleaseInputs(tx, { ...releaseRequest, runId: 'release-forged', occurrence: 1, operationKey: 'release-forged:1' })); } catch (error: any) { foreignQaRejected = error.code === 'release_evidence_unavailable'; }
 if (!foreignQaRejected) throw Error('Release preflight accepted QA evidence from a different workflow run');
 await database.unsafe("insert into bp_phase_occurrences(project_id,run_id,id,phase_key,occurrence,action_key,assignment_id,operation_key) values($1,'release-forged','release-forged-qa','verify',100,'verify',$2,'release-forged:100')", [sweProject.id,qaAssignment.id]);
+await legacyRequest(database, sweProject.id, 'release-forged');
 await database.unsafe("insert into bp_action_attempts(project_id,run_id,occurrence_id,attempt,state,input_revisions) values($1,'release-forged','release-forged-qa',1,'Completed',$2::text::jsonb)", [sweProject.id,JSON.stringify(qaInputs)]);
 const forgedResult = { status: 'succeeded', outputs: [{ type: 'qa-evidence', revisionId: foreignQa.id }] };
 await database.unsafe("insert into bp_phase_results(project_id,run_id,occurrence_id,attempt,result_digest,result) values($1,'release-forged','release-forged-qa',1,'invalid-digest',$2::text::jsonb)", [sweProject.id,JSON.stringify(forgedResult)]);
@@ -1705,6 +1716,7 @@ async function releaseApprovalFixture(name: string, temporary = false) {
   await database.unsafe("insert into bp_action_attempts(project_id,run_id,occurrence_id,attempt,state) values($1,$2,$3,1,'Completed')", [sweProject.id,runId,priorId]);
   await database.unsafe("insert into bp_phase_results(project_id,run_id,occurrence_id,attempt,result_digest,result) values($1,$2,$3,1,$4,$5::text::jsonb)", [sweProject.id,runId,priorId,contentDigest(releasePrior),JSON.stringify(releasePrior)]);
   await database.unsafe("insert into bp_phase_occurrences(project_id,run_id,id,phase_key,occurrence,action_key,assignment_id,operation_key) values($1,$2,$3,'verify',1,'verify',$4,$5)", [sweProject.id,runId,qaId,qaAssignment.id,`${runId}:1`]);
+await legacyRequest(database, sweProject.id, runId);
   await database.unsafe("insert into bp_action_attempts(project_id,run_id,occurrence_id,attempt,state,input_revisions) values($1,$2,$3,1,'Pending',$4::text::jsonb)", [sweProject.id,runId,qaId,JSON.stringify(qaInputs)]);
   await database.unsafe("insert into bp_dispatch_intents(project_id,run_id,occurrence_id,attempt,operation_key,state) values($1,$2,$3,1,$4,'Dispatched')", [sweProject.id,runId,qaId,`${runId}:1`]);
   const qaRequest = { ...executorQaRequest, runId, planDigest: digest, operationKey: `${runId}:1` };
@@ -2077,6 +2089,7 @@ await database.unsafe("insert into bp_action_attempts(project_id,run_id,occurren
 const qaPrior = { outputs: qaInputs };
 await database.unsafe("insert into bp_phase_results(project_id,run_id,occurrence_id,attempt,result_digest,result) values($1,'qa-run','qa-prior',1,$2,$3::text::jsonb)", [sweProject.id,contentDigest(qaPrior),JSON.stringify(qaPrior)]);
 await database.unsafe("insert into bp_phase_occurrences(project_id,run_id,id,phase_key,occurrence,action_key,assignment_id,operation_key) values($1,'qa-run','qa-occurrence','verify',1,'verify',$2,'qa-run:1')", [sweProject.id,qaAssignment.id]);
+await legacyRequest(database, sweProject.id, 'qa-run');
 await database.unsafe("insert into bp_action_attempts(project_id,run_id,occurrence_id,attempt,state,input_revisions) values($1,'qa-run','qa-occurrence',1,'Pending',$2::text::jsonb)", [sweProject.id,JSON.stringify(qaInputs)]);
 await database.unsafe("insert into bp_dispatch_intents(project_id,run_id,occurrence_id,attempt,operation_key,state) values($1,'qa-run','qa-occurrence',1,'qa-run:1','Dispatched')", [sweProject.id]);
 const qaRequest = { installationId: sweProject.installationId, projectId: sweProject.id, runId: 'qa-run', planDigest: qaDigest, phase: 'verify', occurrence: 1, operationKey: 'qa-run:1' };
@@ -2235,6 +2248,42 @@ const limitedQaRoutes = createProductRoutes(sweModule, async (context: any, next
 const qaHidden = await limitedQaRoutes.request(`/${sweProject.id}/work-items/qa-item`);
 const hiddenWork = (await qaHidden.json() as any).workItem;
 if (hiddenWork.runs.some((run: any) => run.qaProgress.length || run.attempts.some((attempt: any) => attempt.reason === 'Private candidate detail'))) throw Error('QA progress or failure reason exposed a restricted candidate');
+// Request gate: an unsigned plan is refused, and a signed one publishes exactly one notice
+let unsignedRejected = false;
+try { await saveWithoutLead(serviceModule, actor, serviceProject.id, selection, 'gate-unsigned', schema); }
+catch (error: any) { unsignedRejected = error.code === 'lead_request_required'; }
+if (!unsignedRejected) throw Error('A plan without a signed Team Lead request was saved');
+const gateLead = { ...await leadAuthorship(database, serviceProject.id, 'gate-lead-run'), messageId: 'gate-message', reason: 'The user asked for this directly.' };
+const gateInput = { ...selection, request: 'Handle the gated service request', lead: gateLead };
+const gateSaved = await saveWorkflowSelection(serviceModule, actor, serviceProject.id, gateInput, 'gate-signed', schema);
+const gateReplay = await saveWorkflowSelection(serviceModule, actor, serviceProject.id, gateInput, 'gate-signed', schema);
+if (gateSaved.status !== 'saved' || gateReplay.runId !== gateSaved.runId) throw Error('A signed Team Lead selection was not saved idempotently');
+const [gateNotices] = await database.unsafe<{ total: number; published: number }>("select count(*)::int as total,count(*) filter (where state='Published')::int as published from bp_chat_notices where project_id=$1 and request_id=$2", [serviceProject.id, gateSaved.requestId]);
+if (gateNotices.total !== 1 || gateNotices.published !== 1) throw Error('The Team Lead request did not leave exactly one published notice');
+let publishedNoticeChanged = false;
+try { await database.unsafe("update bp_chat_notices set body='{}'::jsonb where project_id=$1 and request_id=$2", [serviceProject.id, gateSaved.requestId]); } catch { publishedNoticeChanged = true; }
+if (!publishedNoticeChanged) throw Error('A published request notice could be rewritten');
+// Loss of the requester's channel access stops admission of the request
+await database.unsafe('update channel_memberships set user_id=user_id||$3 where channel_id=$1 and user_id=$2', [selection.channelId, actor.id, ':removed']);
+const [gatePhase] = await database.unsafe<{ phaseKey: string; assignmentId: string; actionKey: string }>('select phase_key as "phaseKey",assignment_id as "assignmentId",action_key as "actionKey" from bp_lead_request_phases where project_id=$1 and request_id=$2 order by phase_key limit 1', [serviceProject.id, gateSaved.requestId]);
+if (!gatePhase) throw Error('The Team Lead request covered no phase');
+const gateDenied = await database.begin(async tx => { try { await requireLeadAdmission(tx, { projectId: serviceProject.id, runId: gateSaved.runId, ...gatePhase }); return false; } catch (error: any) { return error.code === 'lead_request_required'; } });
+await database.unsafe('update channel_memberships set user_id=$2 where channel_id=$1 and user_id=$2||$3', [selection.channelId, actor.id, ':removed']);
+if (!gateDenied) throw Error('Admission survived loss of the requester channel access');
+
+// Guidance: duplicates collapse, supersede needs the current revision, stale writers are refused
+await database.unsafe("insert into group_messages values ($1,$2,$3,null,'completed')", ['dedupe-1', selection.channelId, actor.id]);
+await database.unsafe("insert into group_messages values ($1,$2,$3,null,'completed')", ['dedupe-2', selection.channelId, actor.id]);
+const dedupeBase = await recordGuidance(serviceModule, actor, serviceProject.id, serviceAssignment.id, { guidance: 'Answer in plain language.', source: { conversationId: selection.channelId, messageId: 'dedupe-1' } }, 'dedupe-first');
+const dedupeAgain = await recordGuidance(serviceModule, actor, serviceProject.id, serviceAssignment.id, { guidance: '  answer in   plain language. ', source: { conversationId: selection.channelId, messageId: 'dedupe-2' } }, 'dedupe-second');
+if (dedupeAgain.id !== dedupeBase.id || dedupeAgain.status !== 'duplicate') throw Error('Equivalent guidance created a second entry');
+const superseded = await recordGuidance(serviceModule, actor, serviceProject.id, serviceAssignment.id, { guidance: 'Answer in plain language with one example.', source: { conversationId: selection.channelId, messageId: 'dedupe-2' }, entryId: dedupeBase.id, expectedRevision: 1 }, 'dedupe-supersede');
+if (superseded.revision !== 2) throw Error('Guidance was not superseded by a new revision');
+let staleGuidanceRejected = false;
+try { await recordGuidance(serviceModule, actor, serviceProject.id, serviceAssignment.id, { guidance: 'Answer tersely.', source: { conversationId: selection.channelId, messageId: 'dedupe-2' }, entryId: dedupeBase.id, expectedRevision: 1 }, 'dedupe-stale'); }
+catch (error: any) { staleGuidanceRejected = error.code === 'guidance_conflict'; }
+if (!staleGuidanceRejected) throw Error('A stale guidance revision overwrote the current one');
+
 console.log("Verified PostgreSQL project identity, concurrent source import, and readiness state.");
 server.stop();
 await client.close();

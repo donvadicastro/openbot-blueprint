@@ -8,6 +8,8 @@ import { pathToFileURL } from 'node:url';
 
 const directory = await mkdtemp(join(tmpdir(), 'openbot-dispatch-scheduler-'));
 execFileSync(resolve('node_modules/.bin/tsc'), ['--ignoreConfig', '--noCheck', '--target', 'ES2022', '--module', 'NodeNext', '--moduleResolution', 'NodeNext', '--rootDir', resolve('deploy/openbot/product'), '--outDir', directory, resolve('deploy/openbot/product/dispatch-scheduler.ts')]);
+// The server image installs the shared contract under product/contract; monitored changes validate with it.
+execFileSync(resolve('node_modules/.bin/tsc'), ['--ignoreConfig', '--noCheck', '--target', 'ES2022', '--module', 'NodeNext', '--moduleResolution', 'NodeNext', '--rootDir', resolve('src'), '--outDir', join(directory, 'contract'), resolve('src/business.ts'), resolve('src/schema.ts'), resolve('src/types.ts')]);
 await writeFile(join(directory, 'package.json'), '{"type":"module"}');
 const { createDispatchScheduler } = await import(pathToFileURL(join(directory, 'dispatch-scheduler.js')).href);
 test.after(() => rm(directory, { recursive: true, force: true }));

@@ -2,6 +2,8 @@ import { ProductError, type ProductQuery } from "./access.js";
 import { contentDigest, type JsonValue } from "./store.js";
 import { requireReadyReports, requireReadyWorkspace } from "./readiness-gate.js";
 import type { Blueprint, BusinessWorkflow } from "./contract/types.js";
+import { markLeadRequestStarted, requireLeadAdmission } from "./lead-requests.js";
+import { linkStrategyAttempt, requireStrategyAdmission } from "./work-strategy.js";
 
 export type PhaseRequest = { installationId: string; projectId: string; runId: string; planDigest: string;
   phase: string; occurrence: number; operationKey: string };
@@ -86,10 +88,20 @@ export async function claimPhaseActivity(tx: ProductQuery, request: PhaseRequest
     if (receipt.state === 'Completed') return { status: 'completed' as const, outcome: receipt.outcome };
     return { status: 'uncertain' as const };
   }
+  // A new attempt needs a verified, visible Team Lead request. Existing receipts above are
+  // reconciled without it, so already-running or uncertain work is never repeated or stranded.
+  const admission = await requireLeadAdmission(tx, { projectId: request.projectId, runId: request.runId, phaseKey: request.phase,
+    assignmentId: phase.assignmentId, actionKey: phase.actionId });
+  // The work item's current strategy must also make this exact action eligible now; an attempt is then tied to that revision.
+  const strategy = await requireStrategyAdmission(tx, { projectId: request.projectId, runId: request.runId, phaseKey: request.phase,
+    assignmentId: phase.assignmentId, actionKey: phase.actionId });
+  if (!admission.legacy) await markLeadRequestStarted(tx, request.projectId, admission.requestId);
   await tx.unsafe(`insert into bp_phase_activity_receipts(project_id,run_id,occurrence_id,attempt,request_digest,state)
     values($1,$2,$3,$4,$5,'Running')`, [request.projectId, request.runId, phase.occurrenceId, phase.attempt, digest]);
   await tx.unsafe(`update bp_action_attempts set state='Running' where project_id=$1 and run_id=$2 and occurrence_id=$3 and attempt=$4 and state='Pending'`,
     [request.projectId, request.runId, phase.occurrenceId, phase.attempt]);
+  if (strategy) await linkStrategyAttempt(tx, { projectId: request.projectId, workItemId: strategy.workItemId, revision: strategy.revision,
+    runId: request.runId, occurrenceId: phase.occurrenceId, attempt: phase.attempt });
   return { status: 'claimed' as const, phase };
 }
 

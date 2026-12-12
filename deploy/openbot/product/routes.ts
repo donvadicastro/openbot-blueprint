@@ -4,9 +4,11 @@ import type { ChannelStore } from "../channels/routes";
 import { readinessOperations } from "./readiness.js";
 import type { AppVariables } from "../auth/guards";
 import { ProductError, requireProject } from "./access.js";
+import { authorizedTeamLeadChannel } from "./canonical-chat.js";
 import { projectOperations } from "./projects.js";
 import { archiveProject } from "./archive.js";
-import { recordGuidance } from "./feedback.js";
+import { decideGuidanceProposal, recordGuidance } from "./feedback.js";
+import { readProjectHistory, type HistoryReader } from "./project-history.js";
 import type { ProductModule } from "./module.js";
 import { migrateLegacyProjects } from "./legacy-projects.js";
 import { listWorkItems, readWorkItem } from "./work-query.js";
@@ -64,7 +66,9 @@ export function createProductRoutes(module: ProductModule, requireUser: Middlewa
     const [mapping] = await module.database.unsafe<{ projectId: string }>(`select project_id as "projectId" from bp_legacy_project_groups
       where installation_id=$1 and owner_id=$2 and legacy_key=$3`, [installationId, actor.id, group.id]);
     if (!mapping) throw new ProductError(409, 'legacy_project_unavailable', 'The previous project could not be imported.');
-    return context.json({ projectId: mapping.projectId, imported: selected.conversations.map(item => item.channelId) });
+    const imported = await requireProject(module.database, actor, mapping.projectId);
+    const teamLeadChannelId = await authorizedTeamLeadChannel(module.database, actor, imported.id, (await module.definitionFor(imported)).business!.teamLeadRole);
+    return context.json({ projectId: mapping.projectId, teamLeadChannelId, imported: selected.conversations.map(item => item.channelId) });
   });
   routes.get("/", async context => {
     await module.ensure(context.var.actor);
@@ -110,6 +114,15 @@ export function createProductRoutes(module: ProductModule, requireUser: Middlewa
     const definition = await module.definitionFor(project);
     return context.json({ id: definition.id, version: definition.version, business: definition.business,
       agents: definition.agents.map(({ id, name }) => ({ id, name })) });
+  });
+  routes.get("/:id/history", async context => {
+    const limit = context.req.query("limit"), cursor = context.req.query("cursor");
+    if (limit !== undefined && !/^\d{1,3}$/.test(limit)) throw new ProductError(422, "invalid_history_request", "Request a page of 1 to 100 messages.");
+    // The reader is installed by the native app; without it history fails closed instead of guessing origins.
+    const reader = (channels as ChannelStore & { productHistory?: HistoryReader }).productHistory;
+    context.header("Cache-Control", "no-store");
+    return context.json(await readProjectHistory(module.database, context.var.actor, context.req.param("id"),
+      { ...(cursor ? { cursor } : {}), ...(limit !== undefined ? { pageSize: Number(limit) } : {}) }, reader));
   });
   routes.get("/:id/readiness", async context => context.json(await readiness.inspect(context.var.actor, context.req.param("id"))));
   routes.post("/:id/readiness", async context => {
@@ -167,6 +180,14 @@ export function createProductRoutes(module: ProductModule, requireUser: Middlewa
     const result = await recordGuidance(module, context.var.actor, context.req.param("id"), context.req.param("assignmentId"), body,
       context.req.header("idempotency-key") ?? "", channels.productFeedbackTranscript);
     return context.json({ memory: result });
+  });
+  routes.post("/:id/assignments/:assignmentId/guidance-proposals/:proposalId/decision", async context => {
+    const body = await context.req.json().catch(() => null);
+    if (!body || typeof body !== "object" || Array.isArray(body) || Object.keys(body).some(key => !["decision", "expectedBaseRevision"].includes(key))) {
+      throw new ProductError(422, "invalid_proposal_decision", "Choose to apply or reject the proposal.");
+    }
+    return context.json({ proposal: await decideGuidanceProposal(module, context.var.actor, context.req.param("id"), context.req.param("assignmentId"),
+      context.req.param("proposalId"), body.decision, body.expectedBaseRevision) });
   });
   return routes;
 }

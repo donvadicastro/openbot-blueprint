@@ -1,4 +1,4 @@
-import { ProductError } from './access.js';
+import { ProductError, type ProductQuery } from './access.js';
 import type { ProductModule } from './module.js';
 
 const workflowStatusReasons = new Map([
@@ -42,6 +42,20 @@ function safeWorkflowReason(state: string, reason: unknown) {
   // arbitrary specialist-provided failure details are intentionally excluded.
   if (state === 'blocked' && /^The specialist failed after [1-9][0-9]{0,2} attempts?\.$/.test(reason)) return 'specialist-retries-exhausted';
   return undefined;
+}
+
+/**
+ * Effects of this run that began and were never confirmed: a claimed phase attempt with no completed
+ * receipt, and a release operation that is not Confirmed. A successor run must not repeat the action of
+ * any of them; they are reconciled by operation identity first.
+ */
+export async function unreconciledEffects(tx: ProductQuery, projectId: string, runId: string) {
+  const phases = await tx.unsafe<{ phaseKey: string; actionKey: string }>(`select o.phase_key as "phaseKey",o.action_key as "actionKey"
+    from bp_phase_activity_receipts x join bp_phase_occurrences o on (o.project_id,o.run_id,o.id)=(x.project_id,x.run_id,x.occurrence_id)
+    where x.project_id=$1 and x.run_id=$2 and x.state='Running' for share of x,o`, [projectId, runId]);
+  const releases = await tx.unsafe<{ proposalId: string }>(`select proposal_id as "proposalId" from bp_release_effects
+    where project_id=$1 and run_id=$2 and state<>'Confirmed' for share`, [projectId, runId]);
+  return [...phases, ...releases.map(() => ({ phaseKey: 'deploy', actionKey: 'deploy' }))];
 }
 
 /** Deliver a durable wake-up only while the original work remains authorized. */

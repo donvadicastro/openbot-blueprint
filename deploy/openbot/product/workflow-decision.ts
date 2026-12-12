@@ -1,6 +1,7 @@
 import { ProductError, requirePermission, requireProject, type ProductActor } from './access.js';
 import type { ProductModule } from './module.js';
 import { recordReleaseApproval } from './release-approval.js';
+import { captureDecisionGuidance } from './feedback.js';
 
 /** Commit an authorized answer and durable signal intent together. */
 export async function answerWorkflowDecision(module: ProductModule, actor: ProductActor, projectId: string,
@@ -11,8 +12,8 @@ export async function answerWorkflowDecision(module: ProductModule, actor: Produ
     if (project.state !== 'Operational') throw new ProductError(409, 'project_not_operational', 'The project must be Operational to answer.');
     // Match the phase transition lock order before locking its decision.
     await tx.unsafe('select id from bp_workflow_runs where project_id=$1 and id=$2 for update', [projectId, runId]);
-    const [row] = await tx.unsafe<{ state: string; answer: unknown; answeredBy: string | null; choices: unknown; kind: string; release: boolean }>(`
-      select d.state,d.answer,d.answered_by as "answeredBy",b.choices,(release.decision_id is not null) as release,
+    const [row] = await tx.unsafe<{ state: string; answer: unknown; answeredBy: string | null; choices: unknown; kind: string; release: boolean; question: string; channelId: string }>(`
+      select d.state,d.answer,d.answered_by as "answeredBy",d.question,w.native_channel_id as "channelId",b.choices,(release.decision_id is not null) as release,
         case when b.decision_id is not null and clar.decision_id is null then 'choice'
              when clar.decision_id is not null and b.decision_id is null then 'clarification' else 'invalid' end as kind
       from bp_workflow_decisions d
@@ -52,6 +53,9 @@ export async function answerWorkflowDecision(module: ProductModule, actor: Produ
     await tx.unsafe(`update bp_workflow_decisions set state='Answered',answer=$4::text::jsonb,answered_by=$5,answered_at=now()
       where project_id=$1 and run_id=$2 and id=$3`, [projectId,runId,decisionId,JSON.stringify(value),actor.id]);
     await tx.unsafe(`insert into bp_decision_signal_intents(project_id,run_id,decision_id) values($1,$2,$3)`, [projectId,runId,decisionId]);
+    // A confirmed decision becomes compact project knowledge now, without waiting to age out of chat.
+    // Release approvals keep their own approval record and are not general guidance.
+    if (!row.release) await captureDecisionGuidance(tx, { projectId, actorId: actor.id, channelId: row.channelId, runId, decisionId, question: row.question, answer: value });
     return { decisionId, state: 'Answered' as const };
   });
 }

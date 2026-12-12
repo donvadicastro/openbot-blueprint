@@ -3,7 +3,7 @@
   "schemaVersion": "1.0",
   "id": "software-development",
   "name": "Software Development",
-  "version": "1.0.6",
+  "version": "1.0.9",
   "projectType": "software-development",
   "description": "An extensible team for taking a software request from scoped intent to independently reviewed, verified delivery.",
   "entrypoint": "team-lead",
@@ -1198,7 +1198,42 @@
             "kind": "role-ready"
           }
         ],
-        "viewId": "team-lead-view"
+        "viewId": "team-lead-view",
+        "interests": {
+          "version": 1,
+          "items": [
+            {
+              "id": "source-changes",
+              "description": "Source files change in the project's source artifact, so the Team Lead can decide whether follow-up work is warranted.",
+              "source": {
+                "kind": "file",
+                "artifactType": "source-code"
+              },
+              "scope": {
+                "paths": [
+                  "."
+                ]
+              },
+              "condition": {
+                "change": "any"
+              }
+            },
+            {
+              "id": "pipeline-failures",
+              "description": "The project's CI/CD pipeline reports a failed run, so the Team Lead can decide whether to request investigation.",
+              "source": {
+                "kind": "queue",
+                "artifactType": "ci-cd"
+              },
+              "scope": {
+                "queue": "pipeline-runs"
+              },
+              "condition": {
+                "event": "failed"
+              }
+            }
+          ]
+        }
       },
       {
         "id": "pm",
@@ -1214,7 +1249,11 @@
             "kind": "role-ready"
           }
         ],
-        "viewId": "pm-view"
+        "viewId": "pm-view",
+        "interests": {
+          "version": 1,
+          "items": []
+        }
       },
       {
         "id": "engineer",
@@ -1241,14 +1280,19 @@
             "kind": "workspace-ready"
           }
         ],
-        "viewId": "engineer-view"
+        "viewId": "engineer-view",
+        "interests": {
+          "version": 1,
+          "items": []
+        }
       },
       {
         "id": "qa",
         "agentId": "qa",
         "responsibility": "Plan and execute acceptance testing against the exact candidate.",
         "actions": [
-          "verify"
+          "verify",
+          "load-verify"
         ],
         "startupChecks": [
           {
@@ -1268,7 +1312,11 @@
             "kind": "workspace-ready"
           }
         ],
-        "viewId": "qa-view"
+        "viewId": "qa-view",
+        "interests": {
+          "version": 1,
+          "items": []
+        }
       },
       {
         "id": "release",
@@ -1296,7 +1344,11 @@
             "kind": "workspace-ready"
           }
         ],
-        "viewId": "release-view"
+        "viewId": "release-view",
+        "interests": {
+          "version": 1,
+          "items": []
+        }
       }
     ],
     "artifactTypes": [
@@ -1647,6 +1699,77 @@
         "relationships": []
       },
       {
+        "id": "load-evidence",
+        "description": "Metrics monitoring and load test evidence from an eligible test environment.",
+        "owner": "qa",
+        "producers": [
+          "qa"
+        ],
+        "consumers": [
+          "qa",
+          "team-lead"
+        ],
+        "schema": {
+          "type": "object",
+          "properties": {
+            "candidateRevision": {
+              "type": "string",
+              "minLength": 1
+            },
+            "environment": {
+              "type": "string",
+              "minLength": 1
+            },
+            "metricsRevision": {
+              "type": "string",
+              "minLength": 1
+            },
+            "load": {
+              "type": "object",
+              "properties": {
+                "concurrency": {
+                  "type": "number",
+                  "minimum": 1
+                },
+                "durationSeconds": {
+                  "type": "number",
+                  "minimum": 1
+                }
+              },
+              "required": [
+                "concurrency",
+                "durationSeconds"
+              ],
+              "additionalProperties": false
+            },
+            "verdict": {
+              "type": "string",
+              "enum": [
+                "passed",
+                "failed"
+              ]
+            },
+            "observed": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          "required": [
+            "candidateRevision",
+            "environment",
+            "metricsRevision",
+            "verdict",
+            "observed"
+          ],
+          "additionalProperties": false
+        },
+        "states": [
+          "draft",
+          "verified"
+        ],
+        "relationships": []
+      },
+      {
         "id": "release-runbook",
         "description": "release runbook",
         "owner": "release",
@@ -1815,6 +1938,24 @@
             "reference": {
               "type": "string",
               "minLength": 1
+            },
+            "limits": {
+              "type": "object",
+              "properties": {
+                "maxConcurrency": {
+                  "type": "number",
+                  "minimum": 1
+                },
+                "maxDurationSeconds": {
+                  "type": "number",
+                  "minimum": 1
+                }
+              },
+              "required": [
+                "maxConcurrency",
+                "maxDurationSeconds"
+              ],
+              "additionalProperties": false
             }
           },
           "required": [
@@ -1977,7 +2118,8 @@
           "pm"
         ],
         "consumers": [
-          "pm"
+          "pm",
+          "qa"
         ],
         "schema": {
           "type": "object",
@@ -2010,7 +2152,8 @@
         "documentation",
         "requirements",
         "release-runbook",
-        "release-target"
+        "release-target",
+        "metrics"
       ],
       "workspace": {
         "kind": "vm",
@@ -2203,6 +2346,50 @@
         "approvalRequired": false
       },
       {
+        "id": "load-verify",
+        "role": "qa",
+        "inputTypes": [
+          "candidate",
+          "metrics",
+          "test-environment"
+        ],
+        "outputTypes": [
+          "load-evidence"
+        ],
+        "prerequisites": [],
+        "results": [
+          {
+            "status": "succeeded",
+            "requiredOutputTypes": [
+              "load-evidence"
+            ],
+            "requiredEvidence": [
+              "result"
+            ]
+          },
+          {
+            "status": "needs-input",
+            "requiredOutputTypes": [],
+            "requiredEvidence": []
+          },
+          {
+            "status": "blocked",
+            "requiredOutputTypes": [],
+            "requiredEvidence": []
+          },
+          {
+            "status": "failed",
+            "requiredOutputTypes": [],
+            "requiredEvidence": []
+          }
+        ],
+        "retry": {
+          "maxAttempts": 3,
+          "delaySeconds": 5
+        },
+        "approvalRequired": false
+      },
+      {
         "id": "prepare-release",
         "role": "release",
         "inputTypes": [
@@ -2366,6 +2553,10 @@
             "action": "verify"
           },
           {
+            "id": "load-verify",
+            "action": "load-verify"
+          },
+          {
             "id": "prepare-release",
             "action": "prepare-release"
           },
@@ -2448,6 +2639,24 @@
             }
           },
           {
+            "from": "verify",
+            "to": "load-verify",
+            "when": {
+              "status": "succeeded",
+              "recordType": "qa-evidence",
+              "field": "verdict",
+              "equals": "passed",
+              "decision": "load-test"
+            }
+          },
+          {
+            "from": "load-verify",
+            "to": "verified",
+            "when": {
+              "status": "succeeded"
+            }
+          },
+          {
             "from": "prepare-release",
             "to": "deploy",
             "when": {
@@ -2520,7 +2729,8 @@
         "recordTypes": [
           "test-plan",
           "qa-evidence",
-          "test-environment"
+          "test-environment",
+          "load-evidence"
         ],
         "summaryFields": [
           "candidateRevision",

@@ -5,15 +5,18 @@ import { Hono } from '/app/server/node_modules/hono/dist/index.js';
 import { createProductModule } from '/app/server/src/product/module.ts';
 import { productDatabaseFromNative } from '/app/server/src/product/store.ts';
 import { projectOperations } from '/app/server/src/product/projects.ts';
-import { saveWorkflowSelection } from '/app/server/src/product/workflow-routing.ts';
+import { leadAuthorship, leadSelection } from './lead-fixture.ts';
 import { createPhaseExecutor } from '/app/server/src/product/phase-executor.ts';
 import { createWorkflowActivityRoutes } from '/app/server/src/product/workflow-activity-routes.ts';
 import { createDispatchScheduler } from '/app/server/src/product/dispatch-scheduler.ts';
 import { answerWorkflowDecision } from '/app/server/src/product/workflow-decision.ts';
 import { recordGuidance } from '/app/server/src/product/feedback.ts';
+import { declareInterests, decideChange, readWorkerInterests, type ChangeEvaluation } from '/app/server/src/product/monitored-changes.ts';
+import { ingestSignal } from '/app/server/src/product/monitor-sources.ts';
 
 const client = new SQL({ hostname: 'project-postgres', port: 5432, username: 'postgres', password: 'fixture', database: 'postgres' });
 const database = productDatabaseFromNative({ $client: client });
+const saveWorkflowSelection = leadSelection(database);
 for (let attempt = 0;; attempt++) {
   try { await database.unsafe('select 1'); break; }
   catch (error) { if (attempt >= 60) throw error; await new Promise(resolve => setTimeout(resolve, 1000)); }
@@ -26,6 +29,7 @@ await database.unsafe('create table group_messages (id text primary key, channel
 await database.unsafe('create table fixture_turns (id serial primary key)');
 await database.unsafe('create table fixture_effects (operation_key text primary key)');
 await database.unsafe('create table fixture_retry_turns (id serial primary key)');
+await database.unsafe('create table fixture_monitor_turns (id serial primary key, notice_published boolean not null)');
 await database.unsafe("insert into users values ('owner')");
 const actor = { id: 'owner', role: 'admin' } as const;
 const module = await createProductModule(database, '/fixture');
@@ -65,8 +69,16 @@ const [assignment] = await database.unsafe<{ id: string }>("select id from bp_as
 for (const id of ['feedback-initial', 'feedback-conflict', 'feedback-clarified']) await database.unsafe("insert into group_messages values($1,$2,'owner',null,'completed')", [id, project.teamLeadChannelId]);
 const originalGuidance = await recordGuidance(module, actor, project.id, assignment.id, { guidance: 'Use brief updates.', source: { conversationId: project.teamLeadChannelId, messageId: 'feedback-initial' } }, 'fixture-guidance');
 const conflict = await recordGuidance(module, actor, project.id, assignment.id, { guidance: 'Use detailed updates.', source: { conversationId: project.teamLeadChannelId, messageId: 'feedback-conflict' }, entryId: originalGuidance.id, expectedRevision: 1, conflict: true }, 'fixture-conflict');
+const monitorFixture: { projectId?: string } = {};
 const handler = createPhaseExecutor(module, async turn => {
   if (turn.agentId !== 'lead' || turn.ownerUserId !== 'owner') throw Error('Wrong specialist.');
+  if (monitorFixture.projectId && turn.projectMcp.request.projectId === monitorFixture.projectId) {
+    // Record whether the Team Lead request notice was already visible when the monitored work began.
+    await database.unsafe(`insert into fixture_monitor_turns(notice_published) select exists(select 1 from bp_chat_notices n
+      join bp_lead_requests lr on lr.project_id=n.project_id and lr.id=n.request_id
+      where n.project_id=$1 and n.state='Published' and lr.trigger_kind='accepted-change')`, [monitorFixture.projectId]);
+    return { replyText: JSON.stringify({ status: 'needs-input', question: 'Which audience should the documentation review target?', outputs: [], evidence: {} }) };
+  }
   if (turn.instruction.includes('Retry-proof fixture request')) {
     await database.unsafe('insert into fixture_retry_turns default values');
     const [count] = await database.unsafe<{ count: number }>('select count(*)::int as count from fixture_retry_turns');
@@ -200,5 +212,139 @@ app.post('/fixture-retry', async context => {
   await database.unsafe("update bp_decision_signal_intents set next_attempt_at=now() where project_id=$1 and run_id=$2 and state='Pending'", [project.id, selection.runId]);
   return context.json({ ok: true });
 });
+
+// Monitored changes: declared interests, qualifying receipts, Team Lead decisions and replay after a scheduler restart.
+const monitorState: { state: 'idle' | 'running' | 'complete' | 'failed'; checks: string[]; error?: string } = { state: 'idle', checks: [] };
+const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
+
+/** Stands in for the Team Lead's model turn: the receipt kind picks the decision, and every request goes through the signed Lead path. */
+async function simulatedLead(input: ChangeEvaluation) {
+  const summary = input.summary as { kind: string };
+  const lead = await leadAuthorship(database, input.projectId, `lead-${input.changeId.slice(0, 8)}`);
+  const leadIdentity = { assignmentId: lead.assignmentId, botId: lead.botId };
+  if (summary.kind === 'metric') {
+    await database.begin(tx => decideChange(tx, { projectId: input.projectId, changeId: input.changeId, actorId: input.principalId, lead: leadIdentity, decision: 'dismiss', reason: 'The metric is back within its normal range.' }));
+  } else if (summary.kind === 'queue') {
+    await database.begin(tx => decideChange(tx, { projectId: input.projectId, changeId: input.changeId, actorId: input.principalId, lead: leadIdentity, decision: 'hold', reason: 'Wait for the next scheduled run before investigating.' }));
+  } else {
+    const [channel] = await database.unsafe<{ id: string }>('select native_channel_id as id from bp_conversations where project_id=$1 limit 1', [input.projectId]);
+    await saveWorkflowSelection(module, { id: input.principalId, role: 'user' }, input.projectId, { channelId: channel.id, request: 'Review the documentation change.',
+      interpretation: { workflowId: 'service-request' }, change: { id: input.changeId }, lead }, `monitor-${input.changeId}`, module.schema);
+  }
+}
+function createScheduler() {
+  return createDispatchScheduler(module, { intervalMs: 1000, deliverChange: simulatedLead, onError: error => console.error('Dispatch held', error instanceof Error ? error.name : 'unknown') });
+}
+let scheduler = createScheduler();
+
+async function runMonitorFixture() {
+  const check = (condition: unknown, label: string) => { if (!condition) throw Error(`Monitored change check failed: ${label}`); monitorState.checks.push(label); };
+  const count = async (table: string, where = 'project_id=$1', args: unknown[] = [monitorFixture.projectId]) =>
+    (await database.unsafe<{ n: number }>(`select count(*)::int as n from ${table} where ${where}`, args))[0].n;
+  const settled = async (label: string, done: () => Promise<boolean>) => {
+    for (let attempt = 0; attempt < 90; attempt++) { try { await scheduler.tick(); } catch { /* Held work is retried. */ } if (await done()) return check(true, label); await sleep(1000); }
+    throw Error(`Monitored change check timed out: ${label}`);
+  };
+  const monitor = await projects.create(actor, { name: 'Monitor fixture', blueprintVersion: '1.0.2' }, 'monitor-fixture-project');
+  const projectId = monitor.id;
+  monitorFixture.projectId = projectId;
+  await database.unsafe("update bp_projects set state='Operational' where id=$1", [projectId]);
+  await database.unsafe("insert into bp_readiness(project_id,assignment_id,assignment_revision,input_digest,status,evidence) select project_id,id,revision,'fixture','Ready','{}'::jsonb from bp_assignments where project_id=$1", [projectId]);
+  await database.unsafe("insert into bp_artifacts(project_id,id,type_key,source,status) values($1,'service-request','service-request','{}'::jsonb,'supplied')", [projectId]);
+  await database.unsafe("insert into users values ('visitor'), ('reporter')");
+  await database.unsafe("insert into bp_memberships(project_id,user_id,permissions) values($1,'reporter',array['read','work'])", [projectId]);
+  const [lead] = await database.unsafe<{ id: string }>("select id from bp_assignments where project_id=$1 and role_key='team-lead'", [projectId]);
+  const [coordinator] = await database.unsafe<{ id: string }>("select id from bp_assignments where project_id=$1 and role_key='coordinator'", [projectId]);
+  const source = (kind: 'file' | 'metric' | 'queue') => ({ kind, artifactType: 'service-request' });
+  await declareInterests(module, actor, projectId, { assignmentId: lead.id, expectedVersion: 0, items: [
+    { id: 'docs-changes', description: 'Documentation changed.', source: source('file') as { kind: 'file'; artifactType: string }, scope: { paths: ['docs/'] }, condition: { change: 'any' } },
+    { id: 'error-spike', description: 'Errors rose.', source: source('metric') as { kind: 'metric'; artifactType: string }, scope: { metric: 'errors' }, condition: { operator: '>=', threshold: 5 } },
+    { id: 'failed-runs', description: 'A run failed.', source: source('queue') as { kind: 'queue'; artifactType: string }, scope: { queue: 'runs' }, condition: { event: 'failed' } },
+  ] });
+  await declareInterests(module, actor, projectId, { assignmentId: coordinator.id, expectedVersion: 0, items: [] });
+  const declared = await readWorkerInterests(database, actor.id, projectId, true);
+  check(declared.get(lead.id)?.declarations.length === 3 && declared.get(coordinator.id)?.version === 1 && declared.get(coordinator.id)?.declarations.length === 0, 'declarations and the explicit empty set are exposed');
+  check(declared.get(lead.id)?.accessIssues.length === 0, 'no access issues while access is current');
+
+  // An idle interval starts nothing.
+  await sleep(3500);
+  try { await scheduler.tick(); } catch { /* No work expected. */ }
+  check(await count('bp_monitor_changes') === 0 && await count('bp_work_items') === 0 && await count('bp_lead_requests') === 0, 'an idle interval creates no receipt, request or assignment');
+
+  // Unmatched, unauthorized, restricted, revoked and archived input starts nothing.
+  const at = (offsetSeconds = 0) => new Date(Date.now() + offsetSeconds * 1000).toISOString();
+  const docs = { projectId, artifactId: 'service-request', kind: 'file' as const, revision: 'rev-1', path: 'docs/guide.md', change: 'modified' as const };
+  const unmatched = [
+    await ingestSignal(module, actor, { ...docs, path: 'src/index.ts', occurredAt: at() }),
+    await ingestSignal(module, actor, { projectId, artifactId: 'service-request', kind: 'metric', metric: 'errors', value: 7, previousValue: 6, occurredAt: at() }),
+    await ingestSignal(module, actor, { projectId, artifactId: 'service-request', kind: 'metric', metric: 'errors', value: 2, previousValue: 1, occurredAt: at() }),
+    await ingestSignal(module, actor, { projectId, artifactId: 'service-request', kind: 'queue', queue: 'runs', event: 'passed', messageId: 'run-1', occurredAt: at() }),
+    await ingestSignal(module, actor, { projectId, artifactId: 'service-request', kind: 'queue', queue: 'runs', event: 'failed', messageId: 'lead-request:1', occurredAt: at() }),
+  ];
+  check(unmatched.every(outcome => !outcome.accepted), 'unmatched and internal input is not accepted');
+  let outsiderRefused = false;
+  try { await ingestSignal(module, { id: 'visitor', role: 'user' }, { ...docs, occurredAt: at() }); } catch { outsiderRefused = true; }
+  check(outsiderRefused, 'a reporter outside the project is refused');
+  await database.unsafe("update bp_artifacts set allowed_user_ids=array['visitor'] where project_id=$1", [projectId]);
+  check(!(await ingestSignal(module, actor, { ...docs, occurredAt: at() })).accepted, 'an inaccessible source is not accepted');
+  const restricted = await readWorkerInterests(database, 'visitor', projectId, true);
+  check(restricted.get(lead.id)?.accessIssues.some(issue => issue.reason === 'principal-access-lost' || issue.reason === 'source-restricted') === true, 'a source the principal cannot read is reported as an access issue');
+  await database.unsafe('update bp_artifacts set allowed_user_ids=null where project_id=$1', [projectId]);
+  await database.unsafe("update bp_memberships set permissions=array['read','manage'] where project_id=$1 and user_id='owner'", [projectId]);
+  check(!(await ingestSignal(module, { id: 'reporter', role: 'user' }, { ...docs, occurredAt: at() })).accepted, 'a revoked registering principal authorizes nothing');
+  await database.unsafe("update bp_memberships set permissions=array['read','work','manage','approve','feedback'] where project_id=$1 and user_id='owner'", [projectId]);
+  await database.unsafe("update bp_projects set state='Archived' where id=$1", [projectId]);
+  check(!(await ingestSignal(module, actor, { ...docs, occurredAt: at() })).accepted, 'an archived project is not accepted');
+  await database.unsafe("update bp_projects set state='Operational' where id=$1", [projectId]);
+  check(await count('bp_monitor_changes') === 0 && await count('bp_work_items') === 0 && await count('bp_lead_requests') === 0, 'zero receipts and assignments from idle, unmatched and inaccessible input');
+
+  // Matching file, metric and queue signals, with duplicate, delayed and concurrent delivery.
+  const first = await ingestSignal(module, actor, { ...docs, occurredAt: at() });
+  const delayed = await ingestSignal(module, actor, { ...docs, occurredAt: at(300) });
+  const concurrent = await Promise.all([1, 2, 3].map(() => ingestSignal(module, actor, { ...docs, occurredAt: at() })));
+  check(first.accepted && first.created && delayed.accepted && !delayed.created && concurrent.every(outcome => outcome.accepted && !outcome.created), 'duplicate, delayed and concurrent delivery of one file revision merge');
+  const metric = { projectId, artifactId: 'service-request', kind: 'metric' as const, metric: 'errors', value: 9, previousValue: 1 };
+  const queue = { projectId, artifactId: 'service-request', kind: 'queue' as const, queue: 'runs', event: 'failed', messageId: 'run-2' };
+  check((await ingestSignal(module, actor, { ...metric, occurredAt: at() })).accepted && (await ingestSignal(module, actor, { ...queue, occurredAt: at() })).accepted, 'a metric crossing and a queue event qualify');
+  check(await count('bp_monitor_changes') === 3 && await count('bp_work_items') === 0, 'three distinct receipts and no assignment yet');
+
+  // The project chat is unreadable, so the Lead's request cannot be made visible: no request, notice or assignment exists.
+  await database.unsafe("update channels set deleted_at=now() where id=$1", [monitor.teamLeadChannelId]);
+  for (let attempt = 0; attempt < 6; attempt++) { try { await scheduler.tick(); } catch { /* A failed delivery backs off. */ } }
+  check(await count('bp_lead_requests') === 0 && await count('bp_work_items') === 0 && await count('bp_chat_notices') === 0, 'a visibility failure creates no request, notice or assignment');
+  check(await count('bp_monitor_changes', "project_id=$1 and state='Pending'") === 1, 'the file change stays pending while its request cannot be made visible');
+
+  // Restart: a new scheduler recovers the pending receipt from the database once the chat is readable again.
+  await scheduler.stop();
+  await database.unsafe("update channels set deleted_at=null where id=$1", [monitor.teamLeadChannelId]);
+  await database.unsafe("update bp_monitor_changes set evaluation_next_attempt_at=now(),evaluation_lease_until=now()-interval '1 second' where project_id=$1 and state in ('Pending','Evaluating')", [projectId]);
+  scheduler = createScheduler();
+  scheduler.start();
+  await settled('after restart one change is accepted, one dismissed and one held', async () => await count('bp_monitor_changes', "project_id=$1 and state in ('Accepted','Dismissed','Held')") === 3);
+  const states = await database.unsafe<{ kind: string; state: string }>('select source_kind as kind,state from bp_monitor_changes where project_id=$1', [projectId]);
+  check(states.find(row => row.kind === 'file')?.state === 'Accepted' && states.find(row => row.kind === 'metric')?.state === 'Dismissed' && states.find(row => row.kind === 'queue')?.state === 'Held', 'file accepted, metric dismissed, queue held');
+  check(await count('bp_work_items') === 1 && await count('bp_lead_requests') === 1 && await count('bp_chat_notices', "project_id=$1 and state='Published'") === 1, 'only the accepted change produced one request, one notice and one assignment');
+  const [notice] = await database.unsafe<{ text: string; publishedAt: string }>(`select body->>'text' as text,published_at::text as "publishedAt" from bp_chat_notices where project_id=$1`, [projectId]);
+  check(/Triggered by a file change/.test(notice.text) && !notice.text.includes('docs/guide.md'), 'the visible notice names the trigger without the source path');
+  await settled('work began only after its notice was visible', async () => await count('fixture_monitor_turns', 'true', []) >= 1);
+  check(await count('fixture_monitor_turns', 'not notice_published', []) === 0, 'no worker started before the durable notice');
+
+  // Replay: redelivering every signal changes no assignment, notice or decision.
+  const before = { items: await count('bp_work_items'), requests: await count('bp_lead_requests'), notices: await count('bp_chat_notices') };
+  await ingestSignal(module, actor, { ...docs, occurredAt: at(600) });
+  await ingestSignal(module, actor, { ...metric, occurredAt: at() });
+  await ingestSignal(module, actor, { ...queue, occurredAt: at() });
+  for (let attempt = 0; attempt < 5; attempt++) { try { await scheduler.tick(); } catch { /* Held work is retried. */ } await sleep(500); }
+  const [after] = await database.unsafe<{ publishedAt: string }>(`select published_at::text as "publishedAt" from bp_chat_notices where project_id=$1`, [projectId]);
+  check(before.items === await count('bp_work_items') && before.requests === await count('bp_lead_requests') && before.notices === await count('bp_chat_notices') && after.publishedAt === notice.publishedAt, 'replay leaves assignment count, notices and notice timing unchanged');
+  check(await count('bp_monitor_changes', "project_id=$1 and state='Dismissed'") === 1, 'a dismissed change stays dismissed after redelivery');
+}
+app.post('/fixture-monitor-start', async context => {
+  if (monitorState.state !== 'idle') return context.json({ error: 'Already started.' }, 409);
+  monitorState.state = 'running';
+  runMonitorFixture().then(() => { monitorState.state = 'complete'; }, error => { monitorState.state = 'failed'; monitorState.error = error instanceof Error ? error.message : 'unknown'; console.error('Monitored change fixture failed:', error); });
+  return context.json({ ok: true });
+});
+app.get('/fixture-monitor-status', context => context.json(monitorState));
 Bun.serve({ port: 4320, fetch: app.fetch });
-createDispatchScheduler(module, { intervalMs: 1000, onError: error => console.error('Dispatch held', error instanceof Error ? error.name : 'unknown') }).start();
+scheduler.start();

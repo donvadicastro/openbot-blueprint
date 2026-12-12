@@ -12,7 +12,7 @@ function business() {
     roles: [{
       id: 'team-lead', agentId: 'team-lead', responsibility: 'Clarify and coordinate the request.',
       actions: ['clarify'], startupChecks: [{ id: 'ready', kind: 'role-ready', description: 'Confirm role readiness.' }],
-      viewId: 'work-summary', skills: ['feedback-memory'],
+      viewId: 'work-summary', skills: ['feedback-memory'], interests: { version: 1, items: [] },
     }],
     artifactTypes: [{
       id: 'request-brief', description: 'The requested outcome and confirmed scope.', owner: 'team-lead',
@@ -100,5 +100,32 @@ test('VM workspace accepts a pinned Node toolchain and rejects loose or unknown 
     const changed = structuredClone(value);
     change(changed);
     assert.ok(errors(changed).length > 0);
+  }
+});
+
+test('every role declares a versioned interest set, with an explicit empty set allowed', () => {
+  const value = business();
+  assert.deepEqual(errors(value), []);
+  value.roles[0].interests = { version: 2, items: [
+    { id: 'source-changes', description: 'Source changed.', source: { kind: 'file', artifactType: 'request-brief' }, scope: { paths: ['src/', '.'] }, condition: { change: 'any' } },
+    { id: 'error-rate', description: 'Errors rose.', source: { kind: 'metric', artifactType: 'request-brief' }, scope: { metric: 'errors' }, condition: { operator: '>=', threshold: 0.5 } },
+    { id: 'failed-runs', description: 'A run failed.', source: { kind: 'queue', artifactType: 'request-brief' }, scope: { queue: 'runs' }, condition: { event: 'failed' } },
+  ] };
+  assert.deepEqual(errors(value), []);
+  for (const change of [
+    b => { delete b.roles[0].interests; },
+    b => { delete b.roles[0].interests.items; },
+    b => { b.roles[0].interests.version = 0; },
+    b => { b.roles[0].interests.version = 1.5; },
+    b => { b.roles[0].interests.items = [{ id: 'x', description: 'x', source: { kind: 'file', artifactType: 'a' }, scope: { paths: [] }, condition: { change: 'any' } }]; },
+    b => { b.roles[0].interests.items = [{ id: 'x', description: 'x', source: { kind: 'file', artifactType: 'a' }, scope: { paths: ['../x'] }, condition: { change: 'any' } }]; },
+    b => { b.roles[0].interests.items = [{ id: 'x', description: 'x', source: { kind: 'file', artifactType: 'a' }, scope: { paths: ['/etc'] }, condition: { change: 'any' } }]; },
+    b => { b.roles[0].interests.items = [{ id: 'x', description: 'x', source: { kind: 'metric', artifactType: 'a' }, scope: { metric: 'm' }, condition: { operator: '!=', threshold: 1 } }]; },
+    b => { b.roles[0].interests.items = [{ id: 'x', description: 'x', source: { kind: 'metric', artifactType: 'a' }, scope: { queue: 'q' }, condition: { operator: '>', threshold: 1 } }]; },
+    b => { b.roles[0].interests.items = [{ id: 'x', description: 'x', source: { kind: 'stream', artifactType: 'a' }, scope: { queue: 'q' }, condition: { event: 'e' } }]; },
+  ]) {
+    const changed = structuredClone(value);
+    change(changed);
+    assert.ok(errors(changed).length > 0, JSON.stringify(changed.roles[0].interests));
   }
 });

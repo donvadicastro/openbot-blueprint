@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
+import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { validate } from '../dist/src/blueprints.js';
 import { validateContract } from '../dist/src/blueprint-contract.js';
@@ -14,7 +15,7 @@ function fixture() {
   const b = structuredClone(legacy);
   b.business = {
     teamLeadRole: 'team-lead',
-    roles: [{ id: 'team-lead', agentId: b.entrypoint, responsibility: 'Clarify requests.', actions: ['clarify'], startupChecks: [], viewId: 'brief-view' }],
+    roles: [{ id: 'team-lead', agentId: b.entrypoint, responsibility: 'Clarify requests.', actions: ['clarify'], startupChecks: [], viewId: 'brief-view', interests: { version: 1, items: [] } }],
     artifactTypes: [{
       id: 'brief', description: 'Confirmed request.', owner: 'team-lead', producers: ['team-lead'], consumers: ['team-lead'],
       schema: { type: 'object', properties: { accepted: { type: 'boolean' }, status: { type: 'string', enum: ['ready', 'revise'] } }, required: ['accepted', 'status'], additionalProperties: false },
@@ -157,5 +158,31 @@ test('CLI and native publication share legacy semantic validation', async () => 
     const pureErrors = validateContract(value, contractSchema);
     assert.ok(pureErrors.length > 0);
     assert.deepEqual(await validate(value, directory), pureErrors);
+  }
+});
+
+test('declared interests are validated against roles and source artifact types', async () => {
+  const file = (id, artifactType, paths = ['src/']) => ({ id, description: 'Watch.', source: { kind: 'file', artifactType }, scope: { paths }, condition: { change: 'any' } });
+  const accepted = fixture();
+  accepted.business.roles[0].interests.items = [file('briefs', 'brief')];
+  assert.deepEqual(await validate(accepted, directory), []);
+  await rejected(b => { b.roles[0].interests.items = [file('a', 'brief'), file('a', 'brief', ['docs/'])]; }, /duplicate interest/);
+  await rejected(b => { b.roles[0].interests.items = [file('a', 'unknown')]; }, /unknown source artifact type/);
+  await rejected(b => { b.roles[0].interests.items = [file('a', 'brief', ['src/', 'src/'])]; }, /duplicate items|repeats a path scope/);
+  // A non-Lead role cannot watch a source type it cannot read.
+  await rejected(b => {
+    b.roles.push({ id: 'qa', agentId: 'qa', responsibility: 'Verify.', actions: [], startupChecks: [], viewId: 'brief-view', interests: { version: 1, items: [file('a', 'brief')] } });
+  }, /cannot read|unknown agent|differently owned/);
+});
+
+test('the shipped blueprints declare Team Lead interests and explicit empty sets for other roles', () => {
+  for (const name of ['software-development', 'software-development-custom-bot']) {
+    const blueprint = JSON.parse(readFileSync(new URL(`../blueprints/${name}/blueprint.json`, import.meta.url), 'utf8'));
+    for (const role of blueprint.business.roles) {
+      assert.ok(Number.isInteger(role.interests.version) && role.interests.version >= 1, `${name}/${role.id}`);
+      if (role.id === blueprint.business.teamLeadRole) assert.ok(role.interests.items.length > 0);
+      else assert.deepEqual(role.interests.items, []);
+    }
+    assert.deepEqual(validateContract(blueprint, contractSchema), []);
   }
 });

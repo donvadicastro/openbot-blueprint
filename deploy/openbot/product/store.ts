@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import { ProductError, requireBotProject, requireProject, requirePublisher } from "./access.js";
+import { authorizedTeamLeadChannelSql } from "./canonical-chat.js";
 import type { ProductActor, ProductPermission, ProductQuery, Project } from "./access.js";
 
 export interface ProductDatabase extends ProductQuery {
@@ -186,12 +187,7 @@ export function createProductStore(database: ProductDatabase) {
               (select 1 from bp_project_vms vm where vm.project_id=p.id and vm.state='Ready' and vm.provider_id is not null and vm.source_revision is not null))
           ) then 'Initializing' else p.state end as state, p.revision,
           p.created_by as "createdBy", m.permissions,
-          (select c.native_channel_id from bp_conversations c
-           join bp_assignments a on a.project_id=c.project_id and a.id=c.team_lead_assignment_id and a.role_key=b.definition#>>'{business,teamLeadRole}'
-           join channel_agents ca on ca.channel_id=c.native_channel_id and ca.agent_id=a.native_bot_id
-           join channel_memberships cm on cm.channel_id=c.native_channel_id and cm.user_id=$1
-           join channels ch on ch.id=c.native_channel_id and ch.deleted_at is null
-           where c.project_id=p.id order by c.created_at,c.native_channel_id limit 1) as "teamLeadChannelId"
+          ${authorizedTeamLeadChannelSql("p.id", "$1", "b.definition#>>'{business,teamLeadRole}'")} as "teamLeadChannelId"
         from bp_projects p join bp_memberships m on m.project_id = p.id
         join bp_blueprint_versions b on b.blueprint_key=p.blueprint_key and b.version=p.blueprint_version
         where m.user_id = $1 and 'read' = any(m.permissions)

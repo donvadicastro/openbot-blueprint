@@ -1,31 +1,40 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { ProductError, requireProject, type ProductActor, type ProductQuery } from "./access.js";
 import type { ProductModule } from "./module.js";
 import { contentDigest } from "./store.js";
 import { boundGuidance } from "./feedback-context.js";
 
 type Source = { conversationId: string; messageId: string };
-type Memory = { id: string; revision: number; guidance: string; source?: Source; authorId?: string; createdAt?: string };
+type Memory = { id: string; revision: number; guidance: string; source?: Source; authorId?: string; createdAt?: string;
+  applicability?: string | null; kind?: string; conflicted?: boolean };
+export type ProposalInput = { targetKind: "rule" | "skill"; targetKey: string; change: string; baseRevision?: number };
 type GuidanceInput = {
   guidance: string; source: Source; entryId?: string; expectedRevision?: number;
-  conflict?: boolean; resolveConflictId?: string;
+  conflict?: boolean; resolveConflictId?: string; applicability?: string; proposal?: ProposalInput;
 };
 export type FeedbackTranscript = (threadId: string, userId: string, messageId: string) => Promise<boolean>;
 
 const pendingConflict = new ProductError(409, "guidance_conflict_pending",
   "This feedback needs a clarification from a new message before it can change.");
 
-/** Read the current, project-scoped guidance for one assignment inside an authorized transaction. */
+/** Equivalent feedback differs only in case, spacing and trailing punctuation. */
+export function normalizeGuidance(text: string) {
+  return text.trim().replace(/\s+/g, " ").toLowerCase().replace(/[.!;\s]+$/, "");
+}
+const normalizedColumn = `rtrim(lower(regexp_replace(btrim(r.guidance),'\\s+',' ','g')),'.!; ')`;
+
+/** Read the current, project-scoped guidance for one assignment inside an authorized transaction.
+ * An unresolved conflict does not remove the previously valid guidance; it is flagged instead. */
 export async function readGuidance(tx: ProductQuery, actor: ProductActor, projectId: string, assignmentId: string): Promise<Memory[]> {
   return tx.unsafe<Memory>(`select r.entry_id as id,r.revision,r.guidance,r.feedback_source as source,
-    r.author_id as "authorId",r.created_at as "createdAt" from bp_memory_entries e
+    r.author_id as "authorId",r.created_at as "createdAt",r.applicability,r.kind,
+    exists (select 1 from bp_memory_conflicts x where x.project_id=e.project_id
+      and x.assignment_id=e.assignment_id and x.entry_id=e.id and x.state='Pending') as conflicted from bp_memory_entries e
     join bp_memory_revisions r on (r.project_id,r.assignment_id,r.entry_id,r.revision) = (e.project_id,e.assignment_id,e.id,e.current_revision)
     join bp_conversations c on c.project_id=e.project_id and c.native_channel_id=r.feedback_source->>'conversationId'
     join channel_memberships cm on cm.channel_id=c.native_channel_id and cm.user_id=$3
     join channels ch on ch.id=c.native_channel_id and ch.deleted_at is null
     where e.project_id=$1 and e.assignment_id=$2
-      and not exists (select 1 from bp_memory_conflicts x where x.project_id=e.project_id
-        and x.assignment_id=e.assignment_id and x.entry_id=e.id and x.state='Pending')
     order by r.created_at,r.entry_id`, [projectId, assignmentId, actor.id]);
 }
 
@@ -44,8 +53,83 @@ export async function readGuidanceConflicts(tx: ProductQuery, actor: ProductActo
     order by x.created_at,x.id for share of x`, [projectId, assignmentId, actor.id]);
 }
 
+function validProposal(value: unknown): value is ProposalInput {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return false;
+  const item = value as Record<string, unknown>;
+  return Object.keys(item).every(key => ["targetKind", "targetKey", "change", "baseRevision"].includes(key)) &&
+    (item.targetKind === "rule" || item.targetKind === "skill") &&
+    typeof item.targetKey === "string" && /^[a-z0-9][a-z0-9._-]{0,99}$/.test(item.targetKey) &&
+    typeof item.change === "string" && !!item.change.trim() && item.change.length <= 4000 && !item.change.includes("\0") &&
+    (item.baseRevision === undefined || (Number.isInteger(item.baseRevision) && (item.baseRevision as number) >= 0));
+}
+
+async function appendRevision(tx: ProductQuery, v: { projectId: string; assignmentId: string; entryId: string; revision: number; guidance: string;
+  source: Source; authorId: string; applicability?: string | null; kind?: "feedback" | "decision"; decisionId?: string | null; supersedes?: number | null }) {
+  await tx.unsafe(`insert into bp_memory_revisions(project_id,assignment_id,entry_id,revision,guidance,feedback_source,author_id,applicability,kind,decision_id,supersedes_revision)
+    values ($1,$2,$3,$4,$5,$6::text::jsonb,$7,$8,$9,$10,$11)`, [v.projectId, v.assignmentId, v.entryId, v.revision, v.guidance.trim(), JSON.stringify(v.source),
+    v.authorId, v.applicability ?? null, v.kind ?? "feedback", v.decisionId ?? null, v.supersedes ?? null]);
+}
+
+/** Find a current entry with equivalent text and condition among origins the actor can still read. */
+async function findEquivalent(tx: ProductQuery, actorId: string, projectId: string, assignmentId: string, guidance: string, applicability: string | null) {
+  const [row] = await tx.unsafe<{ id: string; revision: number }>(`select e.id,e.current_revision as revision from bp_memory_entries e
+    join bp_memory_revisions r on (r.project_id,r.assignment_id,r.entry_id,r.revision) = (e.project_id,e.assignment_id,e.id,e.current_revision)
+    join bp_conversations c on c.project_id=e.project_id and c.native_channel_id=r.feedback_source->>'conversationId'
+    join channel_memberships cm on cm.channel_id=c.native_channel_id and cm.user_id=$3
+    join channels ch on ch.id=c.native_channel_id and ch.deleted_at is null
+    where e.project_id=$1 and e.assignment_id=$2 and ${normalizedColumn}=$4 and coalesce(lower(btrim(r.applicability)),'')=$5
+    order by e.id limit 1 for share of e`, [projectId, assignmentId, actorId, normalizeGuidance(guidance), (applicability ?? "").trim().toLowerCase()]);
+  return row;
+}
+
+async function overlayRevision(tx: ProductQuery, projectId: string, assignmentId: string, kind: string, key: string) {
+  await tx.unsafe("select pg_advisory_xact_lock(hashtextextended($1,0))", [JSON.stringify([projectId, assignmentId, kind, key])]);
+  const [row] = await tx.unsafe<{ revision: number }>(`select coalesce(max(revision),0)::integer as revision from bp_guidance_overlays
+    where project_id=$1 and assignment_id=$2 and target_kind=$3 and target_key=$4`, [projectId, assignmentId, kind, key]);
+  return row.revision;
+}
+
+type ProposalRow = { id: string; entryId: string; entryRevision: number; targetKind: string; targetKey: string; change: string; baseRevision: number };
+
+/** Apply a pending proposal only while its knowledge entry is still current, unconflicted, and the
+ * target overlay is still at the base revision the proposer saw. Caller holds the proposal row lock. */
+async function applyProposal(tx: ProductQuery, actorId: string, projectId: string, assignmentId: string, proposal: ProposalRow) {
+  const [entry] = await tx.unsafe<{ revision: number }>(`select current_revision as revision from bp_memory_entries
+    where project_id=$1 and assignment_id=$2 and id=$3 for share`, [projectId, assignmentId, proposal.entryId]);
+  if (!entry || entry.revision !== proposal.entryRevision) {
+    await tx.unsafe(`update bp_guidance_proposals set state='Superseded',decided_at=now() where project_id=$1 and assignment_id=$2 and id=$3 and state='Pending'`, [projectId, assignmentId, proposal.id]);
+    return "superseded" as const;
+  }
+  const [pending] = await tx.unsafe(`select 1 from bp_memory_conflicts where project_id=$1 and assignment_id=$2 and entry_id=$3 and state='Pending' for share`, [projectId, assignmentId, proposal.entryId]);
+  if (pending) return "blocked" as const;
+  const current = await overlayRevision(tx, projectId, assignmentId, proposal.targetKind, proposal.targetKey);
+  if (current !== proposal.baseRevision) return "conflict" as const;
+  await tx.unsafe(`insert into bp_guidance_overlays(project_id,assignment_id,target_kind,target_key,revision,content,proposal_id,applied_by)
+    values($1,$2,$3,$4,$5,$6,$7,$8)`, [projectId, assignmentId, proposal.targetKind, proposal.targetKey, current + 1, proposal.change, proposal.id, actorId]);
+  await tx.unsafe(`update bp_guidance_proposals set state='Applied',decided_by=$4,decided_at=now() where project_id=$1 and assignment_id=$2 and id=$3`, [projectId, assignmentId, proposal.id, actorId]);
+  // Older pending changes to the same target were written against a revision that no longer exists.
+  await tx.unsafe(`update bp_guidance_proposals set state='Superseded',decided_at=now()
+    where project_id=$1 and assignment_id=$2 and target_kind=$3 and target_key=$4 and state='Pending' and id<>$5`, [projectId, assignmentId, proposal.targetKind, proposal.targetKey, proposal.id]);
+  return "applied" as const;
+}
+
+/** Record a proposed rule or skill change. A manager's proposal is applied now; anyone else's waits for approval. */
+async function stageProposal(tx: ProductQuery, actor: ProductActor, project: { permissions: string[] }, projectId: string, assignmentId: string,
+  entry: { id: string; revision: number }, proposal: ProposalInput) {
+  const id = createHash("sha256").update(JSON.stringify([entry.id, entry.revision, proposal.targetKind, proposal.targetKey, normalizeGuidance(proposal.change)])).digest("hex");
+  const [existing] = await tx.unsafe<{ state: string }>("select state from bp_guidance_proposals where project_id=$1 and assignment_id=$2 and id=$3 for share", [projectId, assignmentId, id]);
+  if (existing) return { id, state: existing.state };
+  const base = proposal.baseRevision ?? await overlayRevision(tx, projectId, assignmentId, proposal.targetKind, proposal.targetKey);
+  await tx.unsafe(`insert into bp_guidance_proposals(project_id,assignment_id,id,entry_id,entry_revision,target_kind,target_key,proposed_change,base_revision,proposed_by)
+    values($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`, [projectId, assignmentId, id, entry.id, entry.revision, proposal.targetKind, proposal.targetKey, proposal.change.trim(), base, actor.id]);
+  if (!project.permissions.includes("manage")) return { id, state: "Pending" };
+  const outcome = await applyProposal(tx, actor.id, projectId, assignmentId, { id, entryId: entry.id, entryRevision: entry.revision,
+    targetKind: proposal.targetKind, targetKey: proposal.targetKey, change: proposal.change.trim(), baseRevision: base });
+  return { id, state: outcome === "applied" ? "Applied" : outcome === "superseded" ? "Superseded" : "Pending" };
+}
+
 /** Corrections must identify the exact version they replace; ambiguous conflicts stay unresolved
- * until a later message clarifies them. */
+ * until a later message clarifies them. Equivalent feedback consolidates into the current entry. */
 export async function recordGuidance(module: ProductModule, actor: ProductActor, projectId: string, assignmentId: string,
   input: GuidanceInput, idempotencyKey: string, transcript?: FeedbackTranscript,
   recheck?: (tx: ProductQuery) => Promise<void>) {
@@ -57,15 +141,20 @@ export async function recordGuidance(module: ProductModule, actor: ProductActor,
       (input.entryId === undefined && input.expectedRevision !== undefined) ||
       (input.conflict !== undefined && typeof input.conflict !== "boolean") ||
       (input.conflict === true && input.resolveConflictId !== undefined) ||
-      (input.resolveConflictId !== undefined && (typeof input.resolveConflictId !== "string" || !input.resolveConflictId || input.resolveConflictId.length > 200))) {
+      (input.resolveConflictId !== undefined && (typeof input.resolveConflictId !== "string" || !input.resolveConflictId || input.resolveConflictId.length > 200)) ||
+      (input.applicability !== undefined && (typeof input.applicability !== "string" || !input.applicability.trim() || input.applicability.length > 500 || input.applicability.includes("\0"))) ||
+      (input.proposal !== undefined && (!validProposal(input.proposal) || input.conflict === true || input.resolveConflictId !== undefined))) {
     throw new ProductError(422, "invalid_feedback", "Provide guidance and its conversation and message, and identify the current revision for a correction.");
   }
   if (typeof idempotencyKey !== "string" || !idempotencyKey.length || idempotencyKey.length > 200) {
     throw new ProductError(422, "invalid_idempotency_key", "An idempotency key of 1 to 200 characters is required.");
   }
+  const applicability = input.applicability?.trim() ?? null;
   const digest = contentDigest({ kind: "assignment-feedback", assignmentId, guidance: input.guidance.trim(), source: input.source,
     entryId: input.entryId ?? null, expectedRevision: input.expectedRevision ?? null,
-    conflict: input.conflict ?? false, resolveConflictId: input.resolveConflictId ?? null });
+    conflict: input.conflict ?? false, resolveConflictId: input.resolveConflictId ?? null,
+    ...(applicability !== null ? { applicability } : {}), ...(input.proposal ? { proposal: { targetKind: input.proposal.targetKind, targetKey: input.proposal.targetKey, change: input.proposal.change.trim(),
+      ...(input.proposal.baseRevision !== undefined ? { baseRevision: input.proposal.baseRevision } : {}) } } : {}) });
   return module.database.begin(async tx => {
     await tx.unsafe("select pg_advisory_xact_lock(hashtextextended($1,0))", [JSON.stringify([projectId, actor.id, idempotencyKey])]);
     const project = await requireProject(tx, actor, projectId, "feedback");
@@ -93,21 +182,28 @@ export async function recordGuidance(module: ProductModule, actor: ProductActor,
       if (previous.digest !== digest) throw new ProductError(409, "idempotency_conflict", "The idempotency key was already used with another payload.");
       return previous.response;
     }
-    if (input.entryId === undefined) {
-      if (input.conflict || input.resolveConflictId !== undefined) {
-        throw new ProductError(422, "invalid_feedback", "A conflict or clarification must identify the guidance entry it concerns.");
-      }
-      const id = randomUUID();
-      await tx.unsafe("insert into bp_memory_entries(project_id,assignment_id,id,current_revision) values ($1,$2,$3,1)", [projectId, assignmentId, id]);
-      await tx.unsafe(`insert into bp_memory_revisions(project_id,assignment_id,entry_id,revision,guidance,feedback_source,author_id)
-        values ($1,$2,$3,$4,$5,$6::text::jsonb,$7)`, [projectId, assignmentId, id, 1, input.guidance.trim(), JSON.stringify(input.source), actor.id]);
-      const response = { id, revision: 1 };
+    // Finish one request: stage any proposal against the stored revision, then keep the idempotent receipt.
+    async function finish(response: Record<string, unknown>, entry?: { id: string; revision: number }) {
+      if (input.proposal && entry) response = { ...response, proposal: await stageProposal(tx, actor, project, projectId, assignmentId, entry, input.proposal) };
       await tx.unsafe("insert into bp_mutations(project_id,actor_id,mutation_key,digest,response) values ($1,$2,$3,$4,$5::text::jsonb)",
         [projectId, actor.id, idempotencyKey, digest, JSON.stringify(response)]);
       return response;
     }
+    if (input.entryId === undefined) {
+      if (input.conflict || input.resolveConflictId !== undefined) {
+        throw new ProductError(422, "invalid_feedback", "A conflict or clarification must identify the guidance entry it concerns.");
+      }
+      // Serialize creation per assignment so concurrent equivalent feedback consolidates into one entry.
+      await tx.unsafe("select pg_advisory_xact_lock(hashtextextended($1,0))", [JSON.stringify([projectId, assignmentId, "guidance"])]);
+      const equivalent = await findEquivalent(tx, actor.id, projectId, assignmentId, input.guidance, applicability);
+      if (equivalent) return finish({ id: equivalent.id, revision: equivalent.revision, status: "duplicate" }, equivalent);
+      const id = randomUUID();
+      await tx.unsafe("insert into bp_memory_entries(project_id,assignment_id,id,current_revision) values ($1,$2,$3,1)", [projectId, assignmentId, id]);
+      await appendRevision(tx, { projectId, assignmentId, entryId: id, revision: 1, guidance: input.guidance, source: input.source, authorId: actor.id, applicability });
+      return finish({ id, revision: 1 }, { id, revision: 1 });
+    }
     const id = input.entryId;
-    const [current] = await tx.unsafe<{ revision: number }>(`select e.current_revision as revision from bp_memory_entries e
+    const [current] = await tx.unsafe<{ revision: number; guidance: string; applicability: string | null }>(`select e.current_revision as revision,r.guidance,r.applicability from bp_memory_entries e
       join bp_memory_revisions r on (r.project_id,r.assignment_id,r.entry_id,r.revision) = (e.project_id,e.assignment_id,e.id,e.current_revision)
       join bp_conversations c on c.project_id=e.project_id and c.native_channel_id=r.feedback_source->>'conversationId'
       join channel_memberships cm on cm.channel_id=c.native_channel_id and cm.user_id=$4
@@ -129,8 +225,8 @@ export async function recordGuidance(module: ProductModule, actor: ProductActor,
       }
       const revision = current.revision + 1;
       await tx.unsafe("update bp_memory_entries set current_revision=$4 where project_id=$1 and assignment_id=$2 and id=$3", [projectId, assignmentId, id, revision]);
-      await tx.unsafe(`insert into bp_memory_revisions(project_id,assignment_id,entry_id,revision,guidance,feedback_source,author_id)
-        values ($1,$2,$3,$4,$5,$6::text::jsonb,$7)`, [projectId, assignmentId, id, revision, input.guidance.trim(), JSON.stringify(input.source), actor.id]);
+      await appendRevision(tx, { projectId, assignmentId, entryId: id, revision, guidance: input.guidance, source: input.source, authorId: actor.id,
+        applicability: applicability ?? current.applicability, supersedes: current.revision });
       await tx.unsafe(`update bp_memory_conflicts set state='Resolved',resolution_revision=$4,resolved_at=now()
         where project_id=$1 and assignment_id=$2 and id=$3`, [projectId, assignmentId, pending.id, revision]);
       // Wake any run that is waiting for this specialist's clarified feedback.
@@ -141,10 +237,7 @@ export async function recordGuidance(module: ProductModule, actor: ProductActor,
         where o.project_id=$1 and o.assignment_id=$2 and r.state='Running' and r.current_phase=o.phase_key
           and a.state in ('Pending','Running')
         on conflict do nothing`, [projectId, assignmentId, pending.id]);
-      const response = { id, revision };
-      await tx.unsafe("insert into bp_mutations(project_id,actor_id,mutation_key,digest,response) values ($1,$2,$3,$4,$5::text::jsonb)",
-        [projectId, actor.id, idempotencyKey, digest, JSON.stringify(response)]);
-      return response;
+      return finish({ id, revision });
     }
     if (pending) throw pendingConflict;
     if (current.revision !== input.expectedRevision) {
@@ -155,20 +248,81 @@ export async function recordGuidance(module: ProductModule, actor: ProductActor,
       await tx.unsafe(`insert into bp_memory_conflicts(project_id,assignment_id,id,entry_id,base_revision,proposed_guidance,feedback_source,author_id)
         values ($1,$2,$3,$4,$5,$6,$7::text::jsonb,$8)`, [projectId, assignmentId, conflictId, id, current.revision,
         input.guidance.trim(), JSON.stringify(input.source), actor.id]);
-      const response = { id, revision: current.revision, status: "needs-clarification", conflictId };
-      await tx.unsafe("insert into bp_mutations(project_id,actor_id,mutation_key,digest,response) values ($1,$2,$3,$4,$5::text::jsonb)",
-        [projectId, actor.id, idempotencyKey, digest, JSON.stringify(response)]);
-      return response;
+      return finish({ id, revision: current.revision, status: "needs-clarification", conflictId });
+    }
+    const nextApplicability = applicability ?? current.applicability;
+    // Restating the current guidance is not a correction; keep the current revision.
+    if (normalizeGuidance(current.guidance) === normalizeGuidance(input.guidance) && (nextApplicability ?? "").trim().toLowerCase() === (current.applicability ?? "").trim().toLowerCase()) {
+      return finish({ id, revision: current.revision, status: "unchanged" }, { id, revision: current.revision });
     }
     const revision = current.revision + 1;
     await tx.unsafe("update bp_memory_entries set current_revision=$4 where project_id=$1 and assignment_id=$2 and id=$3", [projectId, assignmentId, id, revision]);
-    await tx.unsafe(`insert into bp_memory_revisions(project_id,assignment_id,entry_id,revision,guidance,feedback_source,author_id)
-      values ($1,$2,$3,$4,$5,$6::text::jsonb,$7)`, [projectId, assignmentId, id, revision, input.guidance.trim(), JSON.stringify(input.source), actor.id]);
-    const response = { id, revision };
-    await tx.unsafe("insert into bp_mutations(project_id,actor_id,mutation_key,digest,response) values ($1,$2,$3,$4,$5::text::jsonb)",
-      [projectId, actor.id, idempotencyKey, digest, JSON.stringify(response)]);
-    return response;
+    await appendRevision(tx, { projectId, assignmentId, entryId: id, revision, guidance: input.guidance, source: input.source, authorId: actor.id,
+      applicability: nextApplicability, supersedes: current.revision });
+    return finish({ id, revision }, { id, revision });
   });
+}
+
+/** Approve or reject a staged rule or skill proposal. Applying needs current manage authority, a
+ * readable origin, the base revision the proposer saw, and a still-current, unconflicted entry. */
+export async function decideGuidanceProposal(module: ProductModule, actor: ProductActor, projectId: string, assignmentId: string,
+  proposalId: string, decision: unknown, expectedBaseRevision?: unknown) {
+  if ((decision !== "apply" && decision !== "reject") || typeof proposalId !== "string" || !proposalId || proposalId.length > 200 ||
+      (expectedBaseRevision !== undefined && (!Number.isInteger(expectedBaseRevision) || (expectedBaseRevision as number) < 0))) {
+    throw new ProductError(422, "invalid_proposal_decision", "Choose to apply or reject the proposal.");
+  }
+  return module.database.begin(async tx => {
+    const project = await requireProject(tx, actor, projectId, "manage");
+    if (project.state === "Archived") throw new ProductError(409, "project_archived", "Archived projects cannot change guidance.");
+    const [row] = await tx.unsafe<ProposalRow & { state: string; decidedBy: string | null }>(`select p.id,p.entry_id as "entryId",p.entry_revision as "entryRevision",
+      p.target_kind as "targetKind",p.target_key as "targetKey",p.proposed_change as change,p.base_revision as "baseRevision",p.state,p.decided_by as "decidedBy"
+      from bp_guidance_proposals p
+      join bp_memory_revisions r on (r.project_id,r.assignment_id,r.entry_id,r.revision)=(p.project_id,p.assignment_id,p.entry_id,p.entry_revision)
+      join bp_conversations c on c.project_id=p.project_id and c.native_channel_id=r.feedback_source->>'conversationId'
+      join channel_memberships cm on cm.channel_id=c.native_channel_id and cm.user_id=$4
+      join channels ch on ch.id=c.native_channel_id and ch.deleted_at is null
+      where p.project_id=$1 and p.assignment_id=$2 and p.id=$3 for update of p`, [projectId, assignmentId, proposalId, actor.id]);
+    if (!row) throw new ProductError(404, "proposal_not_found", "Proposal not found.");
+    const wanted = decision === "apply" ? "Applied" : "Rejected";
+    if (row.state !== "Pending") {
+      if (row.state === wanted && row.decidedBy === actor.id) return { id: row.id, state: row.state };
+      throw new ProductError(409, "proposal_decided", "The proposal has already been decided.");
+    }
+    if (expectedBaseRevision !== undefined && expectedBaseRevision !== row.baseRevision) {
+      throw new ProductError(409, "guidance_target_conflict", "The guidance target changed; review the current version.");
+    }
+    if (decision === "reject") {
+      await tx.unsafe("update bp_guidance_proposals set state='Rejected',decided_by=$4,decided_at=now() where project_id=$1 and assignment_id=$2 and id=$3", [projectId, assignmentId, proposalId, actor.id]);
+      return { id: row.id, state: "Rejected" };
+    }
+    const outcome = await applyProposal(tx, actor.id, projectId, assignmentId, row);
+    if (outcome === "conflict") throw new ProductError(409, "guidance_target_conflict", "The guidance target changed; review the current version.");
+    if (outcome === "blocked") throw pendingConflict;
+    return { id: row.id, state: outcome === "applied" ? "Applied" : "Superseded" };
+  });
+}
+
+/** Capture an answered workflow decision as compact Team Lead guidance, once per decision. The
+ * decision record is the source; the caller has already verified the answerer's authority. */
+export async function captureDecisionGuidance(tx: ProductQuery, input: { projectId: string; actorId: string; channelId: string;
+  runId: string; decisionId: string; question: string; answer: string }) {
+  const [lead] = await tx.unsafe<{ id: string }>(`select a.id from bp_assignments a join bp_projects p on p.id=a.project_id
+    join bp_blueprint_versions b on b.blueprint_key=p.blueprint_key and b.version=p.blueprint_version
+    where a.project_id=$1 and a.role_key=b.definition#>>'{business,teamLeadRole}' order by a.id limit 1 for share of a,p,b`, [input.projectId]);
+  if (!lead) return undefined;
+  const question = input.question.trim().replace(/\s+/g, " ").slice(0, 600), answer = input.answer.trim().replace(/\s+/g, " ").slice(0, 600);
+  if (!question || !answer) return undefined;
+  const guidance = `Decision: ${question} -> ${answer}`;
+  await tx.unsafe("select pg_advisory_xact_lock(hashtextextended($1,0))", [JSON.stringify([input.projectId, lead.id, "guidance"])]);
+  const [existing] = await tx.unsafe<{ entryId: string }>(`select entry_id as "entryId" from bp_memory_revisions where project_id=$1 and decision_id=$2 limit 1`, [input.projectId, input.decisionId]);
+  if (existing) return { id: existing.entryId, status: "existing" as const };
+  const equivalent = await findEquivalent(tx, input.actorId, input.projectId, lead.id, guidance, null);
+  if (equivalent) return { id: equivalent.id, status: "duplicate" as const };
+  const id = randomUUID();
+  await tx.unsafe("insert into bp_memory_entries(project_id,assignment_id,id,current_revision) values ($1,$2,$3,1)", [input.projectId, lead.id, id]);
+  await appendRevision(tx, { projectId: input.projectId, assignmentId: lead.id, entryId: id, revision: 1, guidance,
+    source: { conversationId: input.channelId, messageId: `decision:${input.decisionId}` }, authorId: input.actorId, kind: "decision", decisionId: input.decisionId });
+  return { id, status: "captured" as const };
 }
 
 export async function currentGuidance(module: ProductModule, actor: ProductActor, projectId: string, assignmentId: string): Promise<Memory[]> {

@@ -1,7 +1,8 @@
-import { useEffect, useState, type ReactNode } from 'react';
-import { useQuery } from '@tanstack/react-query';
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { createPortal } from 'react-dom';
+import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
 import { tryClient } from '@/lib/client';
-import { QaProgressView, type WorkDetail } from './business-projects';
+import { BusinessProjects, QaProgressView, type WorkDetail } from './business-projects';
 import { workflowStatusMessage } from './workflow-status-message';
 
 type WorkSummary = { id: string; request: string; conversationId: string; runState?: string | null; runPhase?: string | null };
@@ -14,7 +15,8 @@ type QaState = { projectId: string; conversationId: string; workItemId: string; 
 export function ProjectChatWork({ projectId, conversationId }: { projectId: string; conversationId: string }) {
   const [picked, setSelected] = useState('');
   const [selectedView, setSelectedView] = useState('');
-  const [open, setOpen] = useState(true);
+  // Work records and evidence stay behind this on-demand control until opened
+  const [open, setOpen] = useState(false);
   const items = useQuery({ queryKey: ['chat-work', projectId, conversationId], refetchInterval: 10000,
     queryFn: async ({ signal }): Promise<WorkSummary[]> => {
       const response = await tryClient(`/api/products/${encodeURIComponent(projectId)}/work-items`, { signal });
@@ -258,4 +260,140 @@ function DomainValue({ value, depth = 0 }: { value: unknown; depth?: number }) {
   if (Array.isArray(value)) return <ul className="list-disc space-y-1 pl-5">{value.slice(0, 50).map((item, index) => <li key={index}><DomainValue value={item} depth={depth + 1} /></li>)}{value.length > 50 && <li>Additional items omitted.</li>}</ul>;
   const entries = Object.entries(value);
   return <dl className="space-y-1 pl-2">{entries.slice(0, 50).map(([field, item]) => <div key={field}><dt className="font-medium">{field}</dt><dd><DomainValue value={item} depth={depth + 1} /></dd></div>)}{entries.length > 50 && <div>Additional fields omitted.</div>}</dl>;
+}
+
+/** One history item as rendered. Identity is the original conversation plus its native message ID. */
+export type HistoryItem = { id: string; conversationId: string; messageId: string; author: string; createdAt: string; text: string };
+export type HistoryPage = { items: HistoryItem[]; olderCursor: string | null };
+
+/**
+ * Adapter for the authorized project history endpoint:
+ * GET /api/products/:id/history?cursor=<opaque>&limit=<n>
+ * -> { items: [{ conversationId, messageId, author: { name } | string, createdAt, text }] (chronological), olderCursor: string | null }
+ * Items without an identity, author, time or text are dropped rather than guessed.
+ */
+export function normalizeHistoryPage(raw: unknown): HistoryPage {
+  const body = (raw && typeof raw === 'object' ? raw : {}) as { items?: unknown; olderCursor?: unknown };
+  const items: HistoryItem[] = [];
+  for (const entry of Array.isArray(body.items) ? body.items : []) {
+    const item = (entry && typeof entry === 'object' ? entry : {}) as Record<string, unknown>;
+    const author = typeof item.author === 'string' ? item.author : (item.author as { name?: unknown } | undefined)?.name;
+    if (typeof item.conversationId !== 'string' || typeof item.messageId !== 'string' || typeof author !== 'string'
+      || typeof item.createdAt !== 'string' || Number.isNaN(Date.parse(item.createdAt)) || typeof item.text !== 'string') continue;
+    items.push({ id: `${item.conversationId}:${item.messageId}`, conversationId: item.conversationId, messageId: item.messageId,
+      author, createdAt: item.createdAt, text: item.text });
+  }
+  return { items, olderCursor: typeof body.olderCursor === 'string' && body.olderCursor ? body.olderCursor : null };
+}
+
+export async function fetchProjectHistory(projectId: string, cursor: string | undefined, signal?: AbortSignal, limit = 30): Promise<HistoryPage> {
+  const query = new URLSearchParams({ limit: String(limit) });
+  if (cursor) query.set('cursor', cursor);
+  const response = await tryClient(`/api/products/${encodeURIComponent(projectId)}/history?${query}`, { signal });
+  if (!response.ok) throw new Error('Earlier project messages are unavailable.');
+  return normalizeHistoryPage(await response.json());
+}
+
+/** Older project messages, shown chronologically with their original author and time. Reading never starts a model run. */
+export function ProjectScrollback({ projectId, conversationId }: { projectId: string; conversationId: string }) {
+  const [open, setOpen] = useState(false);
+  const listId = `bp-scrollback-${projectId}`;
+  const list = useRef<HTMLUListElement>(null);
+  const anchor = useRef<{ height: number; top: number } | null>(null);
+  const history = useInfiniteQuery({
+    queryKey: ['project-history', projectId], enabled: open, retry: false,
+    initialPageParam: undefined as string | undefined,
+    queryFn: ({ pageParam, signal }) => fetchProjectHistory(projectId, pageParam, signal),
+    getNextPageParam: page => page.olderCursor ?? undefined,
+  });
+  // Pages arrive newest first; each page is chronological. The current conversation is already shown by the chat itself.
+  const seen = new Set<string>();
+  const items = [...(history.data?.pages ?? [])].reverse().flatMap(page => page.items).filter(item => {
+    if (item.conversationId === conversationId || seen.has(item.id)) return false;
+    seen.add(item.id);
+    return true;
+  });
+  const first = items[0]?.id;
+  const count = items.length;
+  // Show the newest messages first, then keep the reading position when an older page is added above
+  useLayoutEffect(() => {
+    const element = list.current;
+    if (!element) return;
+    if (anchor.current) element.scrollTop = anchor.current.top + element.scrollHeight - anchor.current.height;
+    else element.scrollTop = element.scrollHeight;
+    anchor.current = null;
+  }, [first, count]);
+  function loadOlder() {
+    const element = list.current;
+    if (element) anchor.current = { height: element.scrollHeight, top: element.scrollTop };
+    void history.fetchNextPage();
+  }
+  return <section className="bp-scrollback" data-bp-surface="scrollback" aria-label="Earlier project messages">
+    <button type="button" className="bp-button" aria-expanded={open} aria-controls={listId} onClick={() => setOpen(value => !value)}>
+      {open ? 'Hide earlier project messages' : 'Show earlier project messages'}
+    </button>
+    {open && <div id={listId}>
+      {history.isPending && <p role="status">Loading earlier messages…</p>}
+      {history.isError && <div><p className="bp-error" role="alert">{history.error.message}</p>
+        <button type="button" className="bp-button" onClick={() => void history.refetch()}>Retry</button></div>}
+      {history.hasNextPage && <button type="button" className="bp-button" disabled={history.isFetchingNextPage} onClick={loadOlder}>
+        {history.isFetchingNextPage ? 'Loading…' : 'Load older messages'}</button>}
+      {history.isSuccess && !items.length && !history.hasNextPage && <p role="status">No earlier project messages.</p>}
+      {items.length > 0 && <ul ref={list} className="bp-scrollback-list" aria-label="Earlier messages" tabIndex={0}>{items.map(item => <li key={item.id} className="bp-scrollback-item">
+        <div className="bp-scrollback-meta"><strong>{item.author}</strong><time dateTime={item.createdAt}>{new Date(item.createdAt).toLocaleString()}</time></div>
+        <p className="bp-scrollback-text">{item.text}</p>
+      </li>)}</ul>}
+    </div>}
+  </section>;
+}
+
+type ReadinessSummaryData = { project?: { state?: string }; missingArtifacts?: string[]; workers?: { state: string }[]; sharedBlocker?: unknown };
+export type ProjectStatus = { state: 'ok' | 'warning' | 'blocked' | 'neutral'; cue: string; label: string; setup: boolean };
+
+/** Plain-language setup and readiness status for the chat header. */
+export function summarizeProjectStatus(data: ReadinessSummaryData | undefined): ProjectStatus | null {
+  if (!data?.project) return null;
+  if (data.project.state === 'Archived') return { state: 'neutral', cue: '▣', label: 'Archived · read-only', setup: false };
+  const workers = data.workers ?? [];
+  if (data.sharedBlocker || data.missingArtifacts?.length) return { state: 'blocked', cue: '✕', label: 'Setup needed', setup: true };
+  if (workers.some(worker => worker.state === 'red')) return { state: 'blocked', cue: '✕', label: 'Team blocked', setup: true };
+  if (workers.some(worker => worker.state === 'pending')) return { state: 'neutral', cue: '…', label: 'Checking team', setup: false };
+  if (workers.some(worker => worker.state === 'yellow')) return { state: 'warning', cue: '!', label: 'Team ready with a warning', setup: false };
+  return { state: 'ok', cue: '✓', label: 'Team ready', setup: false };
+}
+
+/** Chat header: project name, setup/readiness status and a one-action Project details panel that keeps the chat mounted. */
+export function ProjectChatHeader({ projectId, name }: { projectId: string; name: string }) {
+  const [open, setOpen] = useState(false);
+  const trigger = useRef<HTMLButtonElement>(null);
+  const heading = useRef<HTMLHeadingElement>(null);
+  const panelId = `bp-project-details-${projectId}`;
+  const readiness = useQuery({ queryKey: ['business-readiness', projectId], retry: false,
+    queryFn: async ({ signal }): Promise<ReadinessSummaryData> => {
+      const response = await tryClient(`/api/products/${encodeURIComponent(projectId)}/readiness`, { signal });
+      if (!response.ok) throw new Error('Project readiness is unavailable.');
+      return await response.json() as ReadinessSummaryData;
+    } });
+  const status = summarizeProjectStatus(readiness.data);
+  useEffect(() => { if (open) heading.current?.focus(); }, [open]);
+  function close() {
+    setOpen(false);
+    trigger.current?.focus();
+  }
+  return <div className="bp-chat-header" data-bp-surface="project-header">
+    <span className="bp-chat-title">{name}</span>
+    {status && <span className="bp-status" data-state={status.state} role="status"><span aria-hidden="true">{status.cue}</span>{status.label}</span>}
+    {readiness.isError && <span className="bp-status" data-state="neutral" role="status">Status unavailable</span>}
+    <button type="button" ref={trigger} className="bp-button" aria-expanded={open} aria-controls={panelId} onClick={() => open ? close() : setOpen(true)}>
+      Project details
+    </button>
+    {open && createPortal(<aside id={panelId} className="bp-details-panel" data-bp-surface="project-details" aria-label="Project details"
+      onKeyDown={event => { if (event.key === 'Escape') { event.stopPropagation(); close(); } }}>
+      <div className="bp-details-header">
+        <h2 ref={heading} tabIndex={-1}>Project details</h2>
+        <button type="button" className="bp-button" onClick={close}>Close project details</button>
+      </div>
+      <div className="bp-details-body"><BusinessProjects embedded initialProjectId={projectId} /></div>
+    </aside>, document.body)}
+  </div>;
 }

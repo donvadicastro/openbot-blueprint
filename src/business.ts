@@ -1,4 +1,4 @@
-import type { Blueprint, BusinessContract, BusinessWorkflow } from './types.js';
+import type { Blueprint, BusinessArtifactType, BusinessContract, BusinessInterest, BusinessRole, BusinessWorkflow } from './types.js';
 
 /** Validate references after shape validation has succeeded. */
 export function validateBusiness(blueprint: Blueprint): string[] {
@@ -29,6 +29,19 @@ export function validateBusiness(blueprint: Blueprint): string[] {
       reference(artifacts.has(check.artifactType ?? ""), `${role.id} startup check references an unknown artifact`);
       const artifact = artifacts.get(check.artifactType ?? "");
       if (artifact) reference(artifact.owner === role.id || artifact.consumers.includes(role.id) || artifact.producers.includes(role.id), `${role.id} startup check lacks access to ${artifact.id}`);
+    }
+  }
+  for (const role of business.roles) {
+    const declared = role.interests;
+    if (!declared || !Array.isArray(declared.items) || !Number.isInteger(declared.version) || declared.version < 1) {
+      fail(`${role.id} must declare a versioned interest set, using an explicit empty set when it has none`);
+      continue;
+    }
+    const seen = new Set<string>();
+    for (const interest of declared.items) {
+      if (seen.has(interest.id)) fail(`${role.id} has duplicate interest ${interest.id}`);
+      seen.add(interest.id);
+      for (const message of validateInterest(business, role.id, interest)) fail(message);
     }
   }
   for (const artifact of business.artifactTypes) {
@@ -69,6 +82,30 @@ export function validateBusiness(blueprint: Blueprint): string[] {
     for (const id of view.recordTypes) reference(artifacts.has(id), `${view.id} references an unknown record type`);
   }
   for (const workflow of business.workflows) errors.push(...validateWorkflow(workflow, business));
+  return errors;
+}
+
+/**
+ * Check one declared interest against its role and source artifact type. A project-level change uses
+ * the same check as a blueprint default. The Team Lead receives only a minimal change summary, so it
+ * needs no artifact grant; every other role must already be able to read the source type.
+ */
+export function validateInterest(business: BusinessContract, roleId: string, interest: BusinessInterest): string[] {
+  const role: BusinessRole | undefined = business.roles.find(item => item.id === roleId);
+  const label = `${roleId} interest ${interest?.id}`;
+  if (!role) return [`unknown role ${roleId} for interest`];
+  const type: BusinessArtifactType | undefined = business.artifactTypes.find(item => item.id === interest.source?.artifactType);
+  if (!type) return [`${label} references an unknown source artifact type`];
+  const errors: string[] = [];
+  const mayRead = type.owner === role.id || type.producers.includes(role.id) || type.consumers.includes(role.id);
+  if (roleId !== business.teamLeadRole && !mayRead) errors.push(`${label} watches ${type.id}, which the role cannot read`);
+  if (interest.source.kind === 'file' && 'paths' in interest.scope) {
+    for (const path of interest.scope.paths) {
+      if (path.startsWith('/') || path.includes('\0') || path.includes('\\') || path.split('/').includes('..')) errors.push(`${label} has an unsafe path scope`);
+    }
+    if (new Set(interest.scope.paths).size !== interest.scope.paths.length) errors.push(`${label} repeats a path scope`);
+  }
+  if (interest.source.kind === 'metric' && 'threshold' in interest.condition && !Number.isFinite(interest.condition.threshold)) errors.push(`${label} needs a finite threshold`);
   return errors;
 }
 

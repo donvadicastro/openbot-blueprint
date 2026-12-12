@@ -1,5 +1,6 @@
 import { parseSpecialistJson } from "./specialist-json.js";
 import type { ReadinessProbe } from "./readiness.js";
+import { normalizeReadinessIssues, normalizeWorkerCapabilities } from "./contract/readiness.js";
 
 /** Run the assigned native bot as the authenticated project manager. */
 export function createNativeReadinessProbe(
@@ -21,6 +22,7 @@ export function createNativeReadinessProbe(
       "Only the checks listed below are required for this role. Do not add workspace or source access as a prerequisite when neither check is listed. Set ready to true if and only if every requested check passes.",
       "This report describes your own assigned role, not the whole team. A role-ready check asks whether you can perform that role; it does not require an existing readiness report or workspace access. This report helps create the readiness record, so do not wait for that record to exist.",
       "Return the report in your final assistant message as text. Do not use a state update to submit the report.",
+      'Optionally add "capabilities":[{"provider":string,"actions":[string],"checkId":string}] listing provider access and permitted actions that one of the requested checks verified (checkId), and "issues":[{"severity":"warning","message":string}] for problems that do not prevent you from working. Never report a failed or unverified check as a warning.',
       JSON.stringify({ projectId: input.projectId, role: input.roleKey, checks: input.checks,
         artifacts: input.artifacts.map(({ typeKey, status }) => ({ typeKey, status })) }),
     ].join("\n");
@@ -58,7 +60,12 @@ export function createNativeReadinessProbe(
       }
       return { id: check.id, passed: check.passed, evidence: check.evidence };
     });
+    // Optional summary fields never affect validity; malformed entries are dropped.
+    const passed = new Set(checks.filter(check => check.passed).map(check => check.id));
+    const capabilities = normalizeWorkerCapabilities(report.capabilities, passed);
+    const issues = normalizeReadinessIssues(report.issues);
     return { ready: report.ready && checks.every(check => check.passed), checks,
-      ...(typeof report.reason === "string" ? { reason: report.reason } : {}) };
+      ...(typeof report.reason === "string" ? { reason: report.reason } : {}),
+      ...(capabilities.length ? { capabilities } : {}), ...(issues.length ? { issues } : {}) };
   };
 }

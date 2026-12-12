@@ -1,6 +1,7 @@
 import { ProductError } from './access.js';
 import type { ProductModule } from './module.js';
 import { resolvePhaseActivity, type PhaseRequest } from './phase-activity.js';
+import { requireStrategyAdmission } from './work-strategy.js';
 
 export type PhaseMcpGrant = {
   toolId: string;
@@ -44,6 +45,9 @@ export async function authorizePhaseMcpCall(module: ProductModule, request: Phas
   if (!args || typeof args !== 'object' || Array.isArray(args) || !grant || !Array.isArray(grant.resourceBindings) || !grant.resourceBindings.length) throw denied();
   await module.database.begin(async tx => {
     const phase = await resolvePhaseActivity(tx, request);
+    // Metrics and test-environment reads belong to a validated phase. Every call rechecks that the current
+    // strategy still makes this action eligible, so revoked metrics access or limits stop the tool at once.
+    await requireStrategyAdmission(tx, { projectId: request.projectId, runId: request.runId, phaseKey: request.phase, assignmentId: phase.assignmentId, actionKey: phase.actionId });
     const agent = phase.definition.agents.find(item => item.id === botId);
     const tool = phase.definition.tools.find(item => item.id === grant.toolId);
     if (phase.botId !== botId || !agent?.tools.includes(grant.toolId) || !tool || tool.transport !== 'mcp' ||

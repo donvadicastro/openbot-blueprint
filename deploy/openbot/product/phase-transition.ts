@@ -7,6 +7,7 @@ import { resolveWorkflowInputs } from "./workflow-inputs.js";
 import { settleIncompletePhase } from "./phase-retry.js";
 import { prepareReleaseDecision } from "./release-proposal.js";
 import { requireReleaseInputs } from "./release-preflight.js";
+import { closeLeadRequests, requireLeadAdmission } from "./lead-requests.js";
 
 /** Apply an already validated result under the workflow lock; no external effect is dispatched here. */
 export async function applyPhaseResult(tx: ProductQuery, request: PhaseRequest, result: ActionResult, decision?: { id: string; value: unknown }) {
@@ -143,6 +144,8 @@ export async function applyPhaseResult(tx: ProductQuery, request: PhaseRequest, 
     const [assignment] = await tx.unsafe<{ id: string }>(`select id from bp_assignments
       where project_id=$1 and role_key=$2 and native_bot_id=$3 for share`, [request.projectId, role.id, role.agentId]);
     if (!assignment) throw new ProductError(409, 'assignment_unavailable', 'The next specialist is not available.');
+    // A continuing phase must be covered by the verified Lead plan; otherwise it needs a new request.
+    await requireLeadAdmission(tx, { projectId: request.projectId, runId: request.runId, phaseKey: next, assignmentId: assignment.id, actionKey: action.id });
     const inputs = await resolveWorkflowInputs(tx, request.projectId, request.runId, phase.actorId, business, role.id, action);
     const occurrenceId = randomUUID(), occurrence = request.occurrence + 1, operationKey = `${request.runId}:${occurrence}`;
     await tx.unsafe(`insert into bp_phase_occurrences(project_id,run_id,id,phase_key,occurrence,action_key,assignment_id,operation_key)
@@ -159,6 +162,7 @@ export async function applyPhaseResult(tx: ProductQuery, request: PhaseRequest, 
     where project_id=$1 and run_id=$2 and occurrence_id=$3 and attempt=$4`, [request.projectId, request.runId, phase.occurrenceId, phase.attempt, JSON.stringify(result.outputs)]);
   await tx.unsafe(`update bp_dispatch_intents set state='Completed',updated_at=now() where project_id=$1 and run_id=$2 and occurrence_id=$3 and attempt=$4`, [request.projectId, request.runId, phase.occurrenceId, phase.attempt]);
   await tx.unsafe(`update bp_workflow_runs set state=$3,current_phase=$4,revision=revision+1,updated_at=now() where project_id=$1 and id=$2`, [request.projectId, request.runId, nextPhase.terminal ? 'Completed' : 'Running', next]);
+  if (nextPhase.terminal) await closeLeadRequests(tx, request.projectId, request.runId);
   await tx.unsafe(`update bp_phase_activity_receipts set state='Completed',outcome=$5::text::jsonb,completed_at=now()
     where project_id=$1 and run_id=$2 and occurrence_id=$3 and attempt=$4 and state='Running'`, [request.projectId, request.runId, phase.occurrenceId, phase.attempt, JSON.stringify(outcome)]);
   return outcome;

@@ -20,7 +20,7 @@ export async function runLiveWorkflowTurn(input: any) {
     model: { provider: 'openai', defaultModel: process.env.LIVE_WORKFLOW_MODEL! }, resolveModelApiKey: async () => 'local-test',
     loadToolsForActor: () => async () => [], handoffForActor: () => async () => [],
   });
-  const intelligence = { async getOrCreateThread() {}, async getThreadMessages() { return { messages: [] }; },
+  const intelligence = { async getOrCreateThread() {}, async getThreadMessages() { input.onThreadRead?.(); return { messages: [] }; },
     async ɵacquireThreadLock() {}, async ɵrenewThreadLock() {}, async ɵcleanupThreadLock() {} };
   const runner = { run({ agent, input: runInput }: any) { return new Observable(subscriber => {
     agent.runAgent(runInput).then(() => subscriber.complete(), (error: unknown) => subscriber.error(error));

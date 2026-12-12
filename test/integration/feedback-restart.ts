@@ -15,6 +15,13 @@ const [entry] = await database.unsafe<{ projectId: string; assignmentId: string;
 if (!entry) throw Error('corrected memory was not persisted');
 const guidance = await currentGuidance(module, { id: 'owner', role: 'admin' }, entry.projectId, entry.assignmentId);
 if (!guidance.some(item => item.id === entry.id && item.revision === 3)) throw Error('restarted module did not reload corrected memory');
+// Superseded and duplicate guidance survive a restart as one current revision
+const [dedupe] = await database.unsafe<{ current: number; total: number }>(`select max(e.current_revision)::int as current,count(*)::int as total
+  from bp_memory_entries e join bp_memory_revisions r on (r.project_id,r.assignment_id,r.entry_id,r.revision)=(e.project_id,e.assignment_id,e.id,e.current_revision)
+  where e.project_id=$1 and e.assignment_id=$2 and r.guidance='Answer in plain language with one example.'`, [entry.projectId, entry.assignmentId]);
+if (dedupe?.current !== 2 || dedupe.total !== 1) throw Error('superseded guidance was not persisted as a single current revision');
+const dedupeCurrent = await currentGuidance(module, { id: 'owner', role: 'admin' }, entry.projectId, entry.assignmentId);
+if (dedupeCurrent.some(item => item.guidance === 'Answer in plain language.')) throw Error('superseded guidance was reloaded as current');
 if (process.env.LIVE_SWE_QA && process.env.LIVE_WORKFLOW_MODEL) {
   const swe = await createProductModule(database, '/swe-fixture');
   if (!swe) throw Error('SWE project module did not restart');
