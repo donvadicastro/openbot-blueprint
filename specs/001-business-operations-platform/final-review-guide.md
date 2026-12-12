@@ -44,7 +44,7 @@ Expected, in order (watch the **Project work** panel above the composer; it is o
 4. After *ship*: phase **prepare-release** checks runbook and target; then a **release approval** question appears: "Approve release of candidate <sha> to staging-fixture? Passing QA evidence: <digest>…".
    - Do not approve first: expect no deployment and no receipt (run stays held).
    - Approve: expect exactly one deployment with a verified receipt from the staging fixture, phase **released**, and a **Finished work** notice in the panel ("Run finished (released)").
-5. If a phase shows **Held** or **Waiting**, that is a persisted wait, not a failure. If it shows **uncertain**, use the run's recover/reconcile action; it must resume without duplicating the release.
+5. If the selected request stops with an unconfirmed result, an amber **Blocked** notice above **Project work** shows the phase, request and reason. Choose **Check for a recoverable result** to check that run. A continued block means the outcome is still unconfirmed. A pending ship or approval decision appears inside the panel and needs your answer.
 
 ## 3. Other cases (same conversation)
 

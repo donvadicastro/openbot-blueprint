@@ -310,7 +310,7 @@ export function BusinessProjects({ onShowLegacy, onAllProjects, initialProjectId
 }
 
 type WorkSummary = { id: string; request: string; conversationId: string };
-export type WorkDetail = WorkSummary & { runs: { id: string; state: string; currentPhase: string; canRecover?: boolean;
+export type WorkDetail = WorkSummary & { runs: { process?: { start: string; edges: { from: string; to: string; label: string }[] }; id: string; state: string; currentPhase: string; canRecover?: boolean;
   attempts: { occurrenceId: string; phase: string; attempt: number; retryNumber: number; state: string; reason: string | null; dispatch: string | null; feedbackClarification: boolean; rejections: { code: string }[] }[];
   qaProgress: { scenarioId: string; status: string; phase: string; occurrenceId: string; attempt: number; total: number; stale: boolean; updatedAt: string;
     steps: string[]; expected: string; observed: string | null; reason: string | null; evidenceId: string | null; reportVerdict: string | null }[];

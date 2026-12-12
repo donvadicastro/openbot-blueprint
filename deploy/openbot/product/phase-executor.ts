@@ -5,6 +5,7 @@ import { ProductError } from './access.js';
 import { claimPhaseActivity, reconcilePhaseActivity, resolvePhaseActivity, type PhaseRequest } from './phase-activity.js';
 import { savePhaseOutput } from './phase-output.js';
 import { recordPhaseResult } from './phase-result.js';
+import { settleIncompletePhase } from './phase-retry.js';
 import { applyPhaseResult } from './phase-transition.js';
 import { boundGuidance } from './feedback-context.js';
 import { readGuidance } from './feedback.js';
@@ -388,6 +389,22 @@ async function recoverRejectedTurn(module: ProductModule, request: PhaseRequest)
         assignmentId: phase.assignmentId, actionId: phase.actionId, attempt: phase.attempt, runRevision: phase.runRevision,
         status: 'failed', reason: rejection.code === 'turn_ended' ? 'The specialist turn ended without a handoff.' : 'The specialist returned an invalid handoff.', outputs: [], evidence: {},
       };
+      // Older VMs could stop at baseline preparation, after reserving the
+      // initial inspection but before the provider returned a command receipt.
+      // Replay only that exact idempotent inspection under its original key.
+      if (phase.definition.projectType === 'software-development' && phase.actionId === 'implement') {
+        const inspection = ['git', 'status', '--short', '--branch'];
+        const commands = await tx.unsafe<{ step: number; digest: string; tool: string }>(`select step,argv_digest as digest,tool_key as tool
+          from bp_phase_workspace_commands where project_id=$1 and run_id=$2 and occurrence_id=$3`,
+        [request.projectId, request.runId, phase.occurrenceId]);
+        if (commands.length === 1 && commands[0].step === 1 && commands[0].tool === 'workspace-edit' &&
+            commands[0].digest === contentDigest(inspection)) {
+          const verified = await runPhaseWorkspace(module, tx, request, 'workspace-edit', inspection);
+          if (verified.status !== 'completed' || verified.exitCode !== 0) return;
+          await recordPhaseResult(tx, request, failure);
+          return settleIncompletePhase(tx, request, failure, phase, true);
+        }
+      }
       await recordPhaseResult(tx, request, failure);
       // The normal failure path checks workspace grants, published outputs and
       // the blueprint retry budget before creating a new occurrence.

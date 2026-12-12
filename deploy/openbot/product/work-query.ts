@@ -29,7 +29,12 @@ export async function readWorkItem(module: ProductModule, actor: ProductActor, p
       where w.project_id=$1 and w.id=$2 for share of w,c,m,ch`, [projectId, workItemId, actor.id]);
     if (!work) throw new ProductError(404, 'work_item_not_found', 'Work item not found.');
     const runs = await tx.unsafe<{ id: string; workflow: string | null; state: string; currentPhase: string; revision: number; createdAt: string; updatedAt: string }>(`
-      select id,workflow_key as workflow,state,current_phase as "currentPhase",revision,created_at as "createdAt",updated_at as "updatedAt"
+      select id,workflow_key as workflow,
+        jsonb_build_object('start',plan#>>'{workflow,startPhase}','edges',coalesce((
+          select jsonb_agg(jsonb_build_object('from',edge->>'from','to',edge->>'to',
+            'label',coalesce(edge#>>'{when,decision}',edge#>>'{when,equals}',edge#>>'{when,status}')) order by position)
+          from jsonb_array_elements(plan#>'{workflow,transitions}') with ordinality as transitions(edge,position)
+        ),'[]'::jsonb)) as process,state,current_phase as "currentPhase",revision,created_at as "createdAt",updated_at as "updatedAt"
       from bp_workflow_runs where project_id=$1 and work_item_id=$2 order by created_at,id for share`, [projectId, workItemId]);
     const result = [];
     for (const run of runs) {

@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { tryClient } from '@/lib/client';
 import { QaProgressView, type WorkDetail } from './business-projects';
@@ -12,7 +12,7 @@ type QaState = { projectId: string; conversationId: string; workItemId: string; 
 
 /** Show only work originating in this conversation and use the blueprint's QA view. */
 export function ProjectChatWork({ projectId, conversationId }: { projectId: string; conversationId: string }) {
-  const [selected, setSelected] = useState('');
+  const [picked, setSelected] = useState('');
   const [selectedView, setSelectedView] = useState('');
   const [open, setOpen] = useState(true);
   const items = useQuery({ queryKey: ['chat-work', projectId, conversationId], refetchInterval: 10000,
@@ -33,7 +33,7 @@ export function ProjectChatWork({ projectId, conversationId }: { projectId: stri
       });
     } });
   // Select the newest work item so its outcome is shown without a click
-  useEffect(() => { if (!selected && items.data?.length) setSelected(items.data[0].id); }, [selected, items.data]);
+  const selected = items.data?.find(item => item.id === picked)?.id ?? items.data?.[0]?.id ?? '';
   const visible = !items.isError && items.data?.some(item => item.id === selected);
   const detail = useQuery({ queryKey: ['chat-work-detail', projectId, selected], enabled: Boolean(visible), refetchInterval: 5000,
     queryFn: async ({ signal }): Promise<WorkDetail> => {
@@ -48,6 +48,9 @@ export function ProjectChatWork({ projectId, conversationId }: { projectId: stri
   // Finished runs are announced outside the collapsible panel so nobody has to open it to learn the outcome
   const finished = items.data.filter(item => item.runState === 'Completed' || item.runState === 'Blocked').slice(0, 3);
   return <>
+  {visible && !detail.isError && detail.data?.conversationId === conversationId && detail.data.runs.filter(run => run.canRecover).map(run =>
+    <WorkflowStatus key={run.id} projectId={projectId} workItemId={selected} runId={run.id} phase={run.currentPhase}
+      request={items.data?.find(item => item.id === selected)?.request ?? ''} attempt={run.attempts.at(-1)} />)}
   {finished.length > 0 && <div className="max-h-24 space-y-1 overflow-y-auto border-b px-3 py-2 text-sm" role="status" aria-label="Finished work">
     {finished.map(item => <p key={item.id}>
       <span className="font-medium">{item.runState === 'Completed' ? `Run finished (${item.runPhase ?? 'complete'})` : 'Run blocked'}</span>{': '}{item.request}{' '}
@@ -57,6 +60,8 @@ export function ProjectChatWork({ projectId, conversationId }: { projectId: stri
   <details className="border-b px-3 py-2 text-sm" open={open} onToggle={event => setOpen(event.currentTarget.open)}>
     <summary className="cursor-pointer font-medium">Project work in this conversation</summary>
     <div className="max-h-[35vh] space-y-2 overflow-y-auto py-2">
+      {visible && !detail.isError && detail.data?.conversationId === conversationId && detail.data.runs.map(run =>
+        <ProcessTree key={run.id} projectId={projectId} workItemId={selected} run={run} />)}
       <ul>{items.data.map(item => <li key={item.id}><button type="button" className="text-left underline" aria-pressed={selected === item.id} onClick={() => setSelected(item.id)}>{item.request}</button></li>)}</ul>
       {visible && !!blueprint.data?.length && <label className="block">Specialist view{' '}
         <select className="rounded border bg-background px-2 py-1" value={activeView?.id ?? ''} onChange={event => setSelectedView(event.target.value)}>
@@ -69,7 +74,7 @@ export function ProjectChatWork({ projectId, conversationId }: { projectId: stri
         {run.attempts.at(-1)?.reason && <p>{run.attempts.at(-1)?.reason}</p>}
         {run.state === 'Running' && run.attempts.at(-1)?.feedbackClarification && <p role="status">Waiting for feedback clarification. Clarify the conflicting feedback with the specialist to continue.</p>}
         {run.state === 'Running' && run.attempts.at(-1)?.state === 'Running' && !!run.attempts.at(-1)?.rejections?.length && <p role="status">The specialist result was rejected and needs attention.</p>}
-        {run.canRecover && <WorkflowStatus projectId={projectId} workItemId={selected} runId={run.id} attempt={run.attempts.at(-1)} />}
+
         {!blueprint.isError && activeView && <LiveDomainView key={activeView.id} projectId={projectId} conversationId={conversationId} workItemId={selected} runId={run.id} viewId={activeView.id} releaseSummary={activeView.id === approvalView?.id} />}
         {!blueprint.isError && approvalView && approvalView.id !== activeView?.id && (run.decisions.some(decision => decision.state === 'Pending' && decision.approval) || (run.state === 'Completed' && run.currentPhase === 'released')) && <div className="space-y-1">
           <p className="font-medium">Release evidence</p>
@@ -84,21 +89,61 @@ export function ProjectChatWork({ projectId, conversationId }: { projectId: stri
 
 type AttemptLine = { retryNumber?: number; state: string } | undefined;
 
-function WorkflowStatus({ projectId, workItemId, runId, attempt }: { projectId: string; workItemId: string; runId: string; attempt?: AttemptLine }) {
-  const status = useQuery({ queryKey: ['workflow-status', projectId, workItemId, runId], refetchInterval: 5000, retry: false,
+function useRunStatus(projectId: string, workItemId: string, runId: string, enabled: boolean) {
+  return useQuery({ queryKey: ['workflow-status', projectId, workItemId, runId], enabled, refetchInterval: 5000, retry: false,
     queryFn: async ({ signal }): Promise<{ state: string; reasonCode?: string }> => {
       const response = await tryClient(`/api/products/${encodeURIComponent(projectId)}/work-items/${encodeURIComponent(workItemId)}/runs/${encodeURIComponent(runId)}/status`, { signal });
       if (!response.ok) throw new Error('Workflow status unavailable');
       return response.json();
     } });
+}
+
+function ProcessTree({ projectId, workItemId, run }: { projectId: string; workItemId: string; run: WorkDetail['runs'][number] }) {
+  const status = useRunStatus(projectId, workItemId, run.id, !!run.canRecover);
+  const plan = run.process;
+  if (!plan?.start) return null;
+  const seen = new Set<string>();
+  const title = (id: string) => id.replaceAll('-', ' ').replace(/^./, ch => ch.toUpperCase());
+  const current = run.state === 'Running' && run.canRecover ? status.isError ? undefined : status.data?.state : run.state.toLowerCase();
+  function node(id: string, condition?: string): ReactNode {
+    if (seen.has(id)) return <li key={id + condition} className="py-1 text-xs text-muted-foreground">{condition && title(condition) + ' · '}↪ {title(id)}</li>;
+    seen.add(id);
+    const visited = run.attempts.some(a => a.phase === id && a.state === 'Completed');
+    const state = id === run.currentPhase ? (({ uncertain: 'Blocked', blocked: 'Blocked', completed: 'Complete', complete: 'Complete', running: 'In progress', waiting: 'Waiting for decision', pending: 'Queued' } as Record<string, string>)[current ?? ''] ?? 'Checking status')
+      : visited ? 'Complete' : run.state === 'Completed' ? 'Skipped' : 'Upcoming';
+    const edges = plan!.edges.filter(edge => edge.from === id);
+    const branching = edges.length > 1;
+    return <li key={id + condition}>
+      {condition && <span className="text-xs text-muted-foreground">{title(condition)}</span>}
+      <div className="flex items-center gap-2 py-1">
+        <span aria-hidden="true" className={state === 'Blocked' ? 'font-bold text-amber-600' : 'text-muted-foreground'}>{state === 'Complete' ? '✓' : state === 'Blocked' ? '!' : '○'}</span>
+        <span className="font-medium">{title(id)}</span>
+        <span className={state === 'Blocked' ? 'rounded bg-amber-100 px-2 text-xs font-semibold text-amber-950' : 'text-xs text-muted-foreground'}>{state}</span>
+      </div>
+      {!!edges.length && <ul className={branching ? 'ml-3 border-l pl-4' : 'border-l pl-1'}>{edges.map(edge => node(edge.to, branching || edge.label !== 'succeeded' ? edge.label : undefined))}</ul>}
+    </li>;
+  }
+  return <section aria-label="Workflow process" className="rounded border px-3 py-2"><h3 className="font-semibold">Workflow process</h3>
+    <ul>{node(plan.start)}</ul></section>;
+}
+
+function WorkflowStatus({ projectId, workItemId, runId, phase, request, attempt }: { phase: string; request: string; projectId: string; workItemId: string; runId: string; attempt?: AttemptLine }) {
+  const status = useRunStatus(projectId, workItemId, runId, true);
   // Name the attempt by the workflow's real state, not the stored attempt row
   const attemptState = status.data?.state === 'uncertain' ? 'Held' : status.data?.state === 'blocked' ? 'Blocked'
     : status.data?.state === 'waiting' && attempt?.state === 'Running' ? 'Waiting' : attempt?.state;
   const attemptLine = attempt ? <p>Attempt {attempt.retryNumber ?? 1} · {attemptState}</p> : null;
-  if (status.data?.state === 'uncertain') return <div>{attemptLine}<p role="status">{workflowStatusMessage(status.data.reasonCode)}</p><RecoveryButton projectId={projectId} workItemId={workItemId} runId={runId} /></div>;
+  if (!status.isError && status.data?.state === 'uncertain') return <section aria-label="Blocked workflow" className="border-l-4 border-amber-500 bg-amber-50 px-3 py-2 text-sm text-amber-950 dark:bg-amber-950 dark:text-amber-50">
+    <div role="status">
+      <p className="font-semibold">Blocked · {phase === 'implement' ? 'Engineering implementation' : phase}</p>
+      <p className="line-clamp-2 font-medium" title={request}>{request}</p>
+      <p>{workflowStatusMessage(status.data.reasonCode)}</p>
+    </div>
+    <RecoveryButton projectId={projectId} workItemId={workItemId} runId={runId} />
+  </section>;
   if (status.data?.state === 'blocked') return <div>{attemptLine}<p role="status">The workflow is blocked. Review the work details for available information.</p></div>;
   if (status.isError) return <div>{attemptLine}<p>Workflow status is unavailable.</p><RecoveryButton projectId={projectId} workItemId={workItemId} runId={runId} /></div>;
-  return <div>{attemptLine}<p role="status">{status.data ? `Workflow status · ${status.data.state}` : 'Checking workflow status…'}</p></div>;
+  return <div className="border-b px-3 py-1 text-sm">{attemptLine}<p role="status">{status.data ? `Workflow status · ${status.data.state}` : 'Checking workflow status…'}</p></div>;
 }
 
 function RecoveryButton({ projectId, workItemId, runId }: { projectId: string; workItemId: string; runId: string }) {
@@ -114,7 +159,7 @@ function RecoveryButton({ projectId, workItemId, runId }: { projectId: string; w
     } catch (error) { setMessage(error instanceof Error ? error.message : 'Recovery could not be requested.'); }
     finally { setPending(false); }
   }
-  return <div><button className="rounded border px-2 py-1" type="button" disabled={pending} onClick={() => void recover()}>Check and recover interrupted work</button>{message && <p role="status">{message}</p>}</div>;
+  return <div><button className="mt-2 rounded border border-current px-3 py-1 font-medium" type="button" disabled={pending} onClick={() => void recover()}>Check for a recoverable result</button>{message && <p role="status">{message}</p>}</div>;
 }
 
 function ChatDecision({ projectId, workItemId, runId, decision, onSaved }: { projectId: string; workItemId: string; runId: string;

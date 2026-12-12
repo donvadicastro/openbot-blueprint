@@ -7,7 +7,7 @@ let approved = false;
 let recoveryRequested = false;
 let statusCalls = 0;
 let qaConnections = 0;
-const work = { id:'work', request:'Verify the checkout', conversationId:'channel', runs:[{id:'run',state:'Running',canRecover:true,currentPhase:'verify',attempts:[{retryNumber:2,state:'Running',feedbackClarification:true,rejections:[{code:'invalid_action_result'}]}],qaProgress:[{scenarioId:'s1'}], decisions:[{id:'d1',state:'Pending',question:'Continue?',kind:'choice',choices:['verify-only'],deliveryState:null}]}] };
+const work = { id:'work', request:'Verify the checkout', conversationId:'channel', runs:[{id:'run',state:'Running',canRecover:true,currentPhase:'verify',process:{start:'verify',edges:[{from:'verify',to:'verify',label:'retry-qa'},{from:'verify',to:'released',label:'ship'}]},attempts:[{retryNumber:2,state:'Running',feedbackClarification:true,rejections:[{code:'invalid_action_result'}]}],qaProgress:[{scenarioId:'s1'}], decisions:[{id:'d1',state:'Pending',question:'Continue?',kind:'choice',choices:['verify-only'],deliveryState:null}]}] };
 const event = {type:'STATE_SNAPSHOT',snapshot:{projectId:'project',conversationId:'channel',workItemId:'work',runId:'run',viewId:'qa-view',records:[],qaProgress:['s1','s2','s3','s4'].map(scenarioId=>({scenarioId,status:'passed',phase:'verify',occurrenceId:'occ',attempt:1,total:4,stale:false,updatedAt:'2026-01-01',steps:['Open fixture'],expected:'Fixture passes',observed:'Fixture passes',reason:null,evidenceId:'evidence-1',reportVerdict:'passed'}))}};
 const pendingEvent = {...event,snapshot:{...event.snapshot,qaProgress:event.snapshot.qaProgress.map(item=>({...item,reportVerdict:null}))}};
 const pmEvent = {type:'STATE_SNAPSHOT',snapshot:{projectId:'project',conversationId:'channel',workItemId:'work',runId:'run',viewId:'pm-view',records:[{type:'change-brief',revisionId:'brief-1',stale:false,fields:{scope:'Deliver a useful feature',scenarios:[{id:'scenario-one',expected:'It works'}]}}],qaProgress:[]}};
@@ -62,7 +62,7 @@ const interval=setInterval(()=>{
   if(button && button.getAttribute('aria-pressed') !== 'true') button.click();
   const scenario=[...document.querySelectorAll('summary')].find(el=>el.textContent?.includes('s1')) as HTMLElement | undefined;
   if(scenario && !scenario.parentElement?.hasAttribute('open')) scenario.click();
-  const recovery=[...document.querySelectorAll('button')].find(b=>b.textContent==='Check and recover interrupted work') as HTMLButtonElement | undefined;
+  const recovery=[...document.querySelectorAll('button')].find(b=>b.textContent==='Check for a recoverable result') as HTMLButtonElement | undefined;
   if(statusCalls === 1 && !recovery) sawRunningWithoutRecovery=true;
   if(recovery && !recoveryRequested) recovery.click();
   const decision=[...document.querySelectorAll('button')].find(b=>b.textContent==='verify-only') as HTMLButtonElement | undefined;
@@ -70,7 +70,9 @@ const interval=setInterval(()=>{
   const text=document.body.textContent ?? '';
   if(text.includes('In progress · 3 of 4 scenarios passed (75%)')) sawRunningScenario=true;
   if(text.includes('Awaiting report')) sawAwaiting=true;
-  if(text.includes('The workflow is waiting for its previous action to be checked.')) sawHeld=true;
+  const blocked = document.querySelector('[aria-label="Blocked workflow"]');
+  const tree=document.querySelector('[aria-label="Workflow process"]');
+  if(tree?.textContent?.includes('VerifyBlocked') && tree.textContent.includes('↪ Verify') && blocked && !blocked.closest('details') && blocked.textContent?.includes('Blocked ·') && blocked.textContent.includes('The workflow is waiting for its previous action to be checked.')) sawHeld=true;
   if(text.includes('Recovery requested.')) sawRecovery=true;
   if(text.includes('specialist result was rejected')) sawRejection=true;
   if(text.includes('Waiting for feedback clarification.')) sawFeedback=true;

@@ -394,8 +394,17 @@ printf "\\n%s%s\\n" "$marker" "$code" >&2`;
     const script = `set -eu
 key="$1"; dir="$HOME/project"; marker="$HOME/.openbot/resets/$key"
 if [ -e "$marker" ]; then echo already; exit 0; fi
-if [ ! -d "$dir" ] || [ ! -s "$HOME/.openbot/base-commit" ]; then echo no-baseline; exit 0; fi
-base=$(cat "$HOME/.openbot/base-commit")
+if [ ! -d "$dir" ]; then echo no-baseline; exit 0; fi
+# Legacy Git imports recorded their commit as source-revision. Never infer
+# an anchor from the editable checkout or a plain-folder snapshot digest.
+if [ ! -e "$HOME/.openbot/base-commit" ]; then
+  legacy=$(cat "$HOME/.openbot/source-revision" 2>/dev/null || true)
+  case "$legacy" in *[!a-f0-9]*|'') echo no-baseline; exit 0 ;; esac
+  if [ "\${#legacy}" -ne 40 ]; then echo no-baseline; exit 0; fi
+  base="$legacy"
+else
+  base=$(cat "$HOME/.openbot/base-commit")
+fi
 case "$base" in *[!a-f0-9]*) echo uncertain; exit 0 ;; esac
 cd "$dir" || { echo uncertain; exit 0; }
 outcome=$(sudo -n ip netns exec openbot-project unshare --mount --propagation private sh -c 'mount -t tmpfs -o nosuid,nodev,mode=755 tmpfs /run || exit 125; exec runuser -u openbot-project -- setpriv --no-new-privs -- "$@"' openbot-exec env GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null GIT_NO_REPLACE_OBJECTS=1 GIT_ATTR_NOSYSTEM=1 sh -eu -c 'g() { git -c core.hooksPath=/dev/null -c core.fsmonitor=false "$@"; }

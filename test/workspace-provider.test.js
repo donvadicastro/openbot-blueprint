@@ -257,6 +257,11 @@ test('workspace reset returns the project to its baseline once per key', async t
   // Without a recorded baseline nothing is touched
   assert.deepEqual(await provider.resetWorkspace(id, 'op-1'), { status: 'no-baseline' });
   const baseline = git('rev-parse', 'HEAD');
+  await writeFile(join(home, '.openbot', 'source-revision'), 'f'.repeat(64));
+  assert.deepEqual(await provider.resetWorkspace(id, 'legacy-folder'), { status: 'no-baseline' });
+  await writeFile(join(home, '.openbot', 'source-revision'), baseline);
+  assert.deepEqual(await provider.resetWorkspace(id, 'legacy-git'), { status: 'reset' });
+  assert.equal(git('rev-parse', 'HEAD'), baseline);
   await writeFile(join(home, '.openbot', 'base-commit'), baseline);
   // A previous run left a commit, a tracked change and untracked files
   await writeFile(join(project, 'app.js'), 'previous run\n'); await writeFile(join(project, 'leftover.js'), 'x\n');

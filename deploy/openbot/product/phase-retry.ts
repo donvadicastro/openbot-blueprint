@@ -5,7 +5,7 @@ import type { PhaseRequest, resolvePhaseActivity } from './phase-activity.js';
 
 /** Retry or stop only a turn that has not reserved an effect or produced output. */
 export async function settleIncompletePhase(tx: ProductQuery, request: PhaseRequest, result: ActionResult,
-  phase: Awaited<ReturnType<typeof resolvePhaseActivity>>) {
+  phase: Awaited<ReturnType<typeof resolvePhaseActivity>>, confirmedInitialInspection = false) {
   const policy = phase.action.retry;
   if (!policy || !Number.isSafeInteger(policy.maxAttempts) || policy.maxAttempts < 1 || policy.maxAttempts > 10000 ||
       !Number.isSafeInteger(policy.delaySeconds) || policy.delaySeconds < 0 || policy.delaySeconds > 31536000) {
@@ -14,7 +14,7 @@ export async function settleIncompletePhase(tx: ProductQuery, request: PhaseRequ
   const outputIds = phase.action.outputTypes.map(type => createHash('sha256').update(JSON.stringify([request.projectId,request.runId,phase.occurrenceId,type])).digest('hex'));
   const [effect] = await tx.unsafe(`select 1 from bp_phase_workspace_grants where project_id=$1 and run_id=$2 and occurrence_id=$3 limit 1`, [request.projectId,request.runId,phase.occurrenceId]);
   const [output] = await tx.unsafe(`select 1 from bp_artifacts where project_id=$1 and id in (select jsonb_array_elements_text($2::text::jsonb)) limit 1`, [request.projectId,JSON.stringify(outputIds)]);
-  if (effect || output || result.outputs.length) throw new ProductError(409, 'retry_reconciliation_required', 'The specialist reserved an action or produced output; reconcile it before continuing.');
+  if ((effect && !confirmedInitialInspection) || output || result.outputs.length) throw new ProductError(409, 'retry_reconciliation_required', 'The specialist reserved an action or produced output; reconcile it before continuing.');
   const [lineage] = await tx.unsafe<{ root: string; attemptNumber: number }>(`select root_occurrence_id as root,attempt_number as "attemptNumber" from bp_phase_retry_lineage
     where project_id=$1 and run_id=$2 and occurrence_id=$3 for share`, [request.projectId,request.runId,phase.occurrenceId]);
   const attemptNumber = lineage?.attemptNumber ?? 1;
