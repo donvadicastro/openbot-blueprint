@@ -1525,6 +1525,8 @@ await database.unsafe("insert into bp_action_attempts(project_id,run_id,occurren
 await database.unsafe("insert into bp_dispatch_intents(project_id,run_id,occurrence_id,attempt,operation_key,state) values($1,'qa-executor','qa-executor-occurrence',1,'qa-executor:1','Dispatched')", [sweProject.id]);
 const executorQaRequest = { installationId: sweProject.installationId, projectId: sweProject.id, runId: 'qa-executor', planDigest: qaDigest, phase: 'verify', occurrence: 1, operationKey: 'qa-executor:1' };
 let qaTurns = 0;
+let simulateQaReportRefusal = false;
+let pendingQaReport: Record<string, unknown> | undefined;
 const qaExecutor = createPhaseExecutor(sweModule, async turn => {
   qaTurns++;
   const invoke = async (name: string, args: unknown) => {
@@ -1534,13 +1536,32 @@ const qaExecutor = createPhaseExecutor(sweModule, async turn => {
     if (result.startsWith('Refused:')) throw Error(result);
     return JSON.parse(result);
   };
+  if (pendingQaReport) {
+    if (turn.tools.length !== 1 || !turn.instruction.includes('The report does not match its plan, candidate, brief, or environment.')) {
+      throw Error('QA report correction must receive the rejection reason and no workspace tools');
+    }
+    const payload = pendingQaReport;
+    pendingQaReport = undefined;
+    const saved = await invoke('project_phase_output', { type: 'qa-evidence', payload });
+    return { replyText: JSON.stringify({ status: 'succeeded', outputs: [{ type: 'test-plan', revisionId: payload.planRevision }, { type: 'qa-evidence', revisionId: saved.revisionId }], evidence: { result: saved.revisionId } }) };
+  }
   const plan = await invoke('project_phase_output', { type: 'test-plan', payload: planPayload });
   for (const scenarioId of ['scenario-one', 'scenario-two']) await invoke('project_qa_progress', { scenarioId, status: 'running' });
   const execution = await invoke('project_phase_workspace', { tool: 'test-runner', argv: ['true'] });
   const results = [{ id: 'scenario-one', status: 'passed', observed: 'fixture passes', evidence: [execution.evidenceId] },
     { id: 'scenario-two', status: qaMode, observed: `second fixture ${qaMode === 'passed' ? 'passes' : 'fails'}`, evidence: [execution.evidenceId] }];
   for (const result of results) await invoke('project_qa_progress', { planRevision: plan.revisionId, scenarioId: result.id, status: result.status, observed: result.observed, evidenceId: execution.evidenceId });
-  const report = await invoke('project_phase_output', { type: 'qa-evidence', payload: { candidateRevision: 'candidate-record-revision', briefRevision: 'brief-record-revision', planRevision: plan.revisionId, environment: 'test', verdict: qaMode, passPercentage: qaMode === 'passed' ? 100 : 50, results } });
+  const payload = { candidateRevision: 'candidate-record-revision', briefRevision: 'brief-record-revision', planRevision: plan.revisionId,
+    environment: 'test', verdict: qaMode, passPercentage: qaMode === 'passed' ? 100 : 50, results };
+  if (simulateQaReportRefusal) {
+    simulateQaReportRefusal = false;
+    const output = turn.tools.find(tool => tool.name === 'project_phase_output')!;
+    const refusal = await output.execute({ type: 'qa-evidence', payload: { ...payload, environment: 'different' } });
+    if (!refusal.startsWith('Refused:')) throw Error('QA accepted a report for the wrong environment');
+    pendingQaReport = payload;
+    return { replyText: JSON.stringify({ status: 'failed', outputs: [], evidence: {} }) };
+  }
+  const report = await invoke('project_phase_output', { type: 'qa-evidence', payload });
   return { replyText: JSON.stringify({ status: 'succeeded', outputs: [{ type: 'test-plan', revisionId: plan.revisionId }, { type: 'qa-evidence', revisionId: report.revisionId }], evidence: { result: report.revisionId } }) };
 });
 qaCapability = false;
@@ -1560,11 +1581,12 @@ await legacyRequest(database, sweProject.id, 'qa-passing');
 await database.unsafe("insert into bp_action_attempts(project_id,run_id,occurrence_id,attempt,state,input_revisions) values($1,'qa-passing','qa-passing-occurrence',1,'Pending',$2::text::jsonb)", [sweProject.id,JSON.stringify(qaInputs)]);
 await database.unsafe("insert into bp_dispatch_intents(project_id,run_id,occurrence_id,attempt,operation_key,state) values($1,'qa-passing','qa-passing-occurrence',1,'qa-passing:1','Dispatched')", [sweProject.id]);
 const passingQaRequest = { ...executorQaRequest, runId: 'qa-passing', operationKey: 'qa-passing:1' };
+simulateQaReportRefusal = true;
 const passingQa = await qaExecutor.execute(passingQaRequest);
-if (passingQa.kind !== 'wait' || qaTurns !== 2 || qaProviderRequests.length !== 1) throw Error(`Passing QA did not await a decision: ${JSON.stringify(passingQa)}`);
+if (passingQa.kind !== 'wait' || qaTurns !== 3 || qaProviderRequests.length !== 1) throw Error(`Corrected QA report did not await a decision: ${JSON.stringify(passingQa)}`);
 await answerWorkflowDecision(sweModule, actor, sweProject.id, 'qa-passing-item', 'qa-passing', passingQa.decisionId, 'verify-only');
 const verifiedQa = await qaExecutor.execute({ ...passingQaRequest, decision: { id: passingQa.decisionId, value: 'verify-only' } });
-if (verifiedQa.kind !== 'complete' || qaTurns !== 2 || qaProviderRequests.length !== 1) throw Error(`Passing QA did not reach verified exactly once: ${JSON.stringify(verifiedQa)}`);
+if (verifiedQa.kind !== 'complete' || qaTurns !== 3 || qaProviderRequests.length !== 1) throw Error(`Passing QA did not reach verified exactly once: ${JSON.stringify(verifiedQa)}`);
 qaProviderRequests.length = 0;
 if (process.env.LIVE_WORKFLOW_MODEL && process.env.LIVE_SWE_QA) {
   const { runLiveWorkflowTurn } = await import('/app/server/live-workflow-turn.ts');

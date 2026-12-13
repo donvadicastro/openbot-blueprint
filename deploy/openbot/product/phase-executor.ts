@@ -121,6 +121,9 @@ export function createPhaseExecutor(module: ProductModule, runTurn: RunTurn): Wo
       });
       // Outputs this turn saved through the server, so a missing closing reply can be asked for once
       const savedOutputs: { type: string; revisionId: string }[] = [];
+      let qaReportRefusal: string | undefined;
+      const missingRejectedQaReport = () => Boolean(qaReportRefusal && !savedOutputs.some(output => output.type === 'qa-evidence'));
+      const qaReportRejected = 'The QA evidence report was rejected; verification remains open.';
       const tools: Tool[] = [{ name: 'project_phase_output', kind: 'output', description: 'Save one structured output using its declared type and schema. Returns a revision ID.',
         execute: async args => {
           if (!args || typeof args !== 'object' || Array.isArray(args)) return 'Refused: provide an output type and object.';
@@ -132,7 +135,12 @@ export function createPhaseExecutor(module: ProductModule, runTurn: RunTurn): Wo
             if (typeof revisionId === 'string') savedOutputs.push({ type: value.type as string, revisionId });
             return JSON.stringify(saved);
           }
-          catch (error) { return error instanceof ProductError ? `Refused: ${error.message}` : 'Refused: the output could not be saved.'; }
+          catch (error) {
+            if (value.type === 'qa-evidence' && error instanceof ProductError && ['qa_evidence_unverified', 'invalid_output'].includes(error.code)) {
+              qaReportRefusal = error.message;
+            }
+            return error instanceof ProductError ? `Refused: ${error.message}` : 'Refused: the output could not be saved.';
+          }
         } }];
       if (phase.definition.projectType === 'software-development' && phase.action.outputTypes.includes('qa-evidence')) {
         tools.push({ name: 'project_qa_progress', kind: 'qa-progress', description: 'Update a scenario in the current saved test plan. Supply scenarioId and status. Omit planRevision to use the server-bound revision. Completed results require actual workspace evidence.',
@@ -214,7 +222,7 @@ export function createPhaseExecutor(module: ProductModule, runTurn: RunTurn): Wo
           return undefined;
         }
       };
-      // QA stopped before its work was done (plan saved, no qa-evidence): one more turn with tools, once per occurrence
+      // Allow one QA continuation from the saved plan and recorded results.
       let continued = false;
       const requestContinue = async (): Promise<string | undefined> => {
         const plan = savedOutputs.find(output => output.type === 'test-plan');
@@ -224,16 +232,21 @@ export function createPhaseExecutor(module: ProductModule, runTurn: RunTurn): Wo
           // Read back the saved plan and the latest recorded state of each scenario, so the follow-up needs no memory of the first turn
           const state = await module.database.begin(async tx => {
             const [revision] = await tx.unsafe<{ payload: unknown }>('select payload from bp_artifact_revisions where project_id=$1 and id=$2', [request.projectId, plan.revisionId]);
-            const scenarios = await tx.unsafe<{ scenarioId: string; status: string }>(`select distinct on (scenario_id) scenario_id as "scenarioId",status
+            const scenarios = await tx.unsafe<{ id: string; status: string; observed: string | null; reason: string | null; evidenceId: string | null }>(`select distinct on (scenario_id)
+              scenario_id as id,status,observed,reason,evidence_id as "evidenceId"
               from bp_qa_scenario_events where project_id=$1 and run_id=$2 and occurrence_id=$3 and attempt=$4 order by scenario_id,sequence desc`,
             [request.projectId, request.runId, phase.occurrenceId, phase.attempt]);
-            return { plan: revision?.payload ?? null, scenarios };
+            return { plan: revision?.payload ?? null, scenarios: scenarios.map(event => ({ id: event.id, status: event.status,
+              observed: event.observed ?? undefined, reason: event.reason ?? undefined, evidence: event.evidenceId ? [event.evidenceId] : undefined })) };
           });
           const retry = (await runTurn({ ownerUserId: phase.actorId, agentId: phase.botId, instruction: [instruction,
-            'Your previous turn ended before the QA work was finished: the test plan was saved, but no qa-evidence was saved and the scenarios were not completed. Continue from here; do not start over and do not save the test plan again.',
+            'Your earlier turn saved the test plan but did not save qa-evidence. Continue from the recorded scenario states. Do not save the test plan again.',
+            ...(qaReportRefusal ? [`The server rejected the previous report: ${qaReportRefusal}`] : []),
             `Saved by the earlier turn: ${JSON.stringify(savedOutputs)}. The saved test plan: ${JSON.stringify(state.plan)}. Recorded scenario states now: ${JSON.stringify(state.scenarios)}.`,
-            'Run the tests with project_phase_workspace and tool test-runner (use project_phase_reconcile instead if a command was already started), record each scenario with project_qa_progress using an exact observed line and the returned evidenceId, save qa-evidence with project_phase_output, then return the JSON object using only revisionId values the tools returned.'].join('\n'),
-          tools, projectMcp: { request, grants: configuredMcp } })).replyText;
+            'If scenarios are already final, keep their recorded values and submit only the report. Otherwise recover the original test command with project_phase_reconcile if it was started, or use project_phase_workspace with test-runner if no command was started. Record only the unfinished scenario results using actual evidence. Save qa-evidence with the exact plan environment and recorded scenario results, omitting any unrecorded fields. Return one JSON handoff with the saved revision IDs.'].join('\n'),
+          ...(state.scenarios.length > 0 && state.scenarios.every(event => ['passed', 'failed', 'blocked', 'not-run'].includes(event.status))
+            ? { tools: tools.filter(tool => tool.kind === 'output'), projectMcp: { request, grants: [] } }
+            : { tools, projectMcp: { request, grants: configuredMcp } }) })).replyText;
           console.info(JSON.stringify({ event: 'workflow-turn-continued', phase: request.phase, occurrence: request.occurrence }));
           return retry;
         } catch (error) {
@@ -265,7 +278,7 @@ export function createPhaseExecutor(module: ProductModule, runTurn: RunTurn): Wo
         const closing = ended === 'empty-reply' ? await requestContinue() ?? await requestClosing() : undefined;
         if (closing === undefined) {
           await recordRejection(module, request, phase.occurrenceId, phase.attempt, contentDigest({ turnEnded: ended }), 'turn_ended');
-          return { kind: 'uncertain', reason: 'The specialist turn did not return a confirmed structured result.' };
+          return { kind: 'uncertain', reason: missingRejectedQaReport() ? qaReportRejected : 'The specialist turn did not return a confirmed structured result.' };
         }
         replyText = closing;
       }
@@ -279,9 +292,14 @@ export function createPhaseExecutor(module: ProductModule, runTurn: RunTurn): Wo
       }
       if (reply === undefined) {
         await recordRejection(module, request, phase.occurrenceId, phase.attempt, contentDigest({ unparsedReply: replyText }), 'invalid_action_result');
-        return { kind: 'uncertain', reason: 'The specialist returned an invalid result.' };
+        return { kind: 'uncertain', reason: missingRejectedQaReport() ? qaReportRejected : 'The specialist returned an invalid result.' };
       }
       let value = reply as Record<string, unknown>;
+      if (missingRejectedQaReport() && value.status !== 'needs-input') {
+        const corrected = parse(await requestContinue() ?? '');
+        if (corrected !== undefined) value = corrected as Record<string, unknown>;
+        if (missingRejectedQaReport()) return { kind: 'uncertain', reason: qaReportRejected };
+      }
       // One corrective follow-up is allowed after the server rejects a handoff, whether its outputs were saved or never saved
       for (let pass = 0; ; pass++) {
         // Bounded diagnostics only: no reply text, reasons or revision IDs

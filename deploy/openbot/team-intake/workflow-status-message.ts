@@ -5,6 +5,8 @@ export function workflowStatusMessage(code: unknown): string {
     case 'release-inputs-unavailable': return 'Release preparation needs the current candidate, passing QA evidence and release inputs.';
     case 'protected-workspace-unavailable': return 'The protected project workspace or candidate is unavailable.';
     case 'specialist-result-unconfirmed': return 'The specialist did not return a confirmed result.';
+    case 'specialist-effects-unconfirmed': return 'The specialist started an action or saved output. Its result needs to be checked before the run can continue.';
+    case 'qa-report-rejected': return 'The QA evidence report was rejected. Verification still needs a confirmed report.';
     case 'specialist-result-shape': return 'The specialist returned an invalid handoff. The phase requires an outputs list and an evidence object, each limited to 100 entries.';
     case 'specialist-result-invalid': return 'The specialist returned an invalid result.';
     case 'phase-result-unconfirmed': return 'The previous workflow action did not return a confirmed result.';

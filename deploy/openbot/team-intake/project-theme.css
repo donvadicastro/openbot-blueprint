@@ -298,16 +298,42 @@
 
 .bp-details-panel {
   position: fixed;
-  z-index: 50;
-  top: 0;
-  right: 0;
-  bottom: 0;
-  display: flex;
+  inset: 0 0 0 auto;
+  margin: 0;
+  padding: 0;
+  display: none;
   flex-direction: column;
-  width: min(var(--bp-panel-width), 100vw);
+  width: min(var(--bp-panel-width), calc(100vw - 3rem));
+  max-width: none;
+  height: 100dvh;
+  max-height: none;
+  overflow: hidden;
+  border: 0;
   border-left: 1px solid var(--bp-line);
   background: var(--bp-surface);
   color: var(--bp-text);
+  translate: 100% 0;
+  transition: translate 220ms ease, display 220ms allow-discrete, overlay 220ms allow-discrete;
+}
+
+.bp-details-panel[open] {
+  display: flex;
+  translate: 0;
+}
+
+.bp-details-panel::backdrop {
+  background: rgb(0 0 0 / 48%);
+  opacity: 0;
+  transition: opacity 220ms ease, display 220ms allow-discrete, overlay 220ms allow-discrete;
+}
+
+.bp-details-panel[open]::backdrop {
+  opacity: 1;
+}
+
+@starting-style {
+  .bp-details-panel[open] { translate: 100% 0; }
+  .bp-details-panel[open]::backdrop { opacity: 0; }
 }
 
 .bp-details-header {
@@ -369,11 +395,6 @@
     --bp-target: 2.75rem;
   }
 
-  .bp-details-panel {
-    width: 100vw;
-    border-left: 0;
-  }
-
   .bp-chat-header {
     flex-direction: column;
     align-items: stretch;
@@ -389,6 +410,8 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .bp-details-panel,
+  .bp-details-panel::backdrop,
   [data-bp-surface] *,
   [data-bp-surface] *::before,
   [data-bp-surface] *::after {

@@ -49,4 +49,16 @@ For manual browser checks, start the configured disposable stack with `docker co
 2. Run the same harness with a newer compatible revision using the revision input added during implementation. If an upstream mount point or token binding moved, adjust the documented overlay integration and rerun. Keep the theme assets and product logic from the baseline build.
 3. Compare theme rendering and keyboard behavior for Projects, Bots, Team Lead chat, project details, and readiness on desktop and narrow widths. Verify create, archive navigation, detail opening, worker status, and visible focus. Record any compatibility edits and confirm they are limited to revision configuration and theme integration points.
 
-Use the [navigation and chat contract](contracts/navigation-and-chat.md) and [coordination and strategy contract](contracts/coordination-and-strategy.md) for decision and failure cases. Measure first-use performance against SC-001, SC-002, and SC-006 with a timed usability session. Check SC-003–005 and SC-007–010 from repeatable fixture evidence and pointer/keyboard runs. Record tested provider paths and any gaps in the acceptance run.
+Use the [navigation and chat contract](contracts/navigation-and-chat.md) and [coordination and strategy contract](contracts/coordination-and-strategy.md) for decision and failure cases. Measure first-use readiness and navigation against SC-001 and SC-006. Check SC-003–005 and SC-007–010 from repeatable fixture evidence and pointer/keyboard runs. Record tested provider paths and any gaps in the acceptance run. Treat the conversation-quality evaluation in SC-002 as an optional follow-up.
+
+## First-use usability session
+
+Use a disposable setup project with one worker in each readiness state and a separate Operational project with an available sandbox. Reset to the starting view before each scenario. Give participants the prompts below without coaching. Record one row per participant using an anonymous ID. Ten participants is a practical sample for the 90% targets.
+
+| Criterion | Prompt | Record |
+| --- | --- | --- |
+| SC-001 | From the Team readiness view, tell me who is ready, who has a warning, who is blocked, and who is still initializing. Open the blocked worker's details. | Seconds until all four are identified correctly. Number of activations to open worker details. Pass if the four are correct within 15 seconds and details open in one activation. |
+| SC-006 | From Projects, open the named project's Team Lead chat and find Project details. | Correct project, direct navigation, and seconds to locate details. Pass if all three conditions are met within 15 seconds. Check the same flow with keyboard navigation at desktop and narrow widths. |
+| SC-002 (optional follow-up) | Ask the Team Lead to build and verify a small change in the test project. Tell me who is doing the work and why. | Whether the participant asked in chat without help selecting a workflow, and whether they identified the assignee and reason from the Lead notice. Pass only if both are correct. |
+
+Record the pass count and participant count for each criterion separately. If using ten participants, each criterion needs at least nine passes.

@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
+import { IconX } from '@tabler/icons-react';
 import { tryClient } from '@/lib/client';
 import { BusinessProjects, QaProgressView, type WorkDetail } from './business-projects';
 import { workflowStatusMessage } from './workflow-status-message';
@@ -131,21 +132,28 @@ function ProcessTree({ projectId, workItemId, run }: { projectId: string; workIt
 
 function WorkflowStatus({ projectId, workItemId, runId, phase, request, attempt }: { phase: string; request: string; projectId: string; workItemId: string; runId: string; attempt?: AttemptLine }) {
   const status = useRunStatus(projectId, workItemId, runId, true);
+  const phaseLabel = phase === 'implement' ? 'Engineering implementation' : phase.replaceAll('-', ' ').replace(/^./, letter => letter.toUpperCase());
   // Name the attempt by the workflow's real state, not the stored attempt row
   const attemptState = status.data?.state === 'uncertain' ? 'Held' : status.data?.state === 'blocked' ? 'Blocked'
     : status.data?.state === 'waiting' && attempt?.state === 'Running' ? 'Waiting' : attempt?.state;
   const attemptLine = attempt ? <p>Attempt {attempt.retryNumber ?? 1} · {attemptState}</p> : null;
   if (!status.isError && status.data?.state === 'uncertain') return <section aria-label="Blocked workflow" className="border-l-4 border-amber-500 bg-amber-50 px-3 py-2 text-sm text-amber-950 dark:bg-amber-950 dark:text-amber-50">
     <div role="status">
-      <p className="font-semibold">Blocked · {phase === 'implement' ? 'Engineering implementation' : phase}</p>
+      <p className="font-semibold">Blocked · {phaseLabel}</p>
       <p className="line-clamp-2 font-medium" title={request}>{request}</p>
       <p>{workflowStatusMessage(status.data.reasonCode)}</p>
     </div>
     <RecoveryButton projectId={projectId} workItemId={workItemId} runId={runId} />
   </section>;
-  if (status.data?.state === 'blocked') return <div>{attemptLine}<p role="status">The workflow is blocked. Review the work details for available information.</p></div>;
-  if (status.isError) return <div>{attemptLine}<p>Workflow status is unavailable.</p><RecoveryButton projectId={projectId} workItemId={workItemId} runId={runId} /></div>;
-  return <div className="border-b px-3 py-1 text-sm">{attemptLine}<p role="status">{status.data ? `Workflow status · ${status.data.state}` : 'Checking workflow status…'}</p></div>;
+  if (status.data?.state === 'blocked') return <div>{attemptLine}<p role="status">Blocked · {phaseLabel}. Review the work details for available information.</p></div>;
+  if (status.isError) return <div>{attemptLine}<p role="status">Last recorded phase · {phaseLabel}. Live status is unavailable.</p><RecoveryButton projectId={projectId} workItemId={workItemId} runId={runId} /></div>;
+  const label = status.data?.state === 'running' ? 'In progress' : status.data?.state === 'waiting' ? 'Waiting for a decision'
+    : status.data?.state === 'complete' ? 'Finished' : 'Checking status';
+  return <div className="border-b px-3 py-2 text-sm" role="status" aria-label="Current workflow">
+    <p className="font-medium">{label} · {phaseLabel}</p>
+    <p className="line-clamp-2" title={request}>{request}</p>
+    {attemptLine}
+  </div>;
 }
 
 function RecoveryButton({ projectId, workItemId, runId }: { projectId: string; workItemId: string; runId: string }) {
@@ -376,10 +384,11 @@ export function summarizeProjectStatus(data: ReadinessSummaryData | undefined): 
   return { state: 'ok', cue: '✓', label: 'Team ready', setup: false };
 }
 
-/** Chat header: project name, setup/readiness status and a one-action Project details panel that keeps the chat mounted. */
+/** Chat header and modal project details drawer. The chat stays mounted beneath the drawer. */
 export function ProjectChatHeader({ projectId, name }: { projectId: string; name: string }) {
   const [open, setOpen] = useState(false);
   const trigger = useRef<HTMLButtonElement>(null);
+  const drawer = useRef<HTMLDialogElement>(null);
   const heading = useRef<HTMLHeadingElement>(null);
   const panelId = `bp-project-details-${projectId}`;
   const readiness = useQuery({ queryKey: ['business-readiness', projectId], retry: false,
@@ -389,25 +398,44 @@ export function ProjectChatHeader({ projectId, name }: { projectId: string; name
       return await response.json() as ReadinessSummaryData;
     } });
   const status = summarizeProjectStatus(readiness.data);
-  useEffect(() => { if (open) heading.current?.focus(); }, [open]);
+  function show() {
+    if (drawer.current && !drawer.current.open) {
+      drawer.current.showModal();
+      heading.current?.focus({ preventScroll: true });
+    }
+  }
+  useLayoutEffect(() => { if (open) show(); }, [open]);
+
   function close() {
-    setOpen(false);
-    trigger.current?.focus();
+    const element = drawer.current;
+    if (!element?.open) return;
+    element.close();
+    trigger.current?.focus({ preventScroll: true });
+    // Keep the contents mounted until the drawer's exit transition finishes.
+    void Promise.allSettled(element.getAnimations().map(animation => animation.finished)).then(() => {
+      if (!element.open && drawer.current === element) setOpen(false);
+    });
   }
   return <div className="bp-chat-header" data-bp-surface="project-header">
     <span className="bp-chat-title">{name}</span>
     {status && <span className="bp-status" data-state={status.state} role="status"><span aria-hidden="true">{status.cue}</span>{status.label}</span>}
     {readiness.isError && <span className="bp-status" data-state="neutral" role="status">Status unavailable</span>}
-    <button type="button" ref={trigger} className="bp-button" aria-expanded={open} aria-controls={panelId} onClick={() => open ? close() : setOpen(true)}>
+    <button type="button" ref={trigger} className="bp-button" aria-haspopup="dialog" aria-expanded={open} aria-controls={panelId}
+      onClick={() => open ? show() : setOpen(true)}>
       Project details
     </button>
-    {open && createPortal(<aside id={panelId} className="bp-details-panel" data-bp-surface="project-details" aria-label="Project details"
-      onKeyDown={event => { if (event.key === 'Escape') { event.stopPropagation(); close(); } }}>
+    {open && createPortal(<dialog ref={drawer} id={panelId} className="bp-details-panel" data-bp-surface="project-details" aria-labelledby={`${panelId}-title`}
+      onCancel={event => { event.preventDefault(); close(); }}
+      onClick={event => {
+        if (event.target === event.currentTarget && event.clientX < event.currentTarget.getBoundingClientRect().left) close();
+      }}>
       <div className="bp-details-header">
-        <h2 ref={heading} tabIndex={-1}>Project details</h2>
-        <button type="button" className="bp-button" onClick={close}>Close project details</button>
+        <h2 id={`${panelId}-title`} ref={heading} tabIndex={-1}>Project details</h2>
+        <button type="button" className="bp-icon-button" aria-label="Close project details" onClick={close}>
+          <IconX size={18} aria-hidden="true" />
+        </button>
       </div>
       <div className="bp-details-body"><BusinessProjects embedded initialProjectId={projectId} /></div>
-    </aside>, document.body)}
+    </dialog>, document.body)}
   </div>;
 }

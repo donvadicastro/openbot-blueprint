@@ -9,6 +9,8 @@ const workflowStatusReasons = new Map([
   ['A bounded structured action result is required.', 'specialist-result-shape'],
   ['The specialist returned an invalid result.', 'specialist-result-invalid'],
   ['The specialist result has not been confirmed.', 'specialist-result-unconfirmed'],
+  ['The specialist reserved an action or produced output; reconcile it before continuing.', 'specialist-effects-unconfirmed'],
+  ['The QA evidence report was rejected; verification remains open.', 'qa-report-rejected'],
   ['The specialist turn was already started and must be reconciled.', 'specialist-result-unconfirmed'],
   ['The phase result was not confirmed.', 'phase-result-unconfirmed'],
   ['The phase could not be reconciled.', 'phase-reconciliation-unavailable'],

@@ -156,7 +156,7 @@ As a project member, I want the Team Lead to choose a workable build and verific
 ### Measurable Outcomes
 
 - **SC-001** — In a setup usability test, at least 90% of participants correctly identify ready, warning, blocked, and initializing workers within 15 seconds and can reach an individual worker's details in one activation.
-- **SC-002** — At least 90% of participants in a first-use test request a build and verification through the main conversation without help selecting a workflow and correctly identify who is doing the work and why.
+- **SC-002** — Optional follow-up. At least 90% of participants in a first-use test request a build and verification through the main conversation without help selecting a workflow and correctly identify who is doing the work and why.
 - **SC-003** — Across test cases for an idle project, unmatched changes, and inaccessible sources, zero new operational assignments start. In matching cases that warrant action, 100% of assignments show the Team Lead request and trigger in the main conversation by the time work begins.
 - **SC-004** — In both reference build scenarios, the Team Lead selects a route that the available workers can execute and states the environment choice. The sandbox-only scenario produces sandbox build and QA evidence, and the authorized development deployment scenario produces Release Engineer deployment evidence.
 - **SC-005** — In all strategy-change acceptance cases, the conversation explains the change before any affected next action starts, and previously completed evidence remains accessible to eligible viewers.

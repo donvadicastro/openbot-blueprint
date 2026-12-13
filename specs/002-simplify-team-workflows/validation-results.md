@@ -11,7 +11,19 @@
 | Strategy and release recovery (T037) | The release recovery and workflow adapter Compose fixtures passed. The separate Temporal Compose fixture held a strategy without writing an effect, restarted, then released it exactly once. The uncertain-effect run reconciled without repeating the effect. The strategy suite also checks the sandbox and development routes and newly available verification inputs. |
 | Fresh migrations and database restore (T038) | The pinned server typecheck and disposable PostgreSQL suite passed. The suite verified canonical project identity, live notice permissions, feedback recovery, snapshot equality for chat and workflow records, and retention of an unresolved effect after restore. |
 
-The application now uses the server’s `cursor` and message fields for scrollback and exposes authorized Lead notices directly in the chat. The pinned build typechecks the native Lead evaluator and history integration. The browser harness and unit/Compose fixtures verify deterministic behavior. T025 remains open for captured final model input from a live Team Lead turn, including continuation and retry. T040 also needs the timed usability sessions specified in the quickstart. No participant results were collected.
+The application now uses the server’s `cursor` and message fields for scrollback and exposes authorized Lead notices directly in the chat. The pinned build typechecks the native Lead evaluator and history integration. The browser harness and unit/Compose fixtures verify deterministic behavior. T040 remains open for the timed readiness and navigation checks (SC-001 and SC-006). Conversation-quality evaluation (SC-002) is an optional follow-up. No participant results were collected.
+
+## Live Team Lead provider capture
+
+The installed Team Lead history hook was exercised through OpenBot's native agent resolver in an isolated process inside the authorized test instance. The harness used synthetic history and project authorization records, and inspected the outbound JSON from three real requests to the instance's configured local model endpoint. It printed marker presence only. The continuation used OpenBot's approval snapshot and result path. The retry and continuation used the same original user message with distinct run IDs and an advanced fixture clock.
+
+| Path | Result |
+| --- | --- |
+| Normal turn | The provider received the current message, recent authorized history, and the exact 24-hour boundary message. It received no older, restricted, undated, or future history. |
+| Approval continuation | The provider received the same bounded history and the approved tool result. The origin cutoff stayed fixed. |
+| Retry | The provider again received the same bounded history after the fixture clock advanced two hours. The origin cutoff stayed fixed. |
+
+All three requests used explicit input with no provider conversation or previous-response replay. T025 is complete. The remaining participant checks are specified in the [first-use usability session](quickstart.md#first-use-usability-session).
 
 ## Sidebar follow-up
 

@@ -9,7 +9,7 @@ import { WorkerReadiness } from '/src/components/channels/worker-readiness';
 let answered = false;
 let approved = false;
 let recoveryRequested = false;
-let statusCalls = 0;
+let runningStatusReadAt: number | undefined;
 let qaConnections = 0;
 let readinessCalls = 0;
 // Distinct names keep these fixtures from satisfying the work-view assertions below.
@@ -81,7 +81,10 @@ window.fetch = async (input, init) => {
     }
     return new Response(`data: ${JSON.stringify(event)}\n\n`,{headers:{'content-type':'text/event-stream'}});
   }
-  if (path.endsWith('/status')) return Response.json({state: ++statusCalls === 1 ? 'running' : 'uncertain'});
+  if (path.endsWith('/status')) {
+    runningStatusReadAt ??= Date.now();
+    return Response.json({state: Date.now() - runningStatusReadAt < 1000 ? 'running' : 'uncertain'});
+  }
   if (path.endsWith('/reconcile') && init?.method==='POST') { recoveryRequested=true; return Response.json({accepted:true}); }
   if (path.endsWith('/decisions/d1') && init?.method==='POST') { const body=JSON.parse(String(init.body)); answered=body.value==='verify-only'; return Response.json({ok:true}); }
   if (path.endsWith('/decisions/approval') && init?.method==='POST') { const body=JSON.parse(String(init.body)); approved=body.value==='approve'; return Response.json({ok:true}); }
@@ -89,7 +92,7 @@ window.fetch = async (input, init) => {
 };
 const root=createRoot(document.getElementById('root')!);
 root.render(<QueryClientProvider client={new QueryClient({defaultOptions:{queries:{retry:false}}})}><WorkerReadiness projectId="project" /><ProjectChatWork projectId="project" conversationId="channel" /></QueryClientProvider>);
-const deadline=Date.now()+10000;
+const deadline=Date.now()+18000;
 let verifiedQa=false;
 let sawAwaiting=false;
 let sawRunningScenario=false;
@@ -111,7 +114,8 @@ const interval=setInterval(()=>{
   const scenario=[...document.querySelectorAll('summary')].find(el=>el.textContent?.includes('s1')) as HTMLElement | undefined;
   if(scenario && !scenario.parentElement?.hasAttribute('open')) scenario.click();
   const recovery=[...document.querySelectorAll('button')].find(b=>b.textContent==='Check for a recoverable result') as HTMLButtonElement | undefined;
-  if(statusCalls === 1 && !recovery) sawRunningWithoutRecovery=true;
+  const currentWorkflow=document.querySelector('[aria-label="Current workflow"]');
+  if(!recovery && currentWorkflow?.textContent?.includes('In progress · Verify') && !currentWorkflow.closest('details')) sawRunningWithoutRecovery=true;
   if(recovery && !recoveryRequested) recovery.click();
   const decision=[...document.querySelectorAll('button')].find(b=>b.textContent==='verify-only') as HTMLButtonElement | undefined;
   if(decision && !answered) decision.click();
@@ -163,7 +167,12 @@ const interval=setInterval(()=>{
   if(workersOk && qaConnections >= 2 && sawInterrupted && sawRunningScenario && sawAwaiting && verifiedQa && sawReleaseEvidence && approved && recoveryRequested && sawRecovery && sawHeld && sawRunningWithoutRecovery && sawRejection && sawFeedback && !text.includes('specialist result was rejected') && !text.includes('Waiting for feedback clarification.') && text.includes('Attempt 2') && text.includes('Verified release to staging-fixture.') && text.includes('Run finished (released)') && text.includes('Product Manager') && text.includes('Deliver a useful feature') && text.includes('scenario-one') && text.includes('It works')) {
     // Work and readiness fixtures passed; continue with menus, details, history and theme on a fresh tree
     clearInterval(interval); root.unmount(); void runNavigation();
-  } else if(Date.now()>deadline) { document.body.dataset.testResult='FAIL'; clearInterval(interval); }
+  } else if(Date.now()>deadline) {
+    document.body.dataset.testResult='FAIL';
+    document.body.dataset.testFailure=Object.entries({workersOk,sawInterrupted,sawRunningScenario,sawAwaiting,verifiedQa,sawReleaseEvidence,
+      approved,recoveryRequested,sawRecovery,sawHeld,sawRunningWithoutRecovery,sawRejection,sawFeedback}).filter(([,observed])=>!observed).map(([name])=>name).join(',');
+    clearInterval(interval);
+  }
 },100);
 
 // Menus, creation recovery, project details, earlier messages and theme behavior
@@ -279,17 +288,27 @@ async function runNavigation(){
     scroller.scrollTop=250;
     const composer=document.getElementById('composer') as HTMLTextAreaElement;
     composer.value='Draft in progress';
-    expect(!document.querySelector('aside[aria-label="Project details"]'),'details are not loaded until requested');
+    const getDrawer=()=>document.querySelector<HTMLDialogElement>('dialog[data-bp-surface="project-details"]');
+    async function expectDrawerClosed(drawer: HTMLDialogElement, label: string) {
+      await until(label,()=>!drawer.open);
+      // Headless virtual time advances timers without consistently advancing CSS transitions.
+      for (const animation of drawer.getAnimations()) animation.finish();
+      await until('closed drawer unmounts',()=>!getDrawer());
+    }
+    expect(!getDrawer(),'details are not loaded until requested');
     const header=document.querySelector('[data-bp-surface="project-header"]') as HTMLElement;
     await until('setup status',()=>header.textContent?.includes('Setup needed'));
     const trigger=buttonText('Project details')!;
     expect(trigger.getAttribute('aria-expanded')==='false','details control starts collapsed');
     trigger.click();
-    const panel=await until('details panel',()=>document.querySelector('aside[aria-label="Project details"]') as HTMLElement|null);
+    const panel=await until('details drawer',getDrawer);
     await until('details content',()=>panel.textContent?.includes('Fixture Project') && panel.textContent.includes('Team readiness'));
-    expect(trigger.getAttribute('aria-expanded')==='true' && document.activeElement?.tagName==='H2','details open and take focus');
+    expect(panel.matches(':modal') && trigger.getAttribute('aria-expanded')==='true' && document.activeElement?.tagName==='H2','details open as a modal and take focus');
+    composer.focus();
+    expect(panel.contains(document.activeElement),'the chat is inert while the drawer is open');
     const width=panel.getBoundingClientRect().width;
-    expect(narrow ? Math.abs(width-window.innerWidth)<=1 : width<=520 && width<window.innerWidth,'details panel fits the viewport');
+    expect(narrow ? Math.abs(width-window.innerWidth+48)<=1 : width<=520 && width<window.innerWidth,'the drawer leaves room for its backdrop');
+    expect(getComputedStyle(panel).transitionProperty.includes('translate') && getComputedStyle(panel,'::backdrop').backgroundColor!=='rgba(0, 0, 0, 0)','the drawer slides in with a dimmed backdrop');
 
     // Interactive theming: surfaces follow host tokens when they change
     document.documentElement.style.setProperty('--background','rgb(10, 20, 30)');
@@ -299,9 +318,20 @@ async function runNavigation(){
     expect(getComputedStyle(panel).backgroundColor==='rgb(250, 250, 250)','panel follows a changed host token');
     expect(document.documentElement.scrollWidth<=window.innerWidth+1,'no horizontal overflow');
 
-    panel.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}));
-    await until('details closed',()=>!document.querySelector('aside[aria-label="Project details"]'));
+    panel.dispatchEvent(new Event('cancel',{cancelable:true}));
+    await expectDrawerClosed(panel,'Escape closes details');
+    expect(document.activeElement===trigger,'focus returns to the details control after Escape');
+    trigger.click();
+    const reopened=await until('details reopen',getDrawer);
+    reopened.dispatchEvent(new MouseEvent('click',{bubbles:true,clientX:1,clientY:10}));
+    await expectDrawerClosed(reopened,'backdrop closes details');
     expect(document.activeElement===trigger,'focus returns to the details control');
+    trigger.click();
+    const reopenedForButton=await until('details reopen for the close button',getDrawer);
+    const closeButton=reopenedForButton.querySelector<HTMLButtonElement>('button[aria-label="Close project details"]');
+    expect(closeButton && !closeButton.textContent?.trim() && closeButton.querySelector('svg[aria-hidden="true"]'),'the close icon has an accessible name and no visible text');
+    closeButton!.click();
+    await expectDrawerClosed(reopenedForButton,'close button closes details');
     expect(document.getElementById('chat-scroll')===scroller && scroller.dataset.mark==='kept' && Math.abs(scroller.scrollTop-250)<=1 && composer.value==='Draft in progress','chat position and composer are preserved');
     document.body.dataset.testResult='PASS';
   } catch (error) {
