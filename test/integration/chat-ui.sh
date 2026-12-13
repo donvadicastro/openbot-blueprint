@@ -68,6 +68,17 @@ if [ "$built" != "$revision" ]; then
   exit 1
 fi
 
+# Inspect the installed sidebar because the browser fixture renders the project components separately.
+docker run --rm --entrypoint sh "$image" -ec '
+  sidebar=/app/app/src/components/app-sidebar/app-sidebar.tsx
+  if grep -Eq "<Channel(Row|Pagination)|Search conversations|useInfiniteQuery\(channelListQueryOptions" "$sidebar"; then
+    echo "The installed sidebar still contains the native conversation list." >&2
+    exit 1
+  fi
+  grep -q "<ProjectsMenu" "$sidebar"
+  grep -q "<BotsMenu" "$sidebar"
+'
+
 docker run -d --rm --name "$container" -p 127.0.0.1::5174 \
   -v "$root/test/integration/chat-ui/harness.html:/app/app/harness.html:ro" \
   -v "$root/test/integration/chat-ui/harness.tsx:/app/app/harness.tsx:ro" \

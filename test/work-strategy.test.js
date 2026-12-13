@@ -68,6 +68,18 @@ test('sandbox-only work builds and verifies in the sandbox and holds deployment'
   assert.equal(result.entries.find(entry => entry.phase === 'implement').assignmentId, 'a-engineer');
 });
 
+test('a sandbox plan records newly available verification inputs for a successor workflow', () => {
+  const sandbox = { ...feature, phases: feature.phases.filter(phase => phase.id !== 'load-verify') };
+  const before = facts();
+  const after = facts();
+  after.artifacts.set('metrics', { revisionId: 'metrics-1', readable: true, payload: {} });
+  after.artifacts.set('test-environment', { revisionId: 'test-1', readable: true, payload: {} });
+  assert.equal(strategy.checkedSnapshot(business, sandbox, before).artifacts.metrics.readable, false);
+  const updated = strategy.checkedSnapshot(business, sandbox, after);
+  assert.deepEqual(updated.artifacts.metrics, { readable: true, revisionId: 'metrics-1' });
+  assert.deepEqual(updated.artifacts['test-environment'], { readable: true, revisionId: 'test-1' });
+});
+
 test('a development route needs an eligible, configured target and an approver', () => {
   const ok = evaluate('development-target');
   assert.deepEqual(ok.problems, []);

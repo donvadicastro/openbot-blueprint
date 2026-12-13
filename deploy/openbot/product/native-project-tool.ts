@@ -170,8 +170,8 @@ async function withEngineState(module: ProductModule, actor: ProductActor, proje
 }
 
 /** Build native tools only for a verified project turn; each call rechecks access. */
-export async function nativeProjectTools<T, U>(module: ProductModule, actor: ProductActor,
-  run: VerifiedNativeRun, parameters: T, artifactParameters: U, stillAllowed: () => Promise<boolean>, options: { intent?: string } = {}) {
+export async function nativeProjectTools<T, U, M = T>(module: ProductModule, actor: ProductActor,
+  run: VerifiedNativeRun, parameters: T, artifactParameters: U, stillAllowed: () => Promise<boolean>, options: { intent?: string; memoryParameters?: M } = {}) {
   const invoke = async (name: string, args: unknown) => {
     try { if (!await stillAllowed()) return { text: refusal, isError: true }; }
     catch { return { text: refusal, isError: true }; }
@@ -200,7 +200,7 @@ export async function nativeProjectTools<T, U>(module: ProductModule, actor: Pro
   return [
     { name: "project_context", ref: "project/project_context", description: "Read the project state, role and setup inputs visible to this role. An empty artifacts list means no inputs are visible to this role. Operational means required setup and readiness checks passed; do not infer that source is missing from an empty list.", parameters,
       execute: async (args: unknown) => (await invoke("project_context", args))!.text },
-    { name: "project_memory", ref: "project/project_memory", description: memoryDescription, parameters,
+    { name: "project_memory", ref: "project/project_memory", description: memoryDescription, parameters: options.memoryParameters ?? parameters,
       execute: async (args: unknown) => (await invoke("project_memory", args))!.text },
     { name: "project_artifacts", ref: "project/project_artifacts", description: "List the structured project artifacts this role can read.", parameters,
       execute: async (args: unknown) => (await invoke("project_artifacts", args))!.text },

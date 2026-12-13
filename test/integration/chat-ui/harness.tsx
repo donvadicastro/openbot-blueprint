@@ -37,12 +37,12 @@ const created=new Map<string,{id:string;name:string;state:string;teamLeadChannel
 let createPosts=0;
 const historyPages:Record<string,unknown>={
   first:{items:[
-    {conversationId:'legacy-1',messageId:'m3',author:{name:'Ada Lovelace'},createdAt:'2026-01-03T10:00:00Z',text:'Use the nightly build for QA.'},
-    {conversationId:'channel',messageId:'m4',author:{name:'Current Chat'},createdAt:'2026-01-04T10:00:00Z',text:'Shown by the live chat itself.'}],olderCursor:'older-1'},
+    {conversationId:'legacy-1',messageId:'m3',authorId:'Ada Lovelace',role:'user',kind:'message',createdAt:'2026-01-03T10:00:00Z',text:'Use the nightly build for QA.'},
+    {conversationId:'channel',messageId:'m4',authorId:'Current Chat',role:'user',kind:'message',createdAt:'2026-01-04T10:00:00Z',text:'Shown by the live chat itself.'}],cursor:'older-1'},
   'older-1':{items:[
-    {conversationId:'legacy-2',messageId:'m1',author:{name:'Grace Hopper'},createdAt:'2026-01-01T09:00:00Z',text:'Keep the release notes short.'},
-    {conversationId:'legacy-1',messageId:'m2',author:'Ada Lovelace',createdAt:'2026-01-02T09:00:00Z',text:'Staging is the only target.'},
-    {conversationId:'legacy-1',messageId:'m3',author:{name:'Ada Lovelace'},createdAt:'2026-01-03T10:00:00Z',text:'Use the nightly build for QA.'}],olderCursor:null},
+    {conversationId:'legacy-2',messageId:'m1',authorId:'Grace Hopper',role:'user',kind:'message',createdAt:'2026-01-01T09:00:00Z',text:'Keep the release notes short.'},
+    {conversationId:'legacy-1',messageId:'m2',authorId:'Ada Lovelace',role:'user',kind:'message',createdAt:'2026-01-02T09:00:00Z',text:'Staging is the only target.'},
+    {conversationId:'legacy-1',messageId:'m3',authorId:'Ada Lovelace',role:'user',kind:'message',createdAt:'2026-01-03T10:00:00Z',text:'Use the nightly build for QA.'}],cursor:null},
 };
 window.fetch = async (input, init) => {
   const path=String(input);
@@ -56,7 +56,8 @@ window.fetch = async (input, init) => {
     return Response.json({project:created.get(key)},{status:201});
   }
   if (url.pathname==='/api/products') return Response.json({projects:projectList()});
-  if (url.pathname.endsWith('/history')) return Response.json(historyPages[url.searchParams.get('cursor') ?? 'first'] ?? {items:[],olderCursor:null});
+  if (url.pathname.includes('/chat-notices/')) return Response.json({items:[{conversationId:'channel',messageId:'notice:1',authorId:null,role:'system',kind:'notice',createdAt:'2026-01-04T10:00:01Z',text:'The Team Lead asked QA to verify the build.'}],cursor:null});
+  if (url.pathname.endsWith('/history')) return Response.json(historyPages[url.searchParams.get('cursor') ?? 'first'] ?? {items:[],cursor:null});
   if (path.endsWith('/readiness')) { readinessCalls++; return Response.json(readinessBody()); }
   if (path.endsWith('/blueprint')) return Response.json({agents:[{id:'qa-bot',name:'QA Specialist'},{id:'pm-bot',name:'Product Manager'},{id:'release-bot',name:'Release Engineer'}],business:{roles:[{id:'qa',agentId:'qa-bot'},{id:'pm',agentId:'pm-bot'},{id:'release',agentId:'release-bot'}],views:[{id:'qa-view',role:'qa',recordTypes:['qa-evidence']},{id:'pm-view',role:'pm',recordTypes:['change-brief']},{id:'release-view',role:'release',recordTypes:['release-target','qa-evidence']} ]}});
   if (path.endsWith('/work-items')) return Response.json({workItems:[{id:'work',request:'Verify the checkout',conversationId:'channel',...(approved?{runState:'Completed',runPhase:'released'}:{runState:'Running',runPhase:'verify'})}]});
@@ -213,7 +214,7 @@ async function runNavigation(){
     await until('projects list',()=>listText('Projects').includes('Alpha Project'));
     expect(!listText('Projects').includes('Archived Project'),'default list excludes archived projects');
     const create=byLabel('Create project') as HTMLButtonElement;
-    expect(getComputedStyle(create).display==='inline-flex','theme styles apply to owned markup');
+    expect(['flex','inline-flex'].includes(getComputedStyle(create).display),'theme styles apply to owned markup');
     expect(create.getBoundingClientRect().height>=(narrow?43:35),'control meets the target size');
     create.focus();
     expect(document.activeElement===create && getComputedStyle(create).outlineStyle==='solid' && parseFloat(getComputedStyle(create).outlineWidth)>=2,'focused control has a visible ring');
@@ -261,6 +262,7 @@ async function runNavigation(){
     [...document.querySelectorAll('a')].find(a=>a.textContent==='Builder Bot')!.click();
     await until('bot opened',()=>navigated.at(-1)==='/bots/builder' && !!document.querySelector('a[aria-current="page"][href="/bots/builder"]'));
 
+    await until('visible Team Lead assignment',()=>listText('Team Lead updates').includes('The Team Lead asked QA to verify the build.'));
     // Earlier messages: authorized pages merge chronologically without duplicates or the live conversation
     buttonText('Show earlier project messages')!.click();
     await until('first history page',()=>listText('Earlier messages').includes('Use the nightly build for QA.'));

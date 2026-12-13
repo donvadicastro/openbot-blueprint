@@ -44,11 +44,16 @@ wait_worker() {
   done
 }
 wait_worker
+compose exec -T workflow-fixture touch /data/strategy-held
 compose exec -T workflow-worker node /tmp/temporal-client.mjs start
+compose exec -T workflow-fixture test ! -e /data/strategy-held-effects
 compose stop workflow-worker
 compose restart temporal
 compose up -d workflow-worker
 wait_worker
+compose exec -T workflow-fixture rm /data/strategy-held
 compose exec -T workflow-worker node /tmp/temporal-client.mjs resume
 test "$(compose exec -T workflow-fixture cat /data/effects)" = effect
+test "$(compose exec -T workflow-fixture cat /data/strategy-effects)" = effect
+test "$(compose exec -T workflow-fixture cat /data/strategy-held-effects)" = effect
 echo 'Disposable Compose restart and effect reconciliation passed.'

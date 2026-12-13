@@ -1,3 +1,25 @@
+# Simplify Team Workflows validation
+
+## December 12, 2026 rerun
+
+| Check | Result |
+| --- | --- |
+| Locked dependencies and package suites (T001) | Root `npm run check` passed all 214 tests. `npm --prefix deploy/workflow test` passed all seven tests. |
+| Deployed OpenBot build inputs (T002) | Built and typechecked `openbot-blueprint-server:simplify-verification` on revision `ab9855c19848378c90a806426130d86699cc798c`. |
+| Same theme on two revisions (SC-010) | The same Chrome fixtures passed at desktop and narrow widths on `ab9855c19848378c90a806426130d86699cc798c` and descendant `9ff961895603b563f21ad691ab4c41c0179cd65d`. The two runs used the same theme assets and product code. The native creation binding recognizes the existing `/bots?new=true` sheet entry. The suite checks project and bot navigation, archive access, history paging, Lead notices, project details, focus, and readiness. |
+| Monitored changes and restart (T031) | The disposable workflow adapter fixture passed. Idle, unmatched and inaccessible input started no work. A qualifying change produced one visible request after restart and replay. The fixture substitutes the Lead's model decision. Production delivery now invokes an isolated Lead turn with the same governed request and decision paths. |
+| Strategy and release recovery (T037) | The release recovery and workflow adapter Compose fixtures passed. The separate Temporal Compose fixture held a strategy without writing an effect, restarted, then released it exactly once. The uncertain-effect run reconciled without repeating the effect. The strategy suite also checks the sandbox and development routes and newly available verification inputs. |
+| Fresh migrations and database restore (T038) | The pinned server typecheck and disposable PostgreSQL suite passed. The suite verified canonical project identity, live notice permissions, feedback recovery, snapshot equality for chat and workflow records, and retention of an unresolved effect after restore. |
+
+The application now uses the server’s `cursor` and message fields for scrollback and exposes authorized Lead notices directly in the chat. The pinned build typechecks the native Lead evaluator and history integration. The browser harness and unit/Compose fixtures verify deterministic behavior. T025 remains open for captured final model input from a live Team Lead turn, including continuation and retry. T040 also needs the timed usability sessions specified in the quickstart. No participant results were collected.
+
+## Sidebar follow-up
+
+The installed-sidebar regression check failed against the earlier app image because the native conversation list was still present. After the fix, the check and the Chrome interaction suite passed on both OpenBot revisions above. Projects and Bots now sit in the scrollable sidebar. Earlier messages are still reachable within the project chat. The root suite passed all 214 tests again.
+
+<details>
+<summary>Earlier implementation validation notes</summary>
+
 # Validation Results: Phase 3 (See which workers are ready)
 
 Status: partly verified. The readiness walkthrough in [quickstart.md](quickstart.md) ("Bootstrap and readiness") was **not** run, because Docker, a browser and a live OpenBot stack were unavailable in the implementing environment. The manual run is deferred.
@@ -161,3 +183,5 @@ Status key: U = unit-tested (`npm run check`, some also against a scratch Postgr
 3. `bash test/integration/project-initialization.sh` and `bash test/integration/server-typecheck.sh` with `OPENBOT_TEST_IMAGE` (migrations 033 to 037, additive-before-writers, restored-data survival of history, requests, strategy revisions and effects). This is the T038 review.
 4. `npm --prefix deploy/workflow test` with network and local listening.
 5. Timed usability sessions for SC-001, SC-002, SC-006, SC-008 to SC-010, and the manual keyboard pass.
+
+</details>

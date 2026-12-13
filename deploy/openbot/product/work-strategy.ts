@@ -27,6 +27,7 @@ const ACTION_ENVIRONMENT: Record<string, PhaseEnvironment> = {
   implement: "sandbox", verify: "sandbox", "prepare-release": "development-target", deploy: "development-target", "load-verify": "test-environment",
 };
 export const environmentOf = (actionId: string): PhaseEnvironment => ACTION_ENVIRONMENT[actionId] ?? "none";
+const hasTestPhase = (workflow: BusinessWorkflow) => workflow.phases.some(phase => phase.action && environmentOf(phase.action) === "test-environment");
 
 const invalid = (message: string) => new ProductError(422, "invalid_strategy", message);
 const notViable = (message: string) => new ProductError(422, "strategy_not_viable", message);
@@ -251,7 +252,7 @@ export function checkedSnapshot(business: BusinessContract, workflow: BusinessWo
     }
   }
   const usesTarget = actions.some(action => environmentOf(action!.id) === "development-target");
-  const usesLoad = actions.some(action => environmentOf(action!.id) === "test-environment");
+  const usesLoad = hasTestPhase(workflow) || business.workflows.some(hasTestPhase);
   for (const type of usesLoad ? ["metrics", "test-environment"] : []) {
     const artifact = facts.artifacts.get(type);
     artifacts[type] = { readable: artifact?.readable === true, ...(artifact ? { revisionId: artifact.revisionId } : {}) };
@@ -417,8 +418,8 @@ export async function reviewStrategy(tx: ProductQuery, projectId: string, workIt
   const wasLoadReadable = (head.checked.artifacts as Record<string, { readable?: boolean }> | undefined)?.metrics?.readable === true &&
     (head.checked.artifacts as Record<string, { readable?: boolean }>)?.["test-environment"]?.readable === true;
   const loadNow = facts.artifacts.get("metrics")?.readable === true && facts.artifacts.get("test-environment")?.readable === true;
-  const hasLoadPhase = live.some(entry => entry.environment === "test-environment");
-  if (hasLoadPhase && loadNow && !wasLoadReadable && head.verification.metrics !== true && !head.verification.load) reviewNeeded.add("metrics-available");
+  const supportsLoad = hasTestPhase(run.plan.workflow) || business.workflows.some(hasTestPhase);
+  if (supportsLoad && loadNow && !wasLoadReadable && head.verification.metrics !== true && !head.verification.load) reviewNeeded.add("metrics-available");
   const verification: StrategyVerification = { ...head.verification };
   delete verification.reviewNeeded;
   if (reviewNeeded.size) verification.reviewNeeded = [...reviewNeeded].sort();

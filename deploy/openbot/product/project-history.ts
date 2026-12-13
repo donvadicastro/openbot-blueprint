@@ -96,17 +96,22 @@ function candidate(message: NativeHistoryMessage, channelId: string, authorized:
 
 type Batch = { entries: Candidate[]; /** The oldest key this origin returned, set only when its batch was full. */ bound?: HistoryKey };
 
-async function readNotices(tx: ProductQuery, projectId: string, authorized: Set<string>, before: HistoryKey | undefined, snapshot: number, limit: number): Promise<Batch> {
+async function readNotices(tx: ProductQuery, projectId: string, actorId: string, authorized: Set<string>, before: HistoryKey | undefined, snapshot: number, limit: number): Promise<Batch> {
   if (!authorized.size) return { entries: [] };
   const rows = await tx.unsafe<{ noticeKey: string; channelId: string; body: { text?: unknown }; t: string }>(`
     select n.notice_key as "noticeKey",n.channel_id as "channelId",n.body,floor(extract(epoch from n.published_at)*1000)::bigint::text as t
     from bp_chat_notices n
     where n.project_id=$1 and n.state='Published' and n.channel_id in (select jsonb_array_elements_text($2::text::jsonb))
+      and exists (select 1 from bp_lead_requests request
+        join bp_work_items work on (work.project_id,work.id)=(request.project_id,request.work_item_id)
+        join channels origin on origin.id=work.native_channel_id and origin.deleted_at is null
+        join channel_memberships member on member.channel_id=origin.id and member.user_id=$8
+        where (request.project_id,request.id)=(n.project_id,n.request_id))
       and floor(extract(epoch from n.published_at)*1000)::bigint<=$3::bigint
       and ($4::bigint is null or (floor(extract(epoch from n.published_at)*1000)::bigint,n.channel_id collate "C",('notice:'||n.notice_key) collate "C")
         < ($4::bigint,$5::text collate "C",$6::text collate "C"))
     order by floor(extract(epoch from n.published_at)*1000)::bigint desc,n.channel_id collate "C" desc,('notice:'||n.notice_key) collate "C" desc limit $7::integer`,
-  [projectId, JSON.stringify([...authorized]), snapshot, before?.t ?? null, before?.s ?? null, before?.m ?? null, limit]);
+  [projectId, JSON.stringify([...authorized]), snapshot, before?.t ?? null, before?.s ?? null, before?.m ?? null, limit, actorId]);
   const entries = rows.map<Candidate>(row => {
     const t = Number(row.t);
     return { key: { t, s: row.channelId, m: `notice:${row.noticeKey}` }, item: { conversationId: row.channelId, messageId: `notice:${row.noticeKey}`,
@@ -116,23 +121,44 @@ async function readNotices(tx: ProductQuery, projectId: string, authorized: Set<
 }
 
 /** Strategy revision notices are chat items too, read under the same channel authorization as request notices. */
-async function readStrategyNotices(tx: ProductQuery, projectId: string, authorized: Set<string>, before: HistoryKey | undefined, snapshot: number, limit: number): Promise<Batch> {
+async function readStrategyNotices(tx: ProductQuery, projectId: string, actorId: string, authorized: Set<string>, before: HistoryKey | undefined, snapshot: number, limit: number): Promise<Batch> {
   if (!authorized.size) return { entries: [] };
   const rows = await tx.unsafe<{ noticeKey: string; channelId: string; body: { text?: unknown }; t: string }>(`
     select (n.work_item_id||':'||n.revision::text) as "noticeKey",n.channel_id as "channelId",n.body,floor(extract(epoch from n.published_at)*1000)::bigint::text as t
     from bp_strategy_notices n
     where n.project_id=$1 and n.state='Published' and n.channel_id in (select jsonb_array_elements_text($2::text::jsonb))
+      and exists (select 1 from bp_work_items work
+        join channels origin on origin.id=work.native_channel_id and origin.deleted_at is null
+        join channel_memberships member on member.channel_id=origin.id and member.user_id=$8
+        where (work.project_id,work.id)=(n.project_id,n.work_item_id))
       and floor(extract(epoch from n.published_at)*1000)::bigint<=$3::bigint
       and ($4::bigint is null or (floor(extract(epoch from n.published_at)*1000)::bigint,n.channel_id collate "C",('strategy:'||n.work_item_id||':'||n.revision::text) collate "C")
         < ($4::bigint,$5::text collate "C",$6::text collate "C"))
     order by floor(extract(epoch from n.published_at)*1000)::bigint desc,n.channel_id collate "C" desc,('strategy:'||n.work_item_id||':'||n.revision::text) collate "C" desc limit $7::integer`,
-  [projectId, JSON.stringify([...authorized]), snapshot, before?.t ?? null, before?.s ?? null, before?.m ?? null, limit]);
+  [projectId, JSON.stringify([...authorized]), snapshot, before?.t ?? null, before?.s ?? null, before?.m ?? null, limit, actorId]);
   const entries = rows.map<Candidate>(row => {
     const t = Number(row.t);
     return { key: { t, s: row.channelId, m: `strategy:${row.noticeKey}` }, item: { conversationId: row.channelId, messageId: `strategy:${row.noticeKey}`,
       authorId: null, role: "system", kind: "notice", text: typeof row.body?.text === "string" ? row.body.text : "", createdAt: new Date(t).toISOString() } };
   });
   return { entries, ...(rows.length >= limit && entries.length ? { bound: entries[entries.length - 1].key } : {}) };
+}
+
+export async function readConversationNotices(database: { begin<T>(callback: (tx: ProductQuery) => Promise<T>): Promise<T> },
+  actor: ProductActor, projectId: string, channelId: string) {
+  return database.begin(async tx => {
+    await requireProject(tx, actor, projectId, "read");
+    if (!(await authorizedHistorySources(tx, actor, projectId)).has(channelId)) {
+      throw new ProductError(404, "project_not_found", "Project not found.");
+    }
+    const channel = new Set([channelId]), now = Date.now();
+    const batches = await Promise.all([
+      readNotices(tx, projectId, actor.id, channel, undefined, now, 5),
+      readStrategyNotices(tx, projectId, actor.id, channel, undefined, now, 5),
+    ]);
+    return { items: batches.flatMap(batch => batch.entries).sort((a, b) => compareHistoryKeys(a.key, b.key))
+      .slice(0, 5).reverse().map(entry => entry.item), cursor: null };
+  });
 }
 
 async function readOrigin(reader: HistoryReader, actorId: string, channelId: string, authorized: Set<string>, position: HistoryKey | undefined,
@@ -177,8 +203,8 @@ export async function readProjectHistory(database: { begin<T>(callback: (tx: Pro
     for (let round = 0; round < maxRounds && collected.length < pageSize && !exhausted; round++) {
       const batches = await Promise.all([
         ...sources.map(channelId => readOrigin(reader, actor.id, channelId, authorized, position, snapshot, pageSize)),
-        readNotices(tx, projectId, authorized, position, snapshot, pageSize),
-        readStrategyNotices(tx, projectId, authorized, position, snapshot, pageSize),
+        readNotices(tx, projectId, actor.id, authorized, position, snapshot, pageSize),
+        readStrategyNotices(tx, projectId, actor.id, authorized, position, snapshot, pageSize),
       ]);
       // An origin that returned a full batch may hold unseen items older than its last one, so a
       // merged item is final only while it is at least as new as every full batch's oldest item.

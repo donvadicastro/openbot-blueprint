@@ -263,27 +263,30 @@ function DomainValue({ value, depth = 0 }: { value: unknown; depth?: number }) {
 }
 
 /** One history item as rendered. Identity is the original conversation plus its native message ID. */
-export type HistoryItem = { id: string; conversationId: string; messageId: string; author: string; createdAt: string; text: string };
-export type HistoryPage = { items: HistoryItem[]; olderCursor: string | null };
+export type HistoryItem = { id: string; conversationId: string; messageId: string; author: string; createdAt: string | null;
+  kind: 'message' | 'notice'; text: string };
+export type HistoryPage = { items: HistoryItem[]; cursor: string | null };
 
 /**
  * Adapter for the authorized project history endpoint:
  * GET /api/products/:id/history?cursor=<opaque>&limit=<n>
- * -> { items: [{ conversationId, messageId, author: { name } | string, createdAt, text }] (chronological), olderCursor: string | null }
- * Items without an identity, author, time or text are dropped rather than guessed.
+ * The endpoint returns chronological items and a cursor for the next older page.
+ * A stored message remains readable if its timestamp or author ID is unavailable.
  */
 export function normalizeHistoryPage(raw: unknown): HistoryPage {
-  const body = (raw && typeof raw === 'object' ? raw : {}) as { items?: unknown; olderCursor?: unknown };
+  const body = (raw && typeof raw === 'object' ? raw : {}) as { items?: unknown; cursor?: unknown };
   const items: HistoryItem[] = [];
   for (const entry of Array.isArray(body.items) ? body.items : []) {
     const item = (entry && typeof entry === 'object' ? entry : {}) as Record<string, unknown>;
-    const author = typeof item.author === 'string' ? item.author : (item.author as { name?: unknown } | undefined)?.name;
-    if (typeof item.conversationId !== 'string' || typeof item.messageId !== 'string' || typeof author !== 'string'
-      || typeof item.createdAt !== 'string' || Number.isNaN(Date.parse(item.createdAt)) || typeof item.text !== 'string') continue;
+    if (typeof item.conversationId !== 'string' || typeof item.messageId !== 'string' || typeof item.text !== 'string') continue;
+    const kind = item.kind === 'notice' ? 'notice' : 'message';
+    const author = typeof item.authorId === 'string' && item.authorId ? item.authorId : kind === 'notice' ? 'Team Lead'
+      : item.role === 'assistant' ? 'Assistant' : item.role === 'system' ? 'System' : 'Member';
+    const createdAt = typeof item.createdAt === 'string' && Number.isFinite(Date.parse(item.createdAt)) ? item.createdAt : null;
     items.push({ id: `${item.conversationId}:${item.messageId}`, conversationId: item.conversationId, messageId: item.messageId,
-      author, createdAt: item.createdAt, text: item.text });
+      author, createdAt, text: item.text, kind });
   }
-  return { items, olderCursor: typeof body.olderCursor === 'string' && body.olderCursor ? body.olderCursor : null };
+  return { items, cursor: typeof body.cursor === 'string' && body.cursor ? body.cursor : null };
 }
 
 export async function fetchProjectHistory(projectId: string, cursor: string | undefined, signal?: AbortSignal, limit = 30): Promise<HistoryPage> {
@@ -300,16 +303,24 @@ export function ProjectScrollback({ projectId, conversationId }: { projectId: st
   const listId = `bp-scrollback-${projectId}`;
   const list = useRef<HTMLUListElement>(null);
   const anchor = useRef<{ height: number; top: number } | null>(null);
+  const notices = useQuery({ queryKey: ['project-chat-notices', projectId, conversationId], refetchInterval: 3000, retry: false,
+    queryFn: async ({ signal }) => {
+      const response = await tryClient(`/api/products/${encodeURIComponent(projectId)}/chat-notices/${encodeURIComponent(conversationId)}`, { signal });
+      if (!response.ok) throw new Error('Project notices are unavailable.');
+      return normalizeHistoryPage(await response.json()).items;
+    },
+  });
+  const latest = notices.isSuccess ? notices.data : [];
   const history = useInfiniteQuery({
     queryKey: ['project-history', projectId], enabled: open, retry: false,
     initialPageParam: undefined as string | undefined,
     queryFn: ({ pageParam, signal }) => fetchProjectHistory(projectId, pageParam, signal),
-    getNextPageParam: page => page.olderCursor ?? undefined,
+    getNextPageParam: page => page.cursor ?? undefined,
   });
   // Pages arrive newest first; each page is chronological. The current conversation is already shown by the chat itself.
-  const seen = new Set<string>();
+  const seen = new Set(latest.map(item => item.id));
   const items = [...(history.data?.pages ?? [])].reverse().flatMap(page => page.items).filter(item => {
-    if (item.conversationId === conversationId || seen.has(item.id)) return false;
+    if ((item.conversationId === conversationId && item.kind === 'message') || seen.has(item.id)) return false;
     seen.add(item.id);
     return true;
   });
@@ -329,6 +340,9 @@ export function ProjectScrollback({ projectId, conversationId }: { projectId: st
     void history.fetchNextPage();
   }
   return <section className="bp-scrollback" data-bp-surface="scrollback" aria-label="Earlier project messages">
+    {latest.length > 0 && <ul className="bp-scrollback-list" aria-label="Team Lead updates" aria-live="polite">
+      {latest.map(item => <li key={item.id} className="bp-scrollback-item"><p className="bp-scrollback-text">{item.text}</p></li>)}
+    </ul>}
     <button type="button" className="bp-button" aria-expanded={open} aria-controls={listId} onClick={() => setOpen(value => !value)}>
       {open ? 'Hide earlier project messages' : 'Show earlier project messages'}
     </button>
@@ -340,7 +354,7 @@ export function ProjectScrollback({ projectId, conversationId }: { projectId: st
         {history.isFetchingNextPage ? 'Loading…' : 'Load older messages'}</button>}
       {history.isSuccess && !items.length && !history.hasNextPage && <p role="status">No earlier project messages.</p>}
       {items.length > 0 && <ul ref={list} className="bp-scrollback-list" aria-label="Earlier messages" tabIndex={0}>{items.map(item => <li key={item.id} className="bp-scrollback-item">
-        <div className="bp-scrollback-meta"><strong>{item.author}</strong><time dateTime={item.createdAt}>{new Date(item.createdAt).toLocaleString()}</time></div>
+        <div className="bp-scrollback-meta"><strong>{item.author}</strong>{item.createdAt && <time dateTime={item.createdAt}>{new Date(item.createdAt).toLocaleString()}</time>}</div>
         <p className="bp-scrollback-text">{item.text}</p>
       </li>)}</ul>}
     </div>}

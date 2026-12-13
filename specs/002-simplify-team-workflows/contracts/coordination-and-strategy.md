@@ -7,6 +7,8 @@
 3. Match only active declarations and currently authorized scope. Record a durable qualifying receipt and evaluation intent. Invoke only the verified project Team Lead under the configured principal's current access. An unregistered, unmatched, inaccessible, or archived event must not create a request. Replays can re-evaluate a held receipt with a current authority check but cannot duplicate a completed request.
 4. Lead decision output is **dismiss**, **hold** with reason, or **request** with project/work item, intended outcome, assignee/action, reason, trigger and evidence references. Validate against project rules before accepting output. Internal notices, bot replies, and assignment projections are excluded as input by default. A declared, permitted specialist result may inform the Lead without granting it dispatch authority.
 
+Project managers update an assignment’s declarations with `PUT /api/products/:id/interests/:assignmentId` using the current version and replacement items. An authenticated observer with project management, work, and artifact read access can post a single file, metric, or queue observation to `POST /api/products/:id/monitor-observations`. Observers use stable provider IDs and omit external payloads. The scheduler offers qualifying changes to the verified Team Lead and dispatch uses the existing admission checks.
+
 ## Assignment admission
 
 - User-requested and event-driven work enter the same validated Lead path. Verify the authorized triggering action, project and channel membership, pinned Lead identity, current role/action eligibility, applicable strategy revision, readiness, workflow state and approvals. A status question can receive a reply without an execution request.

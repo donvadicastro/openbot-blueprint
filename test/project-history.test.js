@@ -14,7 +14,7 @@ execFileSync(resolve('node_modules/.bin/tsc'), [
   resolve('deploy/openbot/product/project-history.ts'),
 ], { stdio: 'pipe' });
 await writeFile(join(directory, 'package.json'), '{"type":"module"}');
-const { readProjectHistory, messageVisibleTo, messageTime, compareHistoryKeys } = await import(pathToFileURL(join(directory, 'project-history.js')).href);
+const { readProjectHistory, readConversationNotices, messageVisibleTo, messageTime, compareHistoryKeys } = await import(pathToFileURL(join(directory, 'project-history.js')).href);
 test.after(() => rm(directory, { recursive: true, force: true }));
 
 const base = Date.parse('2026-12-01T00:00:00Z');
@@ -177,6 +177,10 @@ test('published notices are chat items only from authorized channels', async () 
   assert.equal(items[1].kind, 'notice'); assert.equal(items[1].role, 'system'); assert.equal(items[1].authorId, null);
   assert.ok(!JSON.stringify(items).includes('Hidden'));
   assert.ok(database.state.queries.some(sql => sql.includes('n.state=\'Published\'')));
+  assert.deepEqual((await readConversationNotices(database, actor, 'project', 'canonical')).items, [items[1]]);
+  await assert.rejects(readConversationNotices(database, actor, 'project', 'legacy'), error => error.code === 'project_not_found');
+  database.state.sources.delete('canonical');
+  await assert.rejects(readConversationNotices(database, actor, 'project', 'canonical'), error => error.code === 'project_not_found');
 });
 
 test('invalid requests and cursors fail closed', async () => {

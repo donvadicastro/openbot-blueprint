@@ -901,8 +901,9 @@ const planned = await callNativeWorkflowTool(serviceModule, actor, planningCall)
 const plannedAgain = await callNativeWorkflowTool(serviceModule, actor, planningCall);
 const planReply = planned?.text ? JSON.parse(planned.text) : null;
 const replayedPlanReply = plannedAgain?.text ? JSON.parse(plannedAgain.text) : null;
-if (planned?.isError || planReply?.execution !== 'pending' || planReply?.message !== 'The plan is saved but has not started.' ||
-    planReply?.runId !== replayedPlanReply?.runId || replayedPlanReply?.message !== 'The plan is saved but has not started.') {
+if (planned?.isError || plannedAgain?.isError || planReply?.status !== 'saved' || planReply?.execution !== 'pending' ||
+    !['visible', 'pending'].includes(planReply?.notice) || !planReply?.runId ||
+    planReply.runId !== replayedPlanReply?.runId || replayedPlanReply?.execution !== 'pending') {
   throw Error('Team Lead plan status was ambiguous or its saved-plan response was not idempotent');
 }
 if (process.env.LIVE_WORKFLOW_MODEL && process.env.LIVE_TEMP_PLAN) {
@@ -1179,15 +1180,6 @@ const otherRoutes = createProductRoutes(serviceModule, async (context: any, next
 if ((await otherRoutes.request(`/${serviceProject.id}/work-items/${firstSelection.itemId}`)).status !== 404 || (await routes.request(`/${anotherService.id}/work-items/${firstSelection.itemId}`)).status !== 404) throw Error('work progress leaked outside its project or conversation');
 const apiFeedback = await routes.request(`/${serviceProject.id}/assignments/${serviceAssignment.id}/feedback`, { method: 'POST', headers: { 'content-type': 'application/json', 'idempotency-key': 'feedback-api' }, body: JSON.stringify({ guidance: 'Keep reports concise.', source }) });
 if (apiFeedback.status !== 200 || !(await apiFeedback.json() as any).memory?.id) throw Error('feedback route failed');
-const archived = await routes.request(`/${serviceProject.id}/archive`, { method: 'POST' });
-if (archived.status !== 200) throw Error('archive route failed');
-await archiveProject(serviceModule, actor, serviceProject.id);
-const [retained] = await database.unsafe<{ count: number }>('select count(*)::int as count from bp_work_items where project_id=$1', [serviceProject.id]);
-if (retained.count !== 5 + (process.env.LIVE_WORKFLOW_MODEL && !process.env.LIVE_SKIP_PHASE ? 1 : 0) + (process.env.LIVE_WORKFLOW_MODEL && !process.env.LIVE_SKIP_LEAD ? 1 : 0)) throw Error('archive did not preserve work history');
-let archivedWorkRejected = false;
-try { await saveWorkflowSelection(serviceModule, actor, serviceProject.id, selection, 'after-archive', schema); }
-catch (error: any) { archivedWorkRejected = error.code === 'project_archived'; }
-if (!archivedWorkRejected) throw Error('archived project accepted new work');
 const installation = await store.ensureInstallation(actor, { environmentId: "test", blueprintKey: "swe", composeProject: "test", appUrl: "http://localhost" });
 const role = { id: "qa", agentId: "qa-bot", startupChecks: [{ id: "check", kind: "role-ready" }, { id: "workspace", kind: "workspace-ready" }] };
 const business = { teamLeadRole: "qa", roles: [role], artifactTypes: [{ id: "source-code", description: "source code", schema: { type: "object", properties: { path: { type: "string", minLength: 1 }, revision: { type: "string" } }, required: ["path"], additionalProperties: false } }, { id: "service-context", description: "service context", schema: { type: "object", properties: { status: { type: "string" } }, required: ["status"], additionalProperties: false } }], initialization: { requiredArtifacts: ["source-code"], workspace: { kind: "vm" } } };
@@ -2260,6 +2252,14 @@ const gateReplay = await saveWorkflowSelection(serviceModule, actor, serviceProj
 if (gateSaved.status !== 'saved' || gateReplay.runId !== gateSaved.runId) throw Error('A signed Team Lead selection was not saved idempotently');
 const [gateNotices] = await database.unsafe<{ total: number; published: number }>("select count(*)::int as total,count(*) filter (where state='Published')::int as published from bp_chat_notices where project_id=$1 and request_id=$2", [serviceProject.id, gateSaved.requestId]);
 if (gateNotices.total !== 1 || gateNotices.published !== 1) throw Error('The Team Lead request did not leave exactly one published notice');
+const gateNoticeResponse = await routes.request(`/${serviceProject.id}/chat-notices/${selection.channelId}`);
+const gateNoticePage = await gateNoticeResponse.json() as { items?: { text: string }[] };
+if (gateNoticeResponse.status !== 200 || !gateNoticePage.items?.some(item => item.text.includes(gateInput.request))) {
+  throw Error('The published request was missing from the live chat notices');
+}
+if ((await otherRoutes.request(`/${serviceProject.id}/chat-notices/${selection.channelId}`)).status !== 404) {
+  throw Error('Live chat notices leaked to a viewer outside the source conversation');
+}
 let publishedNoticeChanged = false;
 try { await database.unsafe("update bp_chat_notices set body='{}'::jsonb where project_id=$1 and request_id=$2", [serviceProject.id, gateSaved.requestId]); } catch { publishedNoticeChanged = true; }
 if (!publishedNoticeChanged) throw Error('A published request notice could be rewritten');
@@ -2283,6 +2283,16 @@ let staleGuidanceRejected = false;
 try { await recordGuidance(serviceModule, actor, serviceProject.id, serviceAssignment.id, { guidance: 'Answer tersely.', source: { conversationId: selection.channelId, messageId: 'dedupe-2' }, entryId: dedupeBase.id, expectedRevision: 1 }, 'dedupe-stale'); }
 catch (error: any) { staleGuidanceRejected = error.code === 'guidance_conflict'; }
 if (!staleGuidanceRejected) throw Error('A stale guidance revision overwrote the current one');
+
+const archived = await routes.request(`/${serviceProject.id}/archive`, { method: 'POST' });
+if (archived.status !== 200) throw Error('archive route failed');
+await archiveProject(serviceModule, actor, serviceProject.id);
+const [retained] = await database.unsafe<{ count: number }>('select count(*)::int as count from bp_work_items where project_id=$1', [serviceProject.id]);
+if (retained.count !== 6 + (process.env.LIVE_WORKFLOW_MODEL && !process.env.LIVE_SKIP_PHASE ? 1 : 0) + (process.env.LIVE_WORKFLOW_MODEL && !process.env.LIVE_SKIP_LEAD ? 1 : 0)) throw Error('archive did not preserve work history');
+let archivedWorkRejected = false;
+try { await saveWorkflowSelection(serviceModule, actor, serviceProject.id, selection, 'after-archive', schema); }
+catch (error: any) { archivedWorkRejected = error.code === 'project_archived'; }
+if (!archivedWorkRejected) throw Error('archived project accepted new work');
 
 console.log("Verified PostgreSQL project identity, concurrent source import, and readiness state.");
 server.stop();

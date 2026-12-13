@@ -4,6 +4,7 @@
 
 | Entry | Contract |
 | --- | --- |
+| Sidebar | Projects and Bots provide direct navigation in the scrollable sidebar. Remove the native conversation list, its search and pagination, and its separate list query. Keep authorized message history inside the project chat. |
 | Projects header | Keep Projects in the app sidebar. **+ Create project** opens a compact name-only flow for eligible members. **Show archived projects** switches to a labeled archive-only list with a visible return action. Both controls have accessible names, visible focus, and hints on hover and focus. Start in the non-archived view. |
 | Project list | Reuse authenticated `GET /api/products` and its project ID, name, state and authorized Team Lead channel information. For the new UI use a permission-filtered non-archived or archived result, either from the authorized list or an explicit state filter with identical access semantics. Show distinct loading, error, empty, and selected states. Opening a project navigates to its canonical Team Lead chat. |
 | Project creation | Reuse `POST /api/products` with a project name and the existing idempotency mechanism. Preserve input on error. Cancel before submission creates nothing. On success navigate to the authorized canonical Team Lead chat and make setup accessible from chat and Project details. Existing bootstrapping and checks begin when their existing prerequisites are met. |
@@ -18,14 +19,16 @@ Own the theme tokens and scoped CSS in the overlay. Apply them to blueprint-owne
 
 All OpenBot-specific bindings live in the top block of `deploy/openbot/team-intake/install.ts` (`THEME_ASSETS`, `THEME_MOUNT`, `THEME_HOST_TOKENS`, `nativeCreateBotHref`). `verifyThemeBindings()` runs first in the app stage and fails the image build with every missing binding named.
 
+`removeNativeConversationList()` updates the same sidebar integration. It removes the native roster and puts the primary menus in the scrollable content area. The browser harness checks these bindings in both candidate app images before it runs the interaction fixtures.
+
 | Binding | Where | Used for | If it moves |
 | --- | --- | --- | --- |
 | Assets | `deploy/openbot/server.Dockerfile` copies `project-theme.css` and `project-navigation.tsx` into `app/src/components/channels/` | Blueprint-owned styles and menu components | Build fails: "Overlay asset ... was not copied". |
 | Theme mount | `import "@/components/channels/project-theme.css"` added beside the `currentUserQueryOptions` import in `app/src/components/app-sidebar/app-sidebar.tsx` | Loads the theme on every authenticated page (the sidebar is always mounted) | Build fails: "Theme mount point not found". Update `THEME_MOUNT`. |
-| Sidebar insertion | `<SidebarMenu className="gap-px">` and the per-item `.map(...)` in the same file | `ProjectsMenu` first; `BotsMenu` replaces the Bots item | The generic `edit()` match error names the missing text. |
+| Sidebar insertion | The primary menu under `<SidebarContent>` and its per-item `.map(...)` | `ProjectsMenu` first, with `BotsMenu` in the Bots position | The overlay identifies the missing sidebar binding. |
 | Chat header and history | Header slots and chat bodies in `channel/$channelId.tsx` and `group/$channelId.tsx` | `ProjectChatHeader`, `ProjectScrollback`, `ProjectChatWork` | The generic `edit()` match error names the missing text. |
 | Bots landing | `bots.index.tsx` renders a short note instead of `BotRoster`; the native creation control and deep links stay | `/bots` and native creation links land without an all-bots roster | Update the `<BotRoster />` edit. |
-| Create bot target | The first literal `navigate({ to: "/bots/<name>" })` in `bots.index.tsx`, else `/bots` | Target of the sidebar **+ Create bot** link | Falls back to `/bots` with a build warning. |
+| Create bot target | The native creation route or the `NewBotSheet` entry at `/bots?new=true` in `bots.index.tsx` | Target of the sidebar **+ Create bot** link | Build fails with a diagnostic naming the native binding. |
 
 | Blueprint token | Host token | Fallback |
 | --- | --- | --- |
@@ -39,7 +42,7 @@ All OpenBot-specific bindings live in the top block of `deploy/openbot/team-inta
 
 Owned markup is addressed only through `[data-bp-surface="<name>"]` and `bp-` classes. Surfaces: `projects-menu`, `bots-menu`, `create-project`, `project-header`, `project-details`, `scrollback`. Status colors, typography, spacing, focus, hint and narrow-layout (`max-width: 40rem`) rules are defined once in `project-theme.css`. A host that stores `--background` or `--foreground` as raw HSL components fails the build; wrap the mapping in the matching color function in `project-theme.css`.
 
-History endpoint assumed by `ProjectScrollback`: `GET /api/products/:id/history?cursor=<opaque>&limit=<n>` returning `{ items: [{ conversationId, messageId, author: { name } | string, createdAt, text }], olderCursor: string | null }` with items chronological within a page and pages walking back in time. Items from the open conversation are not repeated; the native chat shows them.
+The `ProjectScrollback` endpoint is `GET /api/products/:id/history?cursor=<opaque>&limit=<n>`. It returns `{ items: [{ conversationId, messageId, authorId, role, kind, createdAt, text }], cursor }` with items chronological within a page and pages walking back in time. The native chat displays its own messages. The project chat polls `GET /api/products/:id/chat-notices/:channelId` for the latest authorized Lead requests and strategy notices, so members can see them without opening scrollback.
 
 ## Project chat and details
 

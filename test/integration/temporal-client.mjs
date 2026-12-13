@@ -18,7 +18,7 @@ async function waitFor(run, state) {
   throw new Error(`Run ${run.runId} did not reach ${state}.`);
 }
 const waiting = input('wait-run'), uncertain = input('effect-run');
-// Strategy cases: a run that executes once, and an effect that began and lost its reply.
+// Strategy cases: a held run that later executes once, and an effect that lost its reply.
 const strategyHeld = input('strategy-held-run'), strategyEffect = input('strategy-effect-run');
 if (process.argv[2] === 'start') {
   await post('/start', { run: waiting });
@@ -27,13 +27,16 @@ if (process.argv[2] === 'start') {
   await post('/start', { run: strategyEffect });
   await waitFor(waiting, 'waiting');
   await waitFor(uncertain, 'uncertain');
+  await waitFor(strategyHeld, 'uncertain');
   await waitFor(strategyEffect, 'uncertain');
 } else if (process.argv[2] === 'resume') {
   await waitFor(waiting, 'waiting');
   await waitFor(uncertain, 'uncertain');
+  await waitFor(strategyHeld, 'uncertain');
   await waitFor(strategyEffect, 'uncertain');
   await post('/decision', { run: waiting, decisionId: 'decision-1', value: 'yes' });
   await post('/reconcile', { run: uncertain });
+  await post('/reconcile', { run: strategyHeld });
   await post('/reconcile', { run: strategyEffect });
   const first = await waitFor(waiting, 'complete');
   const second = await waitFor(uncertain, 'complete');
