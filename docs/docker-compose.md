@@ -93,6 +93,26 @@ docker compose logs blueprint-init
 
 Open [http://localhost:3010](http://localhost:3010) when `server` is healthy. The application and API are served from the same origin. Select the software-development channel and start with the Team Lead.
 
+### Navigation, project setup and readiness
+
+The sidebar has two menus. **Projects** lists your active projects and has a header **+** to create one. Use the archive toggle to list archived projects and the same control to return. Archived projects stay readable (chat and details) but accept no new work. **Bots** lists the bots you may use and opens each directly. A user who may create bots sees **+ Create bot**, which opens the native creation flow. The former Bots index no longer lists every bot.
+
+To set up a project, create it from **Projects → +**. Its chat opens with the Team Lead, who asks only for what the blueprint requires (for the SWE blueprint, the project source folder) and points you to **Project artifacts**. Optional inputs such as documentation or environments never block the project. The project stays Initializing until every required artifact and readiness check passes.
+
+Open **Project details** (one click, chat position is kept) to see readiness. Each configured worker appears once as pending, Ready, Ready with a warning, or Blocked, with an icon and label in addition to color. Details are collapsed by default and update while checks run. A shared blocker, such as an unready workspace, is shown separately and holds operational work. Work starts only after the Team Lead has posted a visible notice for the request in the project chat.
+
+### Theme compatibility suite and revision override
+
+`bash test/integration/chat-ui.sh` builds the chat app against the OpenBot revision pinned in [upstream.json](../deploy/openbot/upstream.json) and runs the browser fixtures (needs Docker and Chrome or Chromium; set `CHROME_BIN` when needed). To check a newer candidate, pass a full 40-character lowercase commit and compare the two runs:
+
+```sh
+bash test/integration/chat-ui.sh --revision <40-character OpenBot commit>
+# or
+OPENBOT_REVISION=<40-character OpenBot commit> bash test/integration/chat-ui.sh
+```
+
+The suite prints `OpenBot revision under test` and `Chat UI suite passed on OpenBot revision <sha>`; record that SHA. If a mount point or token binding moved, adjust only the revision configuration and the theme bindings in `deploy/openbot/team-intake/install.ts`, then rerun.
+
 ## Project VM provider (in development)
 
 The new business-project initialization uses a host-side Lima provider in addition to Compose. Project commands run as an unprivileged guest user in a private network namespace with loopback only; outbound network access is denied by default. Readiness and workspace actions remain blocked unless the provider verifies that isolation. The existing project interface remains available for blueprints without a business definition.

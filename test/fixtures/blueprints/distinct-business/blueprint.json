@@ -267,7 +267,11 @@
         "responsibility": "Clarify service requests.",
         "actions": [],
         "startupChecks": [],
-        "viewId": "service-view"
+        "viewId": "service-view",
+        "interests": {
+          "version": 1,
+          "items": []
+        }
       },
       {
         "id": "coordinator",
@@ -277,7 +281,11 @@
           "clarify"
         ],
         "startupChecks": [],
-        "viewId": "coordinator-view"
+        "viewId": "coordinator-view",
+        "interests": {
+          "version": 1,
+          "items": []
+        }
       }
     ],
     "artifactTypes": [

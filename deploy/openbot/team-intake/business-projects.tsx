@@ -6,6 +6,7 @@ import { SidebarToggleBar } from "@/components/layout/sidebar-toggle";
 import { tryClient } from "@/lib/client";
 import { ProjectFolderPicker } from "./project-folder-picker";
 import { workflowStatusMessage } from "./workflow-status-message";
+import { WorkerReadiness } from "./worker-readiness";
 
 type Project = { id: string; name: string; state: string; blueprintVersion: string; permissions?: string[] };
 type Report = { assignmentId: string; roleKey: string; status: string; checkedAt?: string | null; evidence?: { reason?: string; checks?: { id: string; passed: boolean; evidence: string }[] } };
@@ -26,14 +27,14 @@ async function responseError(response: Response, fallback: string) {
   return body?.error || fallback;
 }
 
-export function BusinessProjects({ onShowLegacy, onAllProjects, initialProjectId }: { onShowLegacy?: () => void; onAllProjects?: () => void; initialProjectId?: string }) {
-  const labels: Record<string, string> = {
-    "team-lead": "Team Lead", pm: "Product Manager", engineer: "Software Engineer",
-    qa: "QA", release: "Release Engineer",
-  };
+/**
+ * Project details. With `embedded`, renders only the details of `initialProjectId` so the chat can show
+ * them beside the conversation. Otherwise it is the /projects landing, whose project list and
+ * creation live in the Projects menu.
+ */
+export function BusinessProjects({ onShowLegacy, onAllProjects, initialProjectId, embedded = false }: { onShowLegacy?: () => void; onAllProjects?: () => void; initialProjectId?: string; embedded?: boolean }) {
   const cache = useQueryClient();
   const [selected, setSelected] = useState(initialProjectId ?? "");
-  const [name, setName] = useState("");
   const [folder, setFolder] = useState("");
   const [references, setReferences] = useState<Record<string, string>>({});
   const [singleValues, setSingleValues] = useState<Record<string, string>>({});
@@ -42,18 +43,9 @@ export function BusinessProjects({ onShowLegacy, onAllProjects, initialProjectId
   const [error, setError] = useState("");
   const [pending, setPending] = useState(false);
   const [confirmArchive, setConfirmArchive] = useState(false);
-  // Keep the same key after a failed submission so retry cannot create another project.
-  const [creationKey, setCreationKey] = useState(() => crypto.randomUUID());
-  const blueprint = useQuery({
-    queryKey: ["business-blueprint-details"],
-    queryFn: async ({ signal }): Promise<Blueprint> => {
-      const response = await tryClient("/api/products/blueprint", { signal });
-      if (!response.ok) throw new Error(await responseError(response, "Could not load the blueprint."));
-      return await response.json() as Blueprint;
-    },
-  });
   const projects = useQuery({
     queryKey: ["business-projects"],
+    enabled: !embedded,
     queryFn: async ({ signal }): Promise<{ projects: Project[]; legacyPending?: number }> => {
       const response = await tryClient("/api/products", { signal });
       if (!response.ok) throw new Error(await responseError(response, "Could not load projects."));
@@ -94,29 +86,6 @@ export function BusinessProjects({ onShowLegacy, onAllProjects, initialProjectId
     setError("");
     setNotice("");
     setConfirmArchive(false);
-  }
-  async function create(event: FormEvent) {
-    event.preventDefault();
-    if (pending || !name.trim()) return;
-    setPending(true);
-    setError("");
-    try {
-      const response = await fetch("/api/products", {
-        method: "POST", credentials: "include",
-        headers: { "content-type": "application/json", "idempotency-key": creationKey },
-        body: JSON.stringify({ name: name.trim() }),
-      });
-      if (!response.ok) throw new Error(await responseError(response, "Could not create the project."));
-      const body = await response.json() as { project: Project };
-      openProject(body.project.id);
-      setName("");
-      setCreationKey(crypto.randomUUID());
-      await refreshData(body.project.id);
-    } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "Could not create the project.");
-    } finally {
-      setPending(false);
-    }
   }
   async function initialize(event: FormEvent) {
     event.preventDefault();
@@ -197,32 +166,15 @@ export function BusinessProjects({ onShowLegacy, onAllProjects, initialProjectId
     } finally { setPending(false); }
   }
 
-  return <div className="min-h-0 flex-1 overflow-y-auto">
-    <SidebarToggleBar />
-    <main className="mx-auto max-w-3xl space-y-6 px-6 py-8">
-      <h1 className="text-2xl font-semibold">Projects</h1>
-      {onShowLegacy && <Button type="button" variant="outline" onClick={onShowLegacy}>View previous projects</Button>}
-      {!selected && <form className="space-y-3 rounded-lg border p-4" onSubmit={event => void create(event)}>
-        <label className="block text-sm font-medium" htmlFor="business-project-name">Project name</label>
-        <input id="business-project-name" className="w-full rounded-md border bg-background px-3 py-2" value={name}
-          onChange={event => {
-            setName(event.target.value);
-            // A changed payload must use a new idempotency key.
-            setCreationKey(crypto.randomUUID());
-          }} />
-        {blueprint.data && <p className="text-sm text-muted-foreground">Blueprint {blueprint.data.id} · version {blueprint.data.version}</p>}
-        <Button type="submit" disabled={!name.trim() || pending}>{pending ? "Creating…" : "Create project"}</Button>
-      </form>}
-      {(projects.isPending || blueprint.isPending) && <p role="status">Loading projects…</p>}
-      {projects.isError && <p role="alert">{projects.error.message}</p>}
-      {!!projects.data?.legacyPending && <p role="status" className="text-sm">Some previous projects could not be migrated automatically. Open previous projects to access their conversations.</p>}
-      {blueprint.isError && <p role="alert">{blueprint.error.message}</p>}
-      {!selected && <ul className="divide-y rounded-lg border">{projects.data?.projects.map(project =>
-        <li key={project.id}><button type="button" className="w-full px-4 py-3 text-left hover:bg-muted" onClick={() => openProject(project.id)}>
-          <span className="font-medium">{project.name}</span> <span className="text-sm text-muted-foreground">{project.state}</span>
-        </button></li>)}</ul>}
+  const content = <>
+      {!embedded && <h1 className="text-2xl font-semibold">Projects</h1>}
+      {!embedded && onShowLegacy && <Button type="button" variant="outline" onClick={onShowLegacy}>View previous projects</Button>}
+      {!embedded && !selected && <p className="text-sm text-muted-foreground">Choose a project from the Projects menu to open its Team Lead conversation. Use Create project there to start a new one.</p>}
+      {!embedded && projects.isPending && <p role="status">Loading projects…</p>}
+      {!embedded && projects.isError && <p role="alert">{projects.error.message}</p>}
+      {!embedded && !!projects.data?.legacyPending && <p role="status" className="text-sm">Some previous projects could not be migrated automatically. Open previous projects to access their conversations.</p>}
       {selected && <section className="space-y-4">
-        <Button type="button" variant="outline" onClick={() => { openProject(""); onAllProjects?.(); }}>All projects</Button>
+        {!embedded && <Button type="button" variant="outline" onClick={() => { openProject(""); onAllProjects?.(); }}>All projects</Button>}
         {readiness.isPending && <p role="status">Loading readiness…</p>}
         {readiness.isError && <p role="alert">{readiness.error.message}</p>}
         {projectBlueprint.isError && <p role="alert">{projectBlueprint.error.message}</p>}
@@ -235,9 +187,9 @@ export function BusinessProjects({ onShowLegacy, onAllProjects, initialProjectId
               <Button type="button" variant="outline" disabled={pending} onClick={() => setConfirmArchive(false)}>Cancel</Button></div>
               : <Button type="button" variant="outline" disabled={pending} onClick={() => setConfirmArchive(true)}>Archive project</Button>)}
           <p className="text-sm text-muted-foreground">The Team Lead is your point of contact. Add the required project artifacts below, then check that each specialist is ready before starting work.</p>
-          {readiness.data.teamLeadChannelId && <Link className="block underline" to="/channel/$channelId"
+          {!embedded && readiness.data.teamLeadChannelId && <Link className="block underline" to="/channel/$channelId"
             params={{ channelId: readiness.data.teamLeadChannelId }}>Open Team Lead conversation</Link>}
-          <ProjectWork key={selected} projectId={selected} canAnswer={readiness.data.project.state === 'Operational' && !!readiness.data.project.permissions?.includes('work')} />
+          <ProjectWork key={selected} embedded={embedded} projectId={selected} canAnswer={readiness.data.project.state === 'Operational' && !!readiness.data.project.permissions?.includes('work')} />
           {readiness.data.missingArtifacts.length > 0 && <p role="status">
             Required artifacts still needed: {readiness.data.missingArtifacts.map(id => projectBlueprint.data?.business.artifactTypes.find(item => item.id === id)?.description ?? id).join(", ")}
           </p>}
@@ -289,23 +241,16 @@ export function BusinessProjects({ onShowLegacy, onAllProjects, initialProjectId
             <summary className="cursor-pointer">Files and folders excluded from the workspace ({readiness.data.workspace.excludedPaths.length})</summary>
             <ul className="mt-2 list-inside list-disc break-all">{readiness.data.workspace.excludedPaths.map(path => <li key={path}>{path}</li>)}</ul>
           </details>}
-          {readiness.data.reports.length === 0 && <p>Readiness checks have not completed.</p>}
-          <ul className="divide-y rounded-lg border">{readiness.data.reports.map(report => {
-            const role = projectBlueprint.data?.business.roles.find(item => item.id === report.roleKey);
-            return <li className="space-y-1 px-4 py-3" key={report.assignmentId ?? report.roleKey}>
-              <p><span className="font-medium">{projectBlueprint.data?.agents.find(agent => agent.id === role?.agentId)?.name ?? labels[report.roleKey] ?? report.roleKey}</span> · {report.status}</p>
-              {role && <p className="text-sm text-muted-foreground">{role.responsibility}</p>}
-              {report.evidence?.reason && <p className="text-sm">{report.evidence.reason}</p>}
-              {report.evidence?.checks?.map(check => <p className="text-sm" key={check.id}>
-                {check.id} · {check.passed ? "Passed" : "Blocked"} · {check.evidence}
-              </p>)}
-            </li>;
-          })}</ul>
+          <WorkerReadiness projectId={selected} />
         </>}
       </section>}
       {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
       {notice && <p role="status" className="text-sm">{notice}</p>}
-    </main>
+  </>;
+  if (embedded) return <div className="space-y-4">{content}</div>;
+  return <div className="min-h-0 flex-1 overflow-y-auto">
+    <SidebarToggleBar />
+    <main className="mx-auto max-w-3xl space-y-6 px-6 py-8">{content}</main>
   </div>;
 }
 
@@ -316,7 +261,7 @@ export type WorkDetail = WorkSummary & { runs: { process?: { start: string; edge
     steps: string[]; expected: string; observed: string | null; reason: string | null; evidenceId: string | null; reportVerdict: string | null }[];
   decisions: { id: string; state: string; question: string; kind: 'choice' | 'clarification'; choices: string[] | null; deliveryState: string | null; canAnswer: boolean; approval: boolean }[] }[] };
 
-function ProjectWork({ projectId, canAnswer }: { projectId: string; canAnswer: boolean }) {
+function ProjectWork({ projectId, canAnswer, embedded }: { projectId: string; canAnswer: boolean; embedded: boolean }) {
   const [selected, setSelected] = useState('');
   const [pending, setPending] = useState(false);
   const [error, setError] = useState('');
@@ -354,7 +299,7 @@ function ProjectWork({ projectId, canAnswer }: { projectId: string; canAnswer: b
     </li>)}</ul>}
     {detail.isError && <p role="alert" className="text-sm">{detail.error.message}</p>}
     {detail.data && <div className="space-y-3 text-sm">
-      <Link className="underline" to="/channel/$channelId" params={{ channelId: detail.data.conversationId }}>Open originating conversation</Link>
+      {!embedded && <Link className="underline" to="/channel/$channelId" params={{ channelId: detail.data.conversationId }}>Open originating conversation</Link>}
       {detail.data.runs.map(run => <div key={run.id} className="space-y-2 rounded border p-3">
         <p>Phase {run.currentPhase}{run.canRecover ? null : ` · ${run.state}`}</p>
         {run.canRecover && <ProjectWorkflowRecovery projectId={projectId} workItemId={selected} runId={run.id} />}

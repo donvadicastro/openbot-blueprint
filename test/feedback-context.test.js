@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { boundGuidance } from '../dist/src/feedback-context.js';
+import { boundGuidance, selectGuidance, intentTokens } from '../dist/src/feedback-context.js';
 
 test('specialist memory is bounded and favors the newest project guidance', () => {
   const entries = [
@@ -22,4 +22,23 @@ test('specialist memory also enforces an entry-count bound', () => {
   assert.equal(result.entries[0].id, '5');
   assert.equal(result.entries.at(-1).id, '24');
   assert.equal(result.omitted, 5);
+});
+
+test('guidance selection keeps only relevant current entries and ranks them under the budget', () => {
+  const entries = [
+    { id: 'logo', guidance: 'The logo should be blue.' },
+    { id: 'deploy', guidance: 'Ask before deploying to staging.', applicability: 'deployment requests' },
+    { id: 'always', guidance: 'Answer in plain language.', applicability: 'always' },
+    { id: 'tests', guidance: 'Run the unit tests before reporting a build.' },
+  ];
+  const result = selectGuidance(entries, { intent: 'Please deploy the new build to staging' });
+  assert.deepEqual(result.entries.map(entry => entry.id), ['deploy', 'always', 'tests']);
+  assert.equal(result.irrelevant, 1);
+  assert.deepEqual(selectGuidance(entries).entries.map(entry => entry.id), ['logo', 'deploy', 'always', 'tests']);
+  assert.deepEqual(selectGuidance(entries, { intent: '   ' }).entries.length, 4);
+  assert.deepEqual(selectGuidance(entries, { intent: 'unrelated topic entirely' }).entries.map(entry => entry.id), ['always']);
+  assert.ok(intentTokens('Tests and the building').has('test'));
+  const budget = selectGuidance(entries, { intent: 'deploy build tests staging', maxEntries: 1 });
+  assert.deepEqual(budget.entries.map(entry => entry.id), ['tests']);
+  assert.equal(budget.omitted, 2);
 });

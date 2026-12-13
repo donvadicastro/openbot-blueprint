@@ -2,6 +2,7 @@ import { ProductError, type ProductQuery } from './access.js';
 import { resolvePhaseActivity, type PhaseRequest } from './phase-activity.js';
 import { contentDigest, type JsonValue } from './store.js';
 import { requireQaOutput } from './swe-qa.js';
+import { requireReleaseRoute } from './work-strategy.js';
 
 /** Revalidate release inputs against the exact accepted QA attempt and current source. */
 export async function requireReleaseInputs(tx: ProductQuery, request: PhaseRequest) {
@@ -46,6 +47,9 @@ export async function requireReleaseInputs(tx: ProductQuery, request: PhaseReque
   if (accepted.length !== 1 || contentDigest(accepted[0].result) !== accepted[0].digest) throw invalid();
   try { await requireQaOutput(tx, request, { actorId: phase.actorId, ...accepted[0] }, 'qa-evidence', report.payload); }
   catch { throw invalid(); }
+  // Approval stays bound to this exact candidate and target. A work item with a strategy also needs a
+  // current revision that makes this release phase eligible for this same target.
+  await requireReleaseRoute(tx, { projectId: request.projectId, runId: request.runId, phaseKey: request.phase, target: target.payload.url });
   return { candidateRevision: candidate.id, candidateCommit: candidate.payload.revision, sourceRevision: vm.sourceRevision,
     briefRevision: brief.id, planRevision: report.payload.planRevision, qaEvidenceRevision: report.id,
     runbookRevision: runbook.id, targetRevision: target.id, target: target.payload.url };

@@ -346,6 +346,77 @@
     "relationships": []
   },
   {
+    "id": "load-evidence",
+    "description": "Metrics monitoring and load test evidence from an eligible test environment.",
+    "owner": "qa",
+    "producers": [
+      "qa"
+    ],
+    "consumers": [
+      "qa",
+      "team-lead"
+    ],
+    "schema": {
+      "type": "object",
+      "properties": {
+        "candidateRevision": {
+          "type": "string",
+          "minLength": 1
+        },
+        "environment": {
+          "type": "string",
+          "minLength": 1
+        },
+        "metricsRevision": {
+          "type": "string",
+          "minLength": 1
+        },
+        "load": {
+          "type": "object",
+          "properties": {
+            "concurrency": {
+              "type": "number",
+              "minimum": 1
+            },
+            "durationSeconds": {
+              "type": "number",
+              "minimum": 1
+            }
+          },
+          "required": [
+            "concurrency",
+            "durationSeconds"
+          ],
+          "additionalProperties": false
+        },
+        "verdict": {
+          "type": "string",
+          "enum": [
+            "passed",
+            "failed"
+          ]
+        },
+        "observed": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "candidateRevision",
+        "environment",
+        "metricsRevision",
+        "verdict",
+        "observed"
+      ],
+      "additionalProperties": false
+    },
+    "states": [
+      "draft",
+      "verified"
+    ],
+    "relationships": []
+  },
+  {
     "id": "release-runbook",
     "description": "release runbook",
     "owner": "release",
@@ -514,6 +585,24 @@
         "reference": {
           "type": "string",
           "minLength": 1
+        },
+        "limits": {
+          "type": "object",
+          "properties": {
+            "maxConcurrency": {
+              "type": "number",
+              "minimum": 1
+            },
+            "maxDurationSeconds": {
+              "type": "number",
+              "minimum": 1
+            }
+          },
+          "required": [
+            "maxConcurrency",
+            "maxDurationSeconds"
+          ],
+          "additionalProperties": false
         }
       },
       "required": [
@@ -676,7 +765,8 @@
       "pm"
     ],
     "consumers": [
-      "pm"
+      "pm",
+      "qa"
     ],
     "schema": {
       "type": "object",

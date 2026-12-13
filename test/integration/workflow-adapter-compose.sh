@@ -34,6 +34,7 @@ services:
       WORKFLOW_ENGINE_URL: http://workflow-worker:4310
     volumes:
       - "$root/test/integration/workflow-adapter-fixture.ts:/fixture-test/workflow-adapter-fixture.ts:ro"
+      - "$root/test/integration/lead-fixture.ts:/fixture-test/lead-fixture.ts:ro"
       - "$root/test/fixtures/blueprints/distinct-business:/fixture:ro"
     depends_on:
       project-postgres:
@@ -277,3 +278,22 @@ while :; do
   sleep 1
 done
 echo 'Published and temporary workflows survived decision waits and worker replacement; the temporary retry did not repeat a failed turn.'
+# Monitored changes: idle, unmatched, inaccessible and archived input start nothing; matching file, metric and
+# queue signals reach the Lead once; dismiss, hold, duplicate delivery, a scheduler restart and replay add no assignment.
+compose exec -T workflow-fixture bun -e 'const r=await fetch("http://127.0.0.1:4320/fixture-monitor-start",{method:"POST"}); if(!r.ok) process.exit(1)'
+attempt=0
+while :; do
+  state=$(compose exec -T workflow-fixture bun -e 'try { const v=await (await fetch("http://127.0.0.1:4320/fixture-monitor-status")).json(); if(v.state==="failed") console.log("failed: "+v.error); else if(v.state==="complete") console.log("complete"); } catch {}' 2>/dev/null || true)
+  [ "$state" = complete ] && break
+  case "$state" in failed*) echo "Monitored change fixture $state" >&2; compose logs --tail 60 workflow-fixture >&2; exit 1;; esac
+  attempt=$((attempt+1)); if [ "$attempt" -ge 240 ]; then echo 'The monitored change fixture did not finish.' >&2; compose logs --tail 60 workflow-fixture >&2; exit 1; fi
+  sleep 1
+done
+monitor_counts=$(compose exec -T project-postgres psql -U postgres -d postgres -At -F '|' -c "select
+  (select count(*) from bp_lead_requests where trigger_kind='accepted-change'),
+  (select count(*) from bp_chat_notices n join bp_lead_requests lr on lr.project_id=n.project_id and lr.id=n.request_id where lr.trigger_kind='accepted-change' and n.state='Published'),
+  (select count(*) from bp_monitor_changes where state='Accepted'),
+  (select count(*) from bp_monitor_changes where state in ('Dismissed','Held')),
+  (select count(*) from bp_monitor_change_requests)")
+[ "$monitor_counts" = '1|1|1|2|1' ] || { echo "Unexpected monitored change counts: $monitor_counts" >&2; exit 1; }
+echo 'Monitored changes: idle, unmatched and inaccessible input started nothing, and one visible Lead request survived restart and replay.'

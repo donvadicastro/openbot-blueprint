@@ -12,7 +12,7 @@ for (const name of ['software-development', 'software-development-custom-bot']) 
     assert.equal(business.teamLeadRole, 'team-lead');
     assert.deepEqual(business.initialization.requiredArtifacts, ['source-code']);
     assert.deepEqual(business.initialization.recommendedArtifacts, [
-      'ci-cd', 'test-environment', 'live-environment', 'documentation', 'requirements', 'release-runbook', 'release-target',
+      'ci-cd', 'test-environment', 'live-environment', 'documentation', 'requirements', 'release-runbook', 'release-target', 'metrics',
     ]);
     for (const role of business.roles) {
       assert.ok(blueprint.agents.some(agent => agent.id === role.agentId));

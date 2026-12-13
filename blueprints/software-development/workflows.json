@@ -75,6 +75,10 @@
         "action": "verify"
       },
       {
+        "id": "load-verify",
+        "action": "load-verify"
+      },
+      {
         "id": "prepare-release",
         "action": "prepare-release"
       },
@@ -154,6 +158,24 @@
           "field": "verdict",
           "equals": "passed",
           "decision": "ship"
+        }
+      },
+      {
+        "from": "verify",
+        "to": "load-verify",
+        "when": {
+          "status": "succeeded",
+          "recordType": "qa-evidence",
+          "field": "verdict",
+          "equals": "passed",
+          "decision": "load-test"
+        }
+      },
+      {
+        "from": "load-verify",
+        "to": "verified",
+        "when": {
+          "status": "succeeded"
         }
       },
       {

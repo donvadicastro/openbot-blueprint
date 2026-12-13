@@ -44,6 +44,10 @@ test('QA binds scenarios to the brief and results to actual workspace evidence',
   await assert.rejects(requireQaOutput(tx, request, phase, 'test-plan', { ...plan, scenarios: [{ ...plan.scenarios[0], expected: 'changed' }, plan.scenarios[1]] }), error => error.code === 'qa_evidence_unverified');
   await assert.rejects(requireQaOutput(tx, request, phase, 'qa-evidence', { ...report, candidateRevision: 'wrong' }), error => error.code === 'qa_evidence_unverified');
   await assert.rejects(requireQaOutput(tx, request, phase, 'qa-evidence', { ...report, results: [{ ...report.results[0], observed: 'invented' }, report.results[1]] }), error => error.code === 'qa_evidence_unverified');
+  await assert.rejects(requireQaOutput(tx, request, phase, 'qa-evidence', { ...report, environment: 'different' }),
+    error => error.code === 'qa_evidence_unverified' && error.message.includes('environment'));
+  await assert.rejects(requireQaOutput(tx, request, phase, 'qa-evidence', { ...report, results: [{ ...report.results[0], observed: 'one' }, report.results[1]] }),
+    error => error.code === 'qa_evidence_unverified' && error.message.includes('recorded status, observed text'));
   receipt = null;
   await assert.rejects(requireQaOutput(tx, request, phase, 'qa-evidence', report), error => error.code === 'qa_evidence_unverified');
 });

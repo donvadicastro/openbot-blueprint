@@ -3,6 +3,7 @@ import { posix } from "node:path";
 import type { ProductActor } from "./access.js";
 import { ProductError } from "./access.js";
 import type { ProductModule } from "./module.js";
+import { linkVerifiedSource } from "./canonical-chat.js";
 import { contentDigest } from "./store.js";
 import { validateSchema, type Schema } from "./contract/schema.js";
 
@@ -76,6 +77,8 @@ export async function migrateLegacyProjects(module: ProductModule, actor: Produc
         const [existing] = await tx.unsafe<{ projectId: string }>('select project_id as "projectId" from bp_conversations where native_channel_id=$1 for update', [conversation.channelId]);
         if (existing && existing.projectId !== project.id) throw new ProductError(409, "legacy_project_conflict", "A previous conversation belongs to another project.");
         if (!existing) await tx.unsafe('insert into bp_conversations(project_id,native_channel_id,team_lead_assignment_id) values($1,$2,$3)', [project.id, conversation.channelId, lead.id]);
+        // Only a verified origin becomes a project chat source; the new canonical channel stays primary.
+        await linkVerifiedSource(tx, project.id, conversation.channelId);
       }
       if (!mapped) await tx.unsafe('insert into bp_legacy_project_groups(installation_id,owner_id,legacy_key,project_id) values($1,$2,$3,$4)', [installationId, actor.id, group.id, project.id]);
       if (options.manual) await tx.unsafe('insert into bp_legacy_manual_selections(installation_id,owner_id,legacy_key) values($1,$2,$3) on conflict do nothing', [installationId, actor.id, group.id]);

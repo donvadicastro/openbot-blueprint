@@ -4,10 +4,12 @@ import type { ProductModule } from './module.js';
 import { contentDigest, type JsonValue } from './store.js';
 import { requireReadyReports, requireReadyWorkspace } from './readiness-gate.js';
 import type { Blueprint } from './contract/types.js';
+import { requireLeadAdmission } from './lead-requests.js';
+import { requireStrategyAdmission } from './work-strategy.js';
 
 type PendingRun = {
   projectId: string; runId: string; occurrenceId: string; attempt: number; installationId: string;
-  phaseKey: string; actionId: string; assignmentRole: string; assignmentBot: string;
+  phaseKey: string; actionId: string; assignmentId: string; assignmentRole: string; assignmentBot: string;
   planDigest: string; plan: { workflow?: { startPhase?: unknown; phases?: unknown } }; definition: Blueprint;
 };
 
@@ -21,7 +23,7 @@ export async function dispatchPendingWorkflow(module: ProductModule) {
     const [run] = await transaction.unsafe<PendingRun>(`
       select d.project_id as "projectId", d.run_id as "runId", d.occurrence_id as "occurrenceId",
         d.attempt, p.installation_id as "installationId", r.plan_digest as "planDigest", r.plan, b.definition,
-        o.phase_key as "phaseKey", o.action_key as "actionId",
+        o.phase_key as "phaseKey", o.action_key as "actionId", a.id as "assignmentId",
         a.role_key as "assignmentRole", a.native_bot_id as "assignmentBot"
       from bp_dispatch_intents d
       join bp_workflow_runs r on r.project_id=d.project_id and r.id=d.run_id
@@ -36,6 +38,7 @@ export async function dispatchPendingWorkflow(module: ProductModule) {
       join channels ch on ch.id=c.native_channel_id and ch.deleted_at is null
       where d.state='Pending' and d.attempt=1 and o.occurrence=1 and r.state='Pending' and d.next_attempt_at<=now()
         and p.state='Operational' and 'read'=any(m.permissions) and 'work'=any(m.permissions)
+        and exists (select 1 from bp_lead_requests lr where lr.project_id=d.project_id and lr.run_id=d.run_id and lr.state='Eligible')
       order by d.created_at, d.project_id, d.run_id
       limit 1 for update of d skip locked
     `);
@@ -64,6 +67,11 @@ export async function dispatchPendingWorkflow(module: ProductModule) {
     }
     await requireReadyReports(transaction, run.projectId, business.roles);
     await requireReadyWorkspace(transaction, { id: run.projectId, installationId: run.installationId }, business);
+    // No assignee starts before a verified Team Lead request has a durable, visible notice.
+    // Authority is rechecked here, not inherited from when the plan was saved.
+    await requireLeadAdmission(transaction, { projectId: run.projectId, runId: run.runId, phaseKey: run.phaseKey, assignmentId: run.assignmentId, actionKey: run.actionId });
+    // A work item with a strategy starts only under its current, visible and still eligible revision.
+    await requireStrategyAdmission(transaction, { projectId: run.projectId, runId: run.runId, phaseKey: run.phaseKey, assignmentId: run.assignmentId, actionKey: run.actionId });
     if (!run.plan || typeof run.plan !== 'object' || contentDigest(run.plan as unknown as JsonValue) !== run.planDigest) {
       throw new ProductError(409, 'workflow_plan_invalid', 'The pinned workflow plan could not be verified.');
     }

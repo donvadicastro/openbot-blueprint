@@ -167,6 +167,21 @@ export type BusinessStartupCheck =
   | { id: string; description: string; kind: 'artifact-access'; artifactType: string }
   | { id: string; description: string; kind: 'workspace-ready' | 'role-ready'; artifactType?: never };
 
+/** A change a role asks the Team Lead to consider. The source names the artifact type a project binds. */
+export type BusinessInterest =
+  | { id: string; description: string; source: { kind: 'file'; artifactType: string };
+      scope: { paths: string[] }; condition: { change: 'created' | 'modified' | 'deleted' | 'any' } }
+  | { id: string; description: string; source: { kind: 'metric'; artifactType: string };
+      scope: { metric: string }; condition: { operator: '>' | '>=' | '<' | '<='; threshold: number } }
+  | { id: string; description: string; source: { kind: 'queue'; artifactType: string };
+      scope: { queue: string }; condition: { event: string } };
+
+/** Every role declares a versioned set; a role without monitoring duties declares `items: []`. */
+export interface BusinessInterests {
+  version: number;
+  items: BusinessInterest[];
+}
+
 export interface BusinessRole {
   id: string;
   agentId: string;
@@ -175,6 +190,7 @@ export interface BusinessRole {
   startupChecks: BusinessStartupCheck[];
   viewId: string;
   skills?: string[];
+  interests: BusinessInterests;
 }
 
 export interface BusinessArtifactType {

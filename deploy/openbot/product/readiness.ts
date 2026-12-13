@@ -1,7 +1,13 @@
 import { ProductError, requireProject, type ProductActor } from "./access.js";
 import type { ProductModule } from "./module.js";
+import { authorizedTeamLeadChannel } from "./canonical-chat.js";
 import { contentDigest, type JsonValue } from "./store.js";
 import { workspaceCall } from "./workspace.js";
+import { readWorkerInterests, seedDefaultInterests, type WorkerInterests } from "./monitored-changes.js";
+import {
+  WORKER_STATE_PRESENTATION, normalizeReadinessIssues, normalizeWorkerCapabilities, workerReadinessState,
+  type ReadinessIssue, type WorkerCapability, type WorkerReadinessState,
+} from "./contract/readiness.js";
 
 type Assignment = { id: string; roleKey: string; nativeBotId: string; revision: number };
 type Artifact = { typeKey: string; source: Record<string, unknown>; status: string };
@@ -22,7 +28,11 @@ export type ReadinessProbe = (input: {
   checks: Check[];
   artifacts: Artifact[];
   workspace: Workspace | null;
-}) => Promise<{ ready: boolean; checks: { id: string; passed: boolean; evidence: string }[]; reason?: string }>;
+}) => Promise<{
+  ready: boolean; checks: { id: string; passed: boolean; evidence: string }[]; reason?: string;
+  /** Optional startup summary. Old probes and reports omit it. */
+  capabilities?: WorkerCapability[]; issues?: ReadinessIssue[];
+}>;
 
 type ReadinessReport = {
   assignmentId: string;
@@ -30,25 +40,39 @@ type ReadinessReport = {
   inputDigest: string;
   status: "Ready" | "Blocked";
   evidence: { reason?: string; checks: { id: string; passed: boolean; evidence: string }[] };
+  capabilities: WorkerCapability[];
+  issues: ReadinessIssue[];
+  environmentRevision: string;
+  artifactRevision: string;
 };
+
+type ReportRow = {
+  assignmentId: string; assignmentRevision: number; inputDigest: string | null;
+  status: "Ready" | "Blocked" | "Pending"; evidence: unknown;
+  roleKey: string; checkedAt: string | null;
+  capabilities?: WorkerCapability[]; issues?: ReadinessIssue[];
+  environmentRevision?: string | null; artifactRevision?: string | null;
+};
+
+type WorkerAction = { id: "check-readiness" | "supply-artifacts"; label: string };
 
 export function readinessOperations(module: ProductModule, probe?: ReadinessProbe) {
   return {
     async inspect(actor: ProductActor, projectId: string) {
       const project = await requireProject(module.database, actor, projectId);
       const definition = await module.definitionFor(project);
-      const reports = await module.database.unsafe<{
-        assignmentId: string; assignmentRevision: number; inputDigest: string | null;
-        status: "Ready" | "Blocked" | "Pending"; evidence: unknown;
-        roleKey: string; checkedAt: string | null;
-      }>(`
+      const reports = await module.database.unsafe<ReportRow>(`
         select a.id as "assignmentId", a.revision as "assignmentRevision",
           case when r.assignment_revision=a.revision then r.input_digest else null end as "inputDigest",
           case when r.assignment_revision=a.revision then r.status else 'Pending' end as status,
           case when r.assignment_revision is null then '{"reason":"Waiting for the assigned bot to report readiness.","checks":[]}'::jsonb
             when r.assignment_revision<>a.revision then '{"reason":"The bot assignment changed; readiness must be checked again.","checks":[]}'::jsonb
             else r.evidence end as evidence,
-          a.role_key as "roleKey", case when r.assignment_revision=a.revision then r.checked_at else null end as "checkedAt"
+          a.role_key as "roleKey", case when r.assignment_revision=a.revision then r.checked_at else null end as "checkedAt",
+          case when r.assignment_revision=a.revision then r.capabilities else '[]'::jsonb end as capabilities,
+          case when r.assignment_revision=a.revision then r.issues else '[]'::jsonb end as issues,
+          case when r.assignment_revision=a.revision then r.environment_revision else null end as "environmentRevision",
+          case when r.assignment_revision=a.revision then r.artifact_revision else null end as "artifactRevision"
         from bp_assignments a left join bp_readiness r on r.project_id=a.project_id and r.assignment_id=a.id
         where a.project_id=$1 order by a.role_key
       `, [projectId]);
@@ -57,15 +81,8 @@ export function readinessOperations(module: ProductModule, probe?: ReadinessProb
           excluded_paths as "excludedPaths", excludes_uncommitted_changes as "excludesUncommittedChanges"
         from bp_project_vms where project_id=$1
       `, [projectId]);
-      const [conversation] = await module.database.unsafe<{ nativeChannelId: string }>(`
-        select c.native_channel_id as "nativeChannelId"
-        from bp_conversations c
-        join bp_assignments a on a.project_id=c.project_id and a.id=c.team_lead_assignment_id and a.role_key=$3
-        join channel_agents ca on ca.channel_id=c.native_channel_id and ca.agent_id=a.native_bot_id
-        join channel_memberships m on m.channel_id=c.native_channel_id and m.user_id=$2
-        join channels ch on ch.id=c.native_channel_id and ch.deleted_at is null
-        where c.project_id=$1 limit 1
-      `, [projectId, actor.id, definition.business!.teamLeadRole]);
+      // Expose the channel only while project and channel access are current.
+      const nativeChannelId = await authorizedTeamLeadChannel(module.database, actor, projectId, definition.business!.teamLeadRole);
       const artifacts = await module.database.unsafe<{ typeKey: string }>(
         "select type_key as \"typeKey\" from bp_artifacts where project_id=$1 and status='supplied'", [projectId],
       );
@@ -87,19 +104,42 @@ export function readinessOperations(module: ProductModule, probe?: ReadinessProb
       // Existing reports may have been created before role filtering, and their
       // digest covers every artifact. Do not expose them while any input is hidden.
       const visibleReports = hiddenTypes.size ? reports.map(report => ({ ...report, inputDigest: null,
+        capabilities: [], issues: [], environmentRevision: null, artifactRevision: null,
         evidence: { reason: "Some readiness details are restricted.", checks: [] } })) : reports;
+      const visibleWorkspace = workspace ? {
+        ...workspace,
+        ...(visibleArtifacts.some(artifact => artifact.typeKey === "source-code") ? {} : {
+          excludedPaths: [], excludesUncommittedChanges: false, sourceRevision: null,
+          reason: workspace.reason ? "Workspace details are unavailable." : null,
+        }),
+      } : null;
+
+      // One display entry per configured role; the status is derived from the unredacted report
+      const canManage = project.state !== "Archived" && project.permissions?.includes("manage") === true;
+      const sharedBlocker = sharedWorkerBlocker({
+        missingArtifacts, vm: definition.business!.initialization.workspace.kind === "vm",
+        workspace: visibleWorkspace, canManage,
+      });
+      // Declared interests and their current access issues, computed from current permissions
+      const interests = await readWorkerInterests(module.database, actor.id, projectId, canManage);
+      const workers = definition.business!.roles.map(role => {
+        const index = reports.findIndex(item => item.roleKey === role.id);
+        const raw = reports[index];
+        const shown = visibleReports[index];
+        return workerSummary({
+          role, agentName: definition.agents?.find(agent => agent.id === role.agentId)?.name,
+          raw, shown, restricted: hiddenTypes.size > 0, canManage, sharedBlocker,
+          interests: raw ? interests.get(raw.assignmentId) : undefined,
+        });
+      });
       return {
         project: visibleProject,
-        workspace: workspace ? {
-          ...workspace,
-          ...(visibleArtifacts.some(artifact => artifact.typeKey === "source-code") ? {} : {
-            excludedPaths: [], excludesUncommittedChanges: false, sourceRevision: null,
-            reason: workspace.reason ? "Workspace details are unavailable." : null,
-          }),
-        } : null,
+        workspace: visibleWorkspace,
         reports: visibleReports,
+        workers,
+        sharedBlocker,
         artifacts: visibleArtifacts,
-        teamLeadChannelId: conversation?.nativeChannelId ?? null,
+        teamLeadChannelId: nativeChannelId,
         missingArtifacts,
       };
     },
@@ -212,10 +252,17 @@ export function readinessOperations(module: ProductModule, probe?: ReadinessProb
               : checks.some(check => !check.passed) ? checks.find(check => !check.passed)!.evidence
               : !allChecksPassed ? (typeof result.reason === "string" && result.reason.trim() ? result.reason.slice(0, 4000) : "The assigned bot reported an incomplete readiness check.")
                 : undefined;
+        const ready = !reason && allChecksPassed;
+        // Summary extras are kept only on a valid Ready report and never change its status
+        const passedIds = new Set(checks.filter(check => check.passed).map(check => check.id));
         reports.push({
           assignmentId: assignment.id, assignmentRevision: assignment.revision, inputDigest,
-          status: !reason && allChecksPassed ? "Ready" : "Blocked",
+          status: ready ? "Ready" : "Blocked",
           evidence: { ...(reason ? { reason } : {}), checks },
+          capabilities: ready ? normalizeWorkerCapabilities(result?.capabilities, passedIds) : [],
+          issues: ready ? normalizeReadinessIssues(result?.issues) : [],
+          environmentRevision: contentDigest((workspace ?? null) as unknown as JsonValue),
+          artifactRevision: contentDigest(artifacts as unknown as JsonValue),
         });
       }
       await module.database.begin(async transaction => {
@@ -237,13 +284,18 @@ export function readinessOperations(module: ProductModule, probe?: ReadinessProb
         }
         for (const report of reports) {
           await transaction.unsafe(`
-            insert into bp_readiness(project_id,assignment_id,assignment_revision,input_digest,status,evidence)
-            values($1,$2,$3,$4,$5,$6::text::jsonb)
+            insert into bp_readiness(project_id,assignment_id,assignment_revision,input_digest,status,evidence,
+              capabilities,issues,environment_revision,artifact_revision)
+            values($1,$2,$3,$4,$5,$6::text::jsonb,$7::text::jsonb,$8::text::jsonb,$9,$10)
             on conflict(project_id,assignment_id) do update set
               assignment_revision=excluded.assignment_revision,input_digest=excluded.input_digest,
-              status=excluded.status,evidence=excluded.evidence,checked_at=now()
-          `, [projectId, report.assignmentId, report.assignmentRevision, report.inputDigest, report.status, JSON.stringify(report.evidence)]);
+              status=excluded.status,evidence=excluded.evidence,capabilities=excluded.capabilities,issues=excluded.issues,
+              environment_revision=excluded.environment_revision,artifact_revision=excluded.artifact_revision,checked_at=now()
+          `, [projectId, report.assignmentId, report.assignmentRevision, report.inputDigest, report.status, JSON.stringify(report.evidence),
+            JSON.stringify(report.capabilities), JSON.stringify(report.issues), report.environmentRevision, report.artifactRevision]);
         }
+        // Blueprint-default interests, including explicit empty sets, are registered for the acting manager
+        await seedDefaultInterests(transaction, projectId, business, actor.id, currentAssignments);
         const allReady = workspaceReady && !missingArtifacts.length
           && assignments.length === business.roles.length
           && reports.length === business.roles.length
@@ -261,5 +313,60 @@ export function readinessOperations(module: ProductModule, probe?: ReadinessProb
       });
       return this.inspect(actor, projectId);
     },
+  };
+}
+
+/** The one blocker that holds every worker's operational work, shown apart from per-worker status. */
+function sharedWorkerBlocker(input: {
+  missingArtifacts: string[]; vm: boolean; workspace: { state: string; reason?: string | null } | null; canManage: boolean;
+}): { kind: "artifacts" | "workspace"; reason: string; actions: WorkerAction[] } | null {
+  if (input.missingArtifacts.length) {
+    return { kind: "artifacts", reason: `Required artifacts are missing: ${input.missingArtifacts.join(", ")}.`,
+      actions: input.canManage ? [{ id: "supply-artifacts", label: "Provide the missing project artifacts." }] : [] };
+  }
+  if (input.vm && input.workspace?.state !== "Ready") {
+    return { kind: "workspace", reason: input.workspace?.reason || "The project workspace is unavailable.",
+      actions: input.canManage ? [{ id: "check-readiness", label: "Check readiness after the workspace is restored." }] : [] };
+  }
+  return null;
+}
+
+function workerSummary(input: {
+  role: { id: string; agentId?: string; responsibility?: string; startupChecks: { id: string }[] };
+  agentName?: string; raw?: ReportRow; shown?: ReportRow; restricted: boolean; canManage: boolean;
+  sharedBlocker: ReturnType<typeof sharedWorkerBlocker>; interests?: WorkerInterests;
+}) {
+  const { role, raw, shown } = input;
+  const evidence = (raw?.evidence ?? {}) as { reason?: string; checks?: { id: string; passed: boolean; evidence: string }[] };
+  const rawChecks = Array.isArray(evidence.checks) ? evidence.checks : [];
+  const rawIssues = Array.isArray(raw?.issues) ? raw!.issues! : [];
+  // The state comes from the unredacted report, so restricted viewers still see the real status
+  const state: WorkerReadinessState = raw ? workerReadinessState({
+    status: raw.status, requiredCheckIds: role.startupChecks.map(check => check.id), checks: rawChecks, issues: rawIssues,
+  }) : "pending";
+  const shownEvidence = (shown?.evidence ?? {}) as typeof evidence;
+  const actions: WorkerAction[] = [];
+  if (input.canManage && (state === "red" || state === "pending")) {
+    if (input.sharedBlocker?.kind === "artifacts") actions.push({ id: "supply-artifacts", label: "Provide the missing project artifacts." });
+    actions.push({ id: "check-readiness", label: "Check readiness." });
+  }
+  return {
+    roleKey: role.id,
+    assignmentId: raw?.assignmentId ?? null,
+    name: input.agentName ?? role.id,
+    ...(role.responsibility ? { responsibility: role.responsibility } : {}),
+    status: raw?.status ?? "Pending",
+    state,
+    label: WORKER_STATE_PRESENTATION[state].label,
+    reason: shownEvidence.reason ?? null,
+    checks: Array.isArray(shownEvidence.checks) ? shownEvidence.checks : [],
+    capabilities: shown?.capabilities ?? [],
+    issues: shown?.issues ?? [],
+    environmentRevision: shown?.environmentRevision ?? null,
+    artifactRevision: shown?.artifactRevision ?? null,
+    interests: input.interests ?? { version: null, declarations: [], accessIssues: [], restricted: 0 },
+    detailsRestricted: input.restricted,
+    checkedAt: raw?.checkedAt ?? null,
+    actions,
   };
 }

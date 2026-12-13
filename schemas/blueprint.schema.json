@@ -839,6 +839,9 @@
           },
           "minItems": 0,
           "uniqueItems": true
+        },
+        "interests": {
+          "$ref": "#/$defs/businessInterests"
         }
       },
       "required": [
@@ -847,7 +850,142 @@
         "responsibility",
         "actions",
         "startupChecks",
-        "viewId"
+        "viewId",
+        "interests"
+      ]
+    },
+    "businessInterests": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "version": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "items": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/businessInterest"
+          },
+          "minItems": 0,
+          "uniqueItems": true
+        }
+      },
+      "required": [
+        "version",
+        "items"
+      ]
+    },
+    "businessInterest": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "id": { "$ref": "#/$defs/id" },
+            "description": { "$ref": "#/$defs/text" },
+            "source": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "kind": { "type": "string", "const": "file" },
+                "artifactType": { "$ref": "#/$defs/id" }
+              },
+              "required": ["kind", "artifactType"]
+            },
+            "scope": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "paths": {
+                  "type": "array",
+                  "items": { "type": "string", "pattern": "^(?!/)(?!.*(^|/)\\.\\.(/|$))[^\\u0000\\\\]+$" },
+                  "minItems": 1,
+                  "uniqueItems": true
+                }
+              },
+              "required": ["paths"]
+            },
+            "condition": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "change": { "type": "string", "enum": ["created", "modified", "deleted", "any"] }
+              },
+              "required": ["change"]
+            }
+          },
+          "required": ["id", "description", "source", "scope", "condition"]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "id": { "$ref": "#/$defs/id" },
+            "description": { "$ref": "#/$defs/text" },
+            "source": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "kind": { "type": "string", "const": "metric" },
+                "artifactType": { "$ref": "#/$defs/id" }
+              },
+              "required": ["kind", "artifactType"]
+            },
+            "scope": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "metric": { "$ref": "#/$defs/text" }
+              },
+              "required": ["metric"]
+            },
+            "condition": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "operator": { "type": "string", "enum": [">", ">=", "<", "<="] },
+                "threshold": { "type": "number" }
+              },
+              "required": ["operator", "threshold"]
+            }
+          },
+          "required": ["id", "description", "source", "scope", "condition"]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "id": { "$ref": "#/$defs/id" },
+            "description": { "$ref": "#/$defs/text" },
+            "source": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "kind": { "type": "string", "const": "queue" },
+                "artifactType": { "$ref": "#/$defs/id" }
+              },
+              "required": ["kind", "artifactType"]
+            },
+            "scope": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "queue": { "$ref": "#/$defs/text" }
+              },
+              "required": ["queue"]
+            },
+            "condition": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "event": { "$ref": "#/$defs/text" }
+              },
+              "required": ["event"]
+            }
+          },
+          "required": ["id", "description", "source", "scope", "condition"]
+        }
       ]
     },
     "businessArtifactType": {

@@ -47,6 +47,7 @@ services:
       STAGING_TARGET_ID: \${STAGING_TARGET_ID}
     volumes:
       - "$root/test/integration/release-recovery-fixture.ts:/fixture-test/release-recovery-fixture.ts:ro"
+      - "$root/test/integration/lead-fixture.ts:/fixture-test/lead-fixture.ts:ro"
       - "$root/blueprints/software-development:/swe-fixture:ro"
     depends_on:
       project-postgres:
@@ -115,6 +116,9 @@ wait_complete() {
 verify_runs() {
   compose exec -T workflow-fixture bun -e 'const r=await fetch("http://127.0.0.1:4320/fixture-verify"); if(!r.ok){console.error(await r.text());process.exit(1)}'
 }
+strategy_cases() {
+  compose exec -T workflow-fixture bun -e 'const r=await fetch("http://127.0.0.1:4320/fixture-strategy",{method:"POST"}); if(!r.ok){console.error(await r.text());process.exit(1)}'
+}
 one_effect_per_run() {
   compose exec -T staging-fixture node --input-type=module -e 'import { DatabaseSync } from "node:sqlite"; const db=new DatabaseSync("/data/staging.sqlite"); const count=db.prepare("select count(*) as count from effects").get().count; db.close(); if(count!==2){console.error(`expected 2 effects, found ${count}`);process.exit(1)}'
 }
@@ -136,5 +140,6 @@ wait_for "both workflows to complete after reconciliation" wait_complete
 verify_runs
 wait_for "both release effects to confirm exactly once" effects_exactly_two
 one_effect_per_run
+strategy_cases
 
-echo 'Release recovery: published and temporary workflows survived worker interruption with one verified staging effect each.'
+echo 'Release recovery: published and temporary workflows survived worker interruption with one verified staging effect each, and the strategy cases held.'

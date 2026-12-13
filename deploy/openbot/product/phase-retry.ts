@@ -2,6 +2,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { ProductError, type ProductQuery } from './access.js';
 import type { ActionResult } from './actions.js';
 import type { PhaseRequest, resolvePhaseActivity } from './phase-activity.js';
+import { requireLeadAdmission } from './lead-requests.js';
 
 /** Retry or stop only a turn that has not reserved an effect or produced output. */
 export async function settleIncompletePhase(tx: ProductQuery, request: PhaseRequest, result: ActionResult,
@@ -24,6 +25,9 @@ export async function settleIncompletePhase(tx: ProductQuery, request: PhaseRequ
     outcome = { kind: 'blocked', reason: result.reason?.trim() || 'The specialist is blocked.' };
   } else if (attemptNumber >= policy.maxAttempts) {
     outcome = { kind: 'blocked', reason: `The specialist failed after ${attemptNumber} attempt${attemptNumber === 1 ? '' : 's'}.` };
+  } else if (!await retryAdmitted(tx, request, phase)) {
+    // The request that covered this phase is gone or its authority lapsed; admit no new attempt.
+    outcome = { kind: 'blocked', reason: 'A visible Team Lead request no longer covers this retry.' };
   } else {
     const occurrenceId = randomUUID(), occurrence = request.occurrence + 1, operationKey = `${request.runId}:${occurrence}`;
     await tx.unsafe(`insert into bp_phase_occurrences(project_id,run_id,id,phase_key,occurrence,action_key,assignment_id,operation_key)
@@ -48,4 +52,15 @@ export async function settleIncompletePhase(tx: ProductQuery, request: PhaseRequ
     where project_id=$1 and run_id=$2 and occurrence_id=$3 and attempt=$4 and state='Running'`,
   [request.projectId,request.runId,phase.occurrenceId,phase.attempt,JSON.stringify(outcome)]);
   return outcome;
+}
+
+/** A retry reuses its original request; it is admitted only while that request is still verified. */
+async function retryAdmitted(tx: ProductQuery, request: PhaseRequest, phase: Awaited<ReturnType<typeof resolvePhaseActivity>>) {
+  try {
+    await requireLeadAdmission(tx, { projectId: request.projectId, runId: request.runId, phaseKey: request.phase, assignmentId: phase.assignmentId, actionKey: phase.actionId });
+    return true;
+  } catch (error) {
+    if (error instanceof ProductError && error.code === 'lead_request_required') return false;
+    throw error;
+  }
 }

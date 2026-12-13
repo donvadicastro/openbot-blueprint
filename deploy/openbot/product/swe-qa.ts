@@ -40,7 +40,7 @@ export async function requireQaOutput(tx: ProductQuery, request: PhaseRequest, p
       and not exists (select 1 from bp_artifact_revisions newer where newer.project_id=r.project_id and newer.artifact_id=r.artifact_id
         and (newer.created_at,newer.id)>(r.created_at,r.id)) for share of a,r`,
   [request.projectId, planId, payload.planRevision, phase.actorId]);
-  if (!plan || contentDigest(plan.payload) !== plan.digest) throw invalid();
+  if (!plan || contentDigest(plan.payload) !== plan.digest) throw invalid('Use the exact revisionId returned when saving the active test plan.');
   const [candidateRecord] = await tx.unsafe<{ payload: Record<string, JsonValue>; digest: string }>(`select r.payload,r.digest from bp_artifacts a
     join bp_artifact_revisions r on r.project_id=a.project_id and r.artifact_id=a.id
     where a.project_id=$1 and a.type_key='candidate' and a.status='supplied' and r.id=$2
@@ -59,8 +59,8 @@ export async function requireQaOutput(tx: ProductQuery, request: PhaseRequest, p
     if (!item || typeof item !== 'object' || Array.isArray(item) || typeof item.observed !== 'string' || !item.observed.trim() ||
         !Array.isArray(item.evidence) || !item.evidence.includes(evidence.id)) return true;
     return !(evidence.stdout + '\n' + evidence.stderr).includes(item.observed);
-  }))) throw invalid();
-  if (payload.verdict === 'passed' && evidence?.exitCode !== 0) throw invalid();
+  }))) throw invalid('Each passed or failed result must quote exact command output and cite the workspace evidenceId.');
+  if (payload.verdict === 'passed' && evidence?.exitCode !== 0) throw invalid('A passing report requires a recorded workspace command with exit code zero.');
   const progress = await tx.unsafe<{ scenarioId: string; status: string; planRevision: string; candidateRevision: string; observed: string | null; reason: string | null; evidenceId: string | null }>(`
     select e.scenario_id as "scenarioId",e.status,e.plan_revision as "planRevision",e.candidate_revision as "candidateRevision",e.observed,e.reason,e.evidence_id as "evidenceId"
     from bp_qa_scenario_events e where e.project_id=$1 and e.run_id=$2 and e.occurrence_id=$3 and e.attempt=$4
@@ -73,8 +73,11 @@ export async function requireQaOutput(tx: ProductQuery, request: PhaseRequest, p
     return !current || current.status !== item.status || current.planRevision !== payload.planRevision || current.candidateRevision !== candidate.revisionId ||
       (current.observed ?? undefined) !== item.observed || (current.reason ?? undefined) !== item.reason ||
       (current.evidenceId !== null && (!Array.isArray(item.evidence) || !item.evidence.includes(current.evidenceId)));
-  })) throw invalid();
+  })) throw invalid('Include every scenario and copy its recorded status, observed text, reason and evidence ID exactly. Omit fields that were not recorded.');
   try {
     validateQaReport(plan.payload as any, plan.id, scenarios.map(item => item.id as string), payload as any, new Set(evidence ? [evidence.id] : []));
-  } catch { throw invalid(); }
+  } catch (error) {
+    if (error instanceof ProductError && error.code === 'invalid_qa_evidence') throw invalid(error.message);
+    throw invalid();
+  }
 }

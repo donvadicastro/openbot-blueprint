@@ -7,7 +7,10 @@ import { readinessOperations } from '/app/server/src/product/readiness.ts';
 import { createPhaseExecutor } from '/app/server/src/product/phase-executor.ts';
 import { createWorkflowActivityRoutes } from '/app/server/src/product/workflow-activity-routes.ts';
 import { answerWorkflowDecision } from '/app/server/src/product/workflow-decision.ts';
+import { leadAuthorship, legacyRequest } from './lead-fixture.ts';
 import { requireReleaseInputs } from '/app/server/src/product/release-preflight.ts';
+import { reviseWorkStrategy, saveWorkflowSelection } from '/app/server/src/product/workflow-routing.ts';
+import { linkStrategyAttempt, readCurrentStrategy, requireReleaseRoute, requireStrategyAdmission, reviewStrategy, strategyForEvidence } from '/app/server/src/product/work-strategy.ts';
 
 /*
  * Disposable SWE project that reaches an approved deploy phase for two workflow
@@ -138,6 +141,7 @@ async function prepareRelease(name: string, temporary: boolean) {
   await database.unsafe("insert into bp_phase_results(project_id,run_id,occurrence_id,attempt,result_digest,result) values($1,$2,$3,1,$4,$5::text::jsonb)", [project.id, runId, `${runId}-prior`, contentDigest(prior), JSON.stringify(prior)]);
   await database.unsafe("insert into bp_phase_occurrences(project_id,run_id,id,phase_key,occurrence,action_key,assignment_id,operation_key) values($1,$2,$3,'verify',1,'verify',$4,$5)", [project.id, runId, `${runId}-verify`, qaAssignment.id, `${runId}:1`]);
   await database.unsafe("insert into bp_action_attempts(project_id,run_id,occurrence_id,attempt,state,input_revisions) values($1,$2,$3,1,'Pending',$4::text::jsonb)", [project.id, runId, `${runId}-verify`, JSON.stringify(qaInputs)]);
+  await legacyRequest(database, project.id, runId);
   await database.unsafe("insert into bp_dispatch_intents(project_id,run_id,occurrence_id,attempt,operation_key,state) values($1,$2,$3,1,$4,'Dispatched')", [project.id, runId, `${runId}-verify`, `${runId}:1`]);
   const verifyRequest = { installationId: project.installationId, projectId: project.id, runId, planDigest: digest, phase: 'verify', occurrence: 1, operationKey: `${runId}:1` };
   const invoke = async (turn: any, name: string, args: unknown) => {
@@ -190,6 +194,117 @@ const runs = {
   temporary: await prepareRelease('temporary', true),
 };
 
+/*
+ * Strategy cases on disposable state: a sandbox-only route and an eligible development target for the
+ * same kind of work, metrics access granted and revoked during verification, revoked access before
+ * dispatch, exact candidate and target binding, and an uncertain effect that a successor must not repeat.
+ * The sandbox and the staging target are the disposable fixtures above; nothing here touches another project.
+ */
+async function runStrategyCases() {
+  const evidence: Record<string, unknown> = {};
+  const check = (ok: unknown, message: string) => { if (!ok) throw Error(message); };
+  const refused = async (promise: Promise<unknown>, code: string) => {
+    try { await promise; } catch (error: any) { check(error?.code === code, `Expected ${code}, got ${error?.code ?? error?.message}`); return; }
+    throw Error(`Expected ${code}, but the call succeeded.`);
+  };
+  const channelId = `channel-${project.id}`;
+  const lead = await leadAuthorship(database, project.id, 'strategy-lead-run');
+  const stagingTarget = process.env.STAGING_TARGET_ID;
+  const proposal = (baseRevision: number, route: string, rationale: string, verification: Record<string, unknown> = {}) =>
+    ({ baseRevision, route, rationale, verification: { measures: ['QA runs every scenario against the exact candidate.'], ...verification } });
+  const save = (key: string, strategy: unknown) => saveWorkflowSelection(module, actor, project.id, { channelId, request: 'Build and verify the change',
+    interpretation: { workflowId: 'feature-development' }, lead, strategy } as any, key, module.schema);
+  const revise = (itemId: string, key: string, strategy: unknown, extra: Record<string, unknown> = {}) =>
+    reviseWorkStrategy(module, actor, project.id, { workItemId: itemId, strategy, lead: { ...lead, runId: key }, ...extra } as any, key, module.schema);
+  const admit = async (runId: string, phase: string) => {
+    const head = (await readCurrentStrategy(database, project.id, itemOf(runId)))!;
+    const entry = head.phases.find((item: any) => item.phase === phase)!;
+    return database.begin(tx => requireStrategyAdmission(tx, { projectId: project.id, runId, phaseKey: phase, assignmentId: entry.assignmentId!, actionKey: entry.action }));
+  };
+  const items = new Map<string, string>();
+  const itemOf = (runId: string) => items.get(runId)!;
+  const phaseState = async (itemId: string, phase: string) => (await readCurrentStrategy(database, project.id, itemId))!.phases.find((item: any) => item.phase === phase)!.state;
+  const supply = async (type: string, payload: Record<string, unknown>) => {
+    const id = contentDigest(payload as any);
+    await database.unsafe("insert into bp_artifacts(project_id,id,type_key,source,status) values($1,$2,$2,'{}'::jsonb,'supplied') on conflict(project_id,id) do update set allowed_user_ids=null,status='supplied'", [project.id, type]);
+    await database.unsafe('insert into bp_artifact_revisions(project_id,artifact_id,id,digest,payload,created_by) values($1,$2,$3,$3,$4::text::jsonb,$5) on conflict do nothing', [project.id, type, id, JSON.stringify(payload), actor.id]);
+  };
+  const setReadiness = (role: string, status: 'Ready' | 'Blocked') =>
+    database.unsafe("update bp_readiness set status=$3 where project_id=$1 and assignment_id=(select id from bp_assignments where project_id=$1 and role_key=$2)", [project.id, role, status]);
+
+  try {
+    // Sandbox only: without an eligible development target the route is refused and the sandbox route holds deployment.
+    delete process.env.STAGING_TARGET_ID;
+    await refused(save('strategy-dev-refused', proposal(0, 'development-target', 'Deploy to the development target.')), 'strategy_not_viable');
+    const sandbox = await save('strategy-sandbox', proposal(0, 'sandbox', 'No eligible development target; build and verify in the sandbox.')) as any;
+    check(sandbox.status === 'saved' && sandbox.notice === 'visible', 'The sandbox strategy was not saved and visible.');
+    items.set(sandbox.runId, sandbox.itemId);
+    const itemId = sandbox.itemId as string, runId = sandbox.runId as string;
+    check(await phaseState(itemId, 'implement') === 'Eligible' && await phaseState(itemId, 'verify') === 'Eligible', 'Engineering and QA must be eligible in the sandbox.');
+    check(await phaseState(itemId, 'deploy') === 'Held', 'Deployment must be held without a development target.');
+    await admit(runId, 'implement');
+    await refused(admit(runId, 'deploy'), 'strategy_revision_required');
+    evidence.sandbox = { revision: 1, implement: 'Eligible', verify: 'Eligible', deploy: 'Held' };
+
+    // Eligible development target on the same work item: Release Engineering, only for the exact target.
+    process.env.STAGING_TARGET_ID = stagingTarget;
+    await refused(revise(itemId, 'strategy-conflict', proposal(0, 'development-target', 'A stale proposal.')), 'strategy_conflict');
+    const development = await revise(itemId, 'strategy-dev', proposal(1, 'development-target', 'The staging target is eligible; deploy after QA and approval.')) as any;
+    check(development.revision === 2 && development.notice === 'visible', 'The development strategy was not published.');
+    const deploy = (await readCurrentStrategy(database, project.id, itemId))!.phases.find((entry: any) => entry.phase === 'deploy')!;
+    check(deploy.state === 'Eligible' && deploy.target === stagingTarget, 'Deployment must be eligible for exactly the staging target.');
+    await database.begin(tx => requireReleaseRoute(tx, { projectId: project.id, runId, phaseKey: 'deploy', target: stagingTarget! }));
+    await refused(database.begin(tx => requireReleaseRoute(tx, { projectId: project.id, runId, phaseKey: 'deploy', target: 'another-target' })), 'release_evidence_unavailable');
+    evidence.development = { revision: 2, deployTarget: deploy.target };
+
+    // Metrics access granted during verification: a review is due, then a bounded load test runs through its own phase.
+    await supply('metrics', { reference: 'fixture-metrics' });
+    await supply('test-environment', { reference: 'fixture-test-environment', limits: { maxConcurrency: 20, maxDurationSeconds: 60 } });
+    check(await database.begin(tx => reviewStrategy(tx, project.id, itemId)) === 'revised', 'Granting metrics must produce a strategy review.');
+    check(((await readCurrentStrategy(database, project.id, itemId))!.verification as any).reviewNeeded?.includes('metrics-available'), 'The review must name the new metrics access.');
+    await refused(revise(itemId, 'strategy-load-too-big', proposal(3, 'development-target', 'Load test too large.', { metrics: true, load: { concurrency: 500, durationSeconds: 30 } })), 'strategy_not_viable');
+    await revise(itemId, 'strategy-load', proposal(3, 'development-target', 'Metrics are available, so monitor and load test before release.', { metrics: true, load: { concurrency: 10, durationSeconds: 30 } }));
+    check(await phaseState(itemId, 'load-verify') === 'Eligible', 'The load phase must be eligible with metrics, a test environment and limits.');
+    // Access to the metrics is withdrawn: only the load phase is held and independent work continues.
+    await database.unsafe("update bp_artifacts set allowed_user_ids=array['someone-else'] where project_id=$1 and id='metrics'", [project.id]);
+    await refused(admit(runId, 'load-verify'), 'strategy_ineligible');
+    check(await database.begin(tx => reviewStrategy(tx, project.id, itemId)) === 'revised', 'Revoking metrics must produce a system revision.');
+    check(await phaseState(itemId, 'load-verify') === 'Held' && await phaseState(itemId, 'verify') === 'Eligible' && await phaseState(itemId, 'deploy') === 'Eligible', 'Only the load phase may be held.');
+    evidence.metrics = { granted: 'metrics-available', revoked: 'load-verify held, verify and deploy eligible' };
+
+    // Access revoked before dispatch: the action does not start, the platform explains why, restoration needs the Lead.
+    await setReadiness('release', 'Blocked');
+    await refused(admit(runId, 'deploy'), 'strategy_ineligible');
+    check(await database.begin(tx => reviewStrategy(tx, project.id, itemId)) === 'revised' && await phaseState(itemId, 'deploy') === 'Held', 'Revoked readiness must hold deployment in chat.');
+    await setReadiness('release', 'Ready');
+    await database.begin(tx => reviewStrategy(tx, project.id, itemId));
+    check(await phaseState(itemId, 'deploy') === 'Held', 'Restored access must not re-enable held work on its own.');
+    const current = (await readCurrentStrategy(database, project.id, itemId))!;
+    await revise(itemId, 'strategy-restore', proposal(current.revision, 'development-target', 'Release access is restored; resume the deployment path.'));
+    check(await phaseState(itemId, 'deploy') === 'Eligible', 'The Lead revision must make deployment eligible again.');
+    const notices = await database.unsafe<{ state: string }>("select state from bp_strategy_notices where project_id=$1 and work_item_id=$2", [project.id, itemId]);
+    check(notices.length >= 7 && notices.every(row => row.state === 'Published'), 'Every revision must be explained in chat.');
+
+    // An attempt stays addressable under the revision it ran under, and a successor never repeats an uncertain effect.
+    const [occurrence] = await database.unsafe<{ id: string }>("select id from bp_phase_occurrences where project_id=$1 and run_id=$2 and occurrence=1", [project.id, runId]);
+    await database.unsafe("update bp_action_attempts set output_revisions=$4::text::jsonb where project_id=$1 and run_id=$2 and occurrence_id=$3 and attempt=1", [project.id, runId, occurrence.id, JSON.stringify([{ type: 'request-brief', revisionId: 'strategy-fixture-output' }])]);
+    await database.begin(tx => linkStrategyAttempt(tx, { projectId: project.id, workItemId: itemId, revision: 2, runId, occurrenceId: occurrence.id, attempt: 1 }));
+    await database.unsafe("insert into bp_phase_activity_receipts(project_id,run_id,occurrence_id,attempt,request_digest,state) values($1,$2,$3,1,$4,'Running')", [project.id, runId, occurrence.id, 'f'.repeat(64)]);
+    const latest = (await readCurrentStrategy(database, project.id, itemId))!;
+    await refused(revise(itemId, 'strategy-successor-held', proposal(latest.revision, 'sandbox', 'The plan changes; continue remaining work in a successor.'), { successor: { interpretation: { workflowId: 'feature-development' } } }), 'strategy_effect_unreconciled');
+    await database.unsafe("update bp_phase_activity_receipts set state='Completed',outcome='{\"kind\":\"complete\",\"result\":\"reconciled\"}'::jsonb,completed_at=now() where project_id=$1 and run_id=$2", [project.id, runId]);
+    const successor = await revise(itemId, 'strategy-successor', proposal(latest.revision, 'sandbox', 'The plan changes; continue remaining work in a successor.'), { successor: { interpretation: { workflowId: 'feature-development' } } }) as any;
+    check(successor.successorOf === runId && successor.notice === 'visible', 'The successor must continue the same work item.');
+    await refused(admit(runId, 'verify'), 'strategy_superseded');
+    const provenance = await database.begin(tx => strategyForEvidence(tx, project.id, 'strategy-fixture-output'));
+    check(provenance?.revision === 2, 'Earlier evidence must stay addressable under its original revision.');
+    evidence.recovery = { successorOf: successor.successorOf, evidenceRevision: provenance.revision };
+    return evidence;
+  } finally {
+    if (stagingTarget === undefined) delete process.env.STAGING_TARGET_ID; else process.env.STAGING_TARGET_ID = stagingTarget;
+  }
+}
+
 const engineUrl = process.env.WORKFLOW_ENGINE_URL!;
 const engineToken = process.env.WORKFLOW_ENGINE_TOKEN!;
 async function gateway(path: string, body: unknown) {
@@ -228,6 +343,10 @@ app.post('/fixture-reconcile', async context => {
     if (current[name]?.state === 'uncertain') await gateway('/reconcile', { run: binding(run) });
   }
   return context.json({ reconciled: true });
+});
+app.post('/fixture-strategy', async context => {
+  try { return context.json({ verified: true, evidence: await runStrategyCases() }); }
+  catch (error) { return context.json({ error: error instanceof Error ? error.message : 'unknown' }, 409); }
 });
 app.get('/fixture-verify', async context => {
   const current = await status() as Record<string, { state?: string }>;

@@ -1,7 +1,7 @@
 import { ProductError, type ProductActor } from "./access.js";
 import { releaseSummary } from "./release-summary.js";
 import { requireNativeBotContext, type VerifiedNativeRun } from "./native-context.js";
-import { boundGuidance } from "./feedback-context.js";
+import { boundGuidance, selectGuidance } from "./feedback-context.js";
 import { readGuidance, readGuidanceConflicts } from "./feedback.js";
 import { resolveAssignedArtifact, roleMayReadArtifact, type ArtifactRoleGrant } from "./store.js";
 import { requireReadyReports } from "./readiness-gate.js";
@@ -21,7 +21,9 @@ export async function callNativeProjectTool(module: ProductModule, actor: Produc
       (artifactRequest ? Object.keys(input.args).some(key => !["artifactId", "revisionId"].includes(key)) ||
         typeof input.args.artifactId !== "string" || !input.args.artifactId.trim() || input.args.artifactId.length > 200 ||
         (input.args.revisionId !== undefined && (typeof input.args.revisionId !== "string" || !input.args.revisionId.trim() || input.args.revisionId.length > 200))
-        : Object.keys(input.args).length > 0)) {
+        : input.name === "project_memory"
+          ? Object.keys(input.args).some(key => key !== "query") || (input.args.query !== undefined && (typeof input.args.query !== "string" || input.args.query.length > 500 || input.args.query.includes("\0")))
+          : Object.keys(input.args).length > 0)) {
     return { text: refusal, isError: true };
   }
   try {
@@ -87,9 +89,14 @@ export async function callNativeProjectTool(module: ProductModule, actor: Produc
         return { workflows: business.workflows ?? [], roles: business.roles ?? [], actions: business.actions ?? [] };
       }
       if (input.name === "project_memory") {
+        // The same eligibility serves automatic and explicit reads: current revisions from origins this
+        // viewer can still read, filtered to the intent when one is given, then bounded.
         const guidance = await readGuidance(transaction, actor, project.id, assignmentId);
         const conflicts = await readGuidanceConflicts(transaction, actor, project.id, assignmentId);
-        return { projectId: project.id, assignmentId, guidance: guidance.map(({ id, revision, guidance }) => ({ id, revision, guidance })), conflicts };
+        const selected = selectGuidance(guidance, { ...(typeof input.args.query === "string" ? { intent: input.args.query } : {}), maxChars: 8000, maxEntries: 20 });
+        return { projectId: project.id, assignmentId, omitted: selected.omitted, conflicts,
+          guidance: selected.entries.map(({ id, revision, guidance, applicability, conflicted }) => ({ id, revision, guidance,
+            ...(applicability ? { applicability } : {}), ...(conflicted ? { conflicted: true } : {}) })) };
       }
       if (input.name === "project_artifacts") {
         const artifacts = await transaction.unsafe<{ id: string; typeKey: string; status: string; revisionId: string | null }>(`
@@ -163,8 +170,8 @@ async function withEngineState(module: ProductModule, actor: ProductActor, proje
 }
 
 /** Build native tools only for a verified project turn; each call rechecks access. */
-export async function nativeProjectTools<T, U>(module: ProductModule, actor: ProductActor,
-  run: VerifiedNativeRun, parameters: T, artifactParameters: U, stillAllowed: () => Promise<boolean>) {
+export async function nativeProjectTools<T, U, M = T>(module: ProductModule, actor: ProductActor,
+  run: VerifiedNativeRun, parameters: T, artifactParameters: U, stillAllowed: () => Promise<boolean>, options: { intent?: string; memoryParameters?: M } = {}) {
   const invoke = async (name: string, args: unknown) => {
     try { if (!await stillAllowed()) return { text: refusal, isError: true }; }
     catch { return { text: refusal, isError: true }; }
@@ -179,7 +186,7 @@ export async function nativeProjectTools<T, U>(module: ProductModule, actor: Pro
   if (!initial || initial.isError) return [];
   let memoryDescription = "Read this role's project-specific feedback alongside your skills. Ask the user to clarify unresolved conflicts before relying on either version. Feedback does not grant permissions or change workflow rules.";
   try {
-    const memory = await invoke("project_memory", {});
+    const memory = await invoke("project_memory", options.intent?.trim() ? { query: options.intent.trim().slice(0, 500) } : {});
     const value = memory && !memory.isError ? JSON.parse(memory.text) as { guidance?: unknown; conflicts?: unknown } : null;
     if (value && Array.isArray(value.guidance)) {
       const bounded = boundGuidance(value.guidance as { guidance: string }[], 4000, 20);
@@ -193,7 +200,7 @@ export async function nativeProjectTools<T, U>(module: ProductModule, actor: Pro
   return [
     { name: "project_context", ref: "project/project_context", description: "Read the project state, role and setup inputs visible to this role. An empty artifacts list means no inputs are visible to this role. Operational means required setup and readiness checks passed; do not infer that source is missing from an empty list.", parameters,
       execute: async (args: unknown) => (await invoke("project_context", args))!.text },
-    { name: "project_memory", ref: "project/project_memory", description: memoryDescription, parameters,
+    { name: "project_memory", ref: "project/project_memory", description: memoryDescription, parameters: options.memoryParameters ?? parameters,
       execute: async (args: unknown) => (await invoke("project_memory", args))!.text },
     { name: "project_artifacts", ref: "project/project_artifacts", description: "List the structured project artifacts this role can read.", parameters,
       execute: async (args: unknown) => (await invoke("project_artifacts", args))!.text },

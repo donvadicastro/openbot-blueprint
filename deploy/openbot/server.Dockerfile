@@ -30,7 +30,11 @@ COPY deploy/openbot/team-intake/setup-form.tsx app/src/components/channels/team-
 COPY deploy/openbot/team-intake/project-folder-picker.tsx app/src/components/channels/project-folder-picker.tsx
 COPY deploy/openbot/team-intake/team-projects.tsx app/src/components/channels/team-projects.tsx
 COPY deploy/openbot/team-intake/business-projects.tsx app/src/components/channels/business-projects.tsx
+COPY deploy/openbot/team-intake/worker-readiness.tsx app/src/components/channels/worker-readiness.tsx
 COPY deploy/openbot/team-intake/project-chat-work.tsx app/src/components/channels/project-chat-work.tsx
+COPY deploy/openbot/team-intake/project-navigation.tsx app/src/components/channels/project-navigation.tsx
+# Blueprint-owned theme; install.ts mounts it from the sidebar and verifies the host tokens it maps.
+COPY deploy/openbot/team-intake/project-theme.css app/src/components/channels/project-theme.css
 COPY deploy/openbot/team-intake/workflow-status-message.ts app/src/components/channels/workflow-status-message.ts
 COPY deploy/openbot/team-intake/projects-route.tsx app/src/routes/_authed/_app/projects.tsx
 COPY src/setup-form.ts src/readiness.ts app/src/lib/team-setup/
