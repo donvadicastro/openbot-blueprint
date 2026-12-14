@@ -477,7 +477,7 @@ import "@/components/channels/project-theme.css";`],
       runtimeAgentId={runtimeAgentId}
     />`,
      `    <TeamSetupGate key={channel.id} channel={channel}>
-      {channel.businessProject && <ProjectScrollback key={\`history:\${channel.id}\`} projectId={channel.businessProject.id} conversationId={channel.id} includeCurrent={channel.businessProject.threadsEnabled} />}
+      {channel.businessProject && <ProjectScrollback key={\`history:\${channel.id}\`} projectId={channel.businessProject.id} conversationId={channel.id} updates={!channel.businessProject.threadsEnabled} />}
       {channel.businessProject?.threadsEnabled ? <ProjectLeadThreads projectId={channel.businessProject.id} conversationId={channel.id} /> : <>
         {channel.businessProject && <ProjectChatWork key={channel.id} projectId={channel.businessProject.id} conversationId={channel.id} />}
         <ChannelChat channel={channel} runtimeAgentId={runtimeAgentId} />
@@ -498,7 +498,7 @@ import "@/components/channels/project-theme.css";`],
           </a>
         )}`],
     ["<GroupChat channelId={channelId} key={channelId} />",
-     `{channel.data?.businessProject && <ProjectScrollback key={\`history:\${channelId}\`} projectId={channel.data.businessProject.id} conversationId={channelId} includeCurrent={channel.data.businessProject.threadsEnabled} />}
+     `{channel.data?.businessProject && <ProjectScrollback key={\`history:\${channelId}\`} projectId={channel.data.businessProject.id} conversationId={channelId} updates={!channel.data.businessProject.threadsEnabled} />}
       {channel.data?.businessProject?.threadsEnabled ? <ProjectLeadThreads key={channelId} projectId={channel.data.businessProject.id} conversationId={channelId} /> : <>
         {channel.data?.businessProject && <ProjectChatWork key={channelId} projectId={channel.data.businessProject.id} conversationId={channelId} />}
         <GroupChat channelId={channelId} key={channelId} projectSource={channel.data?.project?.source} />
