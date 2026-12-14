@@ -24,11 +24,6 @@ const threadMessages = new Map([
   ].join('\n') }]],
   ['c', [{ ...threadAuthor, id: 'c1', text: 'Second independent request', state: 'Answered', answeredAt: null, answer: 'Second result' }]],
 ]);
-const threadNotices = new Map([
-  ['a', []],
-  ['b', [{ id: 'notice-build', text: 'The Team Lead asked QA to verify the build.', publishedAt: '2026-01-02T14:04:00.000Z' }]],
-  ['c', []],
-]);
 // Distinct names keep these fixtures from satisfying the work-view assertions below.
 const worker = (roleKey:string,name:string,state:string,label:string,extra:Record<string,unknown>={}) => ({roleKey,assignmentId:`assignment-${roleKey}`,name,status:state==='red'?'Blocked':'Ready',state,label,reason:null,checks:[],capabilities:[],issues:[],detailsRestricted:false,checkedAt:null,actions:[],...extra});
 const readinessBody = () => ({workers:[
@@ -71,9 +66,8 @@ window.fetch = async (input, init) => {
         authorName:messages[0].authorName,createdAt:messages[0].createdAt})) });
     if (url.pathname.endsWith('/messages') && init?.method==='POST') {
       const message = JSON.parse(String(init.body));
-      const threadId = message.threadId ?? `new-${threadMessages.size+1}`;
-      if (!threadMessages.has(threadId)) threadMessages.set(threadId, []);
-      const messages = threadMessages.get(threadId)!;
+      const messages = threadMessages.get(message.threadId);
+      if (!messages) return Response.json({error:'Unknown thread'}, {status:404});
       const pending = messages.find(item => item.state === 'Running');
       if (pending) {
         pending.state = 'Answered';
@@ -82,11 +76,10 @@ window.fetch = async (input, init) => {
       }
       messages.push({id:message.messageId,text:message.text,state:'Answered',answer:'Clarification received',authorName:'Riley Chen',
         createdAt:'2026-01-02T14:01:00.000Z',responderName:'Avery',answeredAt:'2026-01-02T14:03:00.000Z'});
-      return Response.json({threadId,messageId:message.messageId}, {status:202});
+      return Response.json({threadId:message.threadId,messageId:message.messageId}, {status:202});
     }
     const id = url.pathname.split('/').at(-1)!;
-    return Response.json({id,archived:false,workItemId:null,messages:threadMessages.get(id) ?? [],references:[],
-      notices:threadNotices.get(id) ?? []});
+    return Response.json({id,archived:false,workItemId:null,messages:threadMessages.get(id) ?? [],references:[],notices:[]});
   }
   if (url.pathname==='/api/products' && init?.method==='POST') {
     createPosts++;
@@ -378,17 +371,47 @@ async function runNavigation(){
     document.body.appendChild(threadHost);
     const threadRoot = createRoot(threadHost);
     threadRoot.render(<QueryClientProvider client={new QueryClient()}><ProjectLeadThreads projectId="project" conversationId="channel" /></QueryClientProvider>);
-    const chip = (text:string) => [...threadHost.querySelectorAll<HTMLButtonElement>('.bp-request-chip')].find(button => button.textContent?.includes(text));
-    const timeline = () => threadHost.querySelector<HTMLOListElement>('[role="log"]');
-    await until('request chips',()=>chip('Waiting request')&&chip('First independent request')&&chip('Second independent request'));
-    // The latest request is open inline and the reader is looking at a chat, not a list of links.
-    await until('latest conversation shown',()=>timeline()?.textContent?.includes('Waiting request'));
-    expect(!document.querySelector('dialog[data-bp-surface="team-lead-thread"]'),'threads open inline instead of in a modal');
-    const scroll = threadHost.querySelector<HTMLElement>('.bp-chat-scroll')!;
-    const composerBox = threadHost.querySelector<HTMLElement>('.bp-chat-composer')!;
-    expect(scroll && composerBox.getBoundingClientRect().top >= scroll.getBoundingClientRect().bottom - 1,'the composer sits below the conversation like a chat');
+    const getThreadDrawer = () => document.querySelector<HTMLDialogElement>('dialog[data-bp-surface="team-lead-thread"]');
+    const threadButtons = () => [...threadHost.querySelectorAll<HTMLButtonElement>('button[aria-haspopup="dialog"]')];
+    const threadButton = (message: string) => threadButtons().find(button => button.lastElementChild?.previousElementSibling?.textContent === message);
+    const waiting = await until('three threads',()=>threadButtons().length === 3 && threadButton('Waiting request'));
+    const first = await until('first finished thread',()=>threadButton('First independent request'));
+    expect(threadButtons().every(button => {
+      const control = button.lastElementChild;
+      const preview = control?.previousElementSibling?.getBoundingClientRect();
+      const link = control?.getBoundingClientRect();
+      return control?.textContent === 'Open thread' && preview && link && link.width > 0 &&
+        link.top >= preview.bottom && Math.abs(link.left - preview.left) < 1;
+    }),'each thread has a left-aligned open control below its preview');
+    expect(first.querySelector('strong')?.textContent==='Morgan Lee' && first.querySelector('time')?.dateTime===requestTime,'the thread preview identifies its sender and send time');
+    const rootComposer = threadHost.querySelector<HTMLTextAreaElement>('textarea')!;
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value')!.set!.call(rootComposer,'Unsent top-level message');
+    rootComposer.dispatchEvent(new Event('input',{bubbles:true}));
+    (first.lastElementChild as HTMLElement).click();
+    const firstDrawer = await until('thread drawer',getThreadDrawer);
+    await until('Markdown heading in the reply',()=>firstDrawer.querySelector('h3')?.textContent==='First result');
+    expect(firstDrawer.querySelector('ul li [data-streamdown="strong"]')?.textContent==='Verified','Markdown lists and emphasis render in the reply');
+    expect(firstDrawer.querySelector('code')?.textContent?.includes('candidate ready'),'Markdown fenced code renders in the reply');
+    expect(firstDrawer.querySelector('a[href="https://example.com/release"]')?.textContent==='release notes','Markdown links render in the reply');
+    expect(!firstDrawer.querySelector('#raw-thread-html'),'raw HTML does not create elements in the reply');
+    const firstMetadata = [...firstDrawer.querySelectorAll('.bp-thread-meta')];
+    const localTime = new Intl.DateTimeFormat(undefined,{ dateStyle:'medium',timeStyle:'short' });
+    expect(firstMetadata.map(meta=>meta.querySelector('strong')?.textContent).join(',')==='Morgan Lee,Avery','the thread shows the sender and responder');
+    expect(firstMetadata.map(meta=>meta.querySelector('time')?.dateTime).join(',')===`${requestTime},${replyTime}` &&
+      firstMetadata[1].querySelector('time')?.textContent===localTime.format(new Date(replyTime)),'each message shows its own timestamp in local time');
+    expect(firstDrawer.matches(':modal') && first.getAttribute('aria-expanded')==='true' && document.activeElement?.tagName==='H2','the thread opens as a modal drawer and takes focus');
+    expect(!threadHost.contains(firstDrawer) && !firstDrawer.textContent?.includes('Second result'),'the thread drawer stays outside the list and shows only its own result');
+    const threadBounds = firstDrawer.getBoundingClientRect();
+    expect(threadBounds.width<window.innerWidth && getComputedStyle(firstDrawer).right==='0px','the thread drawer is attached to the right edge');
+    waiting.focus();
+    expect(firstDrawer.contains(document.activeElement),'the thread drawer keeps focus inside');
+    firstDrawer.dispatchEvent(new Event('cancel',{cancelable:true}));
+    await expectDrawerClosed(firstDrawer,'Escape closes the thread drawer');
+    expect(document.activeElement===first && rootComposer.value==='Unsent top-level message','closing restores focus and preserves the top-level draft');
+    waiting.click();
+    const waitingDrawer = await until('waiting thread drawer',getThreadDrawer);
     const typingSelector = '[role="status"][aria-label="Avery is typing"]';
-    const indicator = await until('typing indicator',()=>threadHost.querySelector(typingSelector));
+    const indicator = await until('typing indicator',()=>waitingDrawer.querySelector(typingSelector));
     const dots = [...indicator.querySelectorAll('.bp-thread-typing[aria-hidden="true"] > span')];
     const responder = indicator.querySelector('strong');
     expect(responder?.textContent==='Avery' && responder.getBoundingClientRect().width>0,'the pending reply names the responder visibly');
@@ -396,52 +419,26 @@ async function runNavigation(){
     if (!window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
       expect(dots.every(dot=>getComputedStyle(dot).animationName==='bp-thread-typing-bounce'),'the typing dots animate');
     }
-    // Switching requests swaps the conversation in place and leaves the composer where it is.
-    const threadComposer = threadHost.querySelector<HTMLTextAreaElement>('.bp-chat-composer textarea')!;
-    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value')!.set!.call(threadComposer,'Unsent follow-up');
-    threadComposer.dispatchEvent(new Event('input',{bubbles:true}));
-    chip('First independent request')!.click();
-    await until('Markdown heading in the reply',()=>timeline()?.querySelector('h3')?.textContent==='First result');
-    expect(timeline()!.querySelector('ul li [data-streamdown="strong"]')?.textContent==='Verified','Markdown lists and emphasis render in the reply');
-    expect(timeline()!.querySelector('code')?.textContent?.includes('candidate ready'),'Markdown fenced code renders in the reply');
-    expect(timeline()!.querySelector('a[href="https://example.com/release"]')?.textContent==='release notes','Markdown links render in the reply');
-    expect(!timeline()!.querySelector('#raw-thread-html'),'raw HTML does not create elements in the reply');
-    expect(!timeline()!.textContent?.includes('Second result'),'only the chosen request is in the conversation');
-    expect(threadHost.querySelector<HTMLTextAreaElement>('.bp-chat-composer textarea')?.value==='Unsent follow-up','switching requests keeps the follow-up draft');
-    const firstMetadata = [...timeline()!.querySelectorAll('.bp-thread-meta')];
-    const localTime = new Intl.DateTimeFormat(undefined,{ dateStyle:'medium',timeStyle:'short' });
-    expect(firstMetadata.map(meta=>meta.querySelector('strong')?.textContent).slice(0,2).join(',')==='Morgan Lee,Avery','the conversation shows the sender and responder');
-    expect(firstMetadata[0].querySelector('time')?.dateTime===requestTime &&
-      firstMetadata[1].querySelector('time')?.dateTime===replyTime &&
-      firstMetadata[1].querySelector('time')?.textContent===localTime.format(new Date(replyTime)),'each message shows its own timestamp in local time');
-    // A delegation is a Team Lead chat message, placed by time with the rest of the conversation.
-    const notice = [...timeline()!.querySelectorAll('li')].find(entry=>entry.textContent?.includes('The Team Lead asked QA to verify the build.'));
-    expect(notice?.querySelector('.bp-thread-meta strong')?.textContent==='Team Lead' && !!notice.querySelector('time'),'a delegation appears as a Team Lead chat message');
-    // Replying continues the selected conversation and the answer arrives in the same timeline.
-    chip('Waiting request')!.click();
-    await until('waiting request selected',()=>timeline()?.textContent?.includes('Waiting request'));
-    const reply = threadHost.querySelector<HTMLTextAreaElement>('.bp-chat-composer textarea')!;
+    const reply = waitingDrawer.querySelector<HTMLTextAreaElement>('textarea')!;
     Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value')!.set!.call(reply,'Clarify only this request');
     reply.dispatchEvent(new Event('input',{bubbles:true}));
     const send = await until('enabled reply',()=>{ const button=buttonText('Send reply'); return button&&!button.disabled&&button; });
     send.click();
-    await until('sent message appears immediately',()=>timeline()?.textContent?.includes('Clarify only this request'));
-    await until('in-thread reply',()=>timeline()?.textContent?.includes('Clarification received'));
-    expect([...timeline()!.querySelectorAll('.bp-thread-meta strong')].some(name=>name.textContent==='Riley Chen'),'the reply keeps its author in the chat');
-    // A new request starts its own conversation without hiding the chat.
-    chip('New request')!.click();
-    await until('new request composer',()=>threadHost.textContent?.includes('Ask the Team Lead for what you need.'));
-    expect(!timeline()?.textContent?.includes('Clarification received'),'starting a request clears the previous conversation');
-    const fresh = threadHost.querySelector<HTMLTextAreaElement>('.bp-chat-composer textarea')!;
-    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value')!.set!.call(fresh,'Start a separate request');
-    fresh.dispatchEvent(new Event('input',{bubbles:true}));
-    const createRequest = await until('enabled new request',()=>{ const button=buttonText('Send message'); return button&&!button.disabled&&button; });
-    createRequest.click();
-    await until('new request answered',()=>timeline()?.textContent?.includes('Clarification received'));
-    await until('new request chip',()=>chip('Start a separate request'));
+    await until('in-thread reply',()=>waitingDrawer.textContent?.includes('Clarification received'));
+    expect(!waitingDrawer.querySelector(typingSelector),'the indicator disappears when the response arrives');
+    expect([...waitingDrawer.querySelectorAll('.bp-thread-meta strong')].map(name=>name.textContent).join(',')==='Morgan Lee,Riley Chen,Avery,Avery','messages and replies appear in send order with their own authors');
+    waitingDrawer.dispatchEvent(new MouseEvent('click',{bubbles:true,clientX:1,clientY:10}));
+    await expectDrawerClosed(waitingDrawer,'backdrop closes the thread drawer');
+    waiting.click();
+    const reopenedThread = await until('reopened thread drawer',getThreadDrawer);
+    await until('reopened thread',()=>reopenedThread.textContent?.includes('Clarify only this request'));
+    reopenedThread.querySelector<HTMLButtonElement>('[aria-label="Close thread"]')!.click();
+    await expectDrawerClosed(reopenedThread,'close button closes the thread drawer');
+    waiting.click();
+    await until('thread is open before revoking access',()=>getThreadDrawer()?.open);
     threadAccess=false;
     await until('revoked thread hidden',()=>threadHost.textContent?.includes('Team Lead threads are unavailable.'));
-    expect(!threadHost.textContent?.includes('Clarification received'),'access loss clears thread content');
+    expect(!getThreadDrawer() && !threadHost.textContent?.includes('Clarification received'),'access loss clears thread content');
     threadRoot.unmount();
     document.body.dataset.testResult='PASS';
   } catch (error) {

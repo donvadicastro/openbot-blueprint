@@ -15,7 +15,7 @@
 
 ## Thread intake and interface
 
-- The pinned app built successfully. Chrome passed at desktop and narrow widths with the conversation inline: the latest request opens in the chat, switching requests keeps the draft, a sent message and the Team Lead reply appear in the same timeline with their authors, a new request starts its own conversation, and access loss clears the content. A live single-user session also sent a chat message and showed the Team Lead reply without a modal or thread list.
+- The pinned app built successfully. Chrome passed at desktop and narrow widths, including thread selection, an in-thread reply, reopening, and clearing content on access loss.
 - The PostgreSQL fixture claimed three distinct roots in parallel, kept a reply behind its own root, and reconstructed history and provider input from the originating thread.
 - The pinned server typecheck and signed SQL integration passed. Planning the same root twice reused its work item, and an invalid turn claim could not start work. An independent root retained its own history and no work link.
 - A status lookup with a trusted thread claim returned only the work linked to that thread. An unlinked root received an empty work list even though there were other runs in the same conversation.
@@ -37,7 +37,7 @@
 
 | Criterion | Evidence and remaining trial scope |
 | --- | --- |
-| SC-001 | PostgreSQL verified simultaneous claims for three roots, isolated provider input, root-bound work, and ordered replies. The browser exercised switching conversations, replying in place, starting a separate request, and removing inaccessible content. The end-to-end trial with a live model and three independently completed outcomes after a deliberate clarification hold remains unrun. |
+| SC-001 | PostgreSQL verified simultaneous claims for three roots, isolated provider input, root-bound work, and ordered replies. The browser exercised selecting, replying, reopening, and removing inaccessible content. The end-to-end trial with a live model and three independently completed outcomes after a deliberate clarification hold remains unrun. |
 | SC-002 | Lima verified compatible integration, an isolated conflict, and a continuing independent draft. PostgreSQL covered prerequisite cycles and exact-result resume. The fixtures exercise the provider and coordinator separately. |
 | SC-003 | The disposable staging target exercised contention, stale-generation rejection, candidate reapproval, and receipt verification. The Lima fixture exercised the underlying content preservation. The staging fixture records verified candidate identities, so the final environment content was not inspected on a live deployment. |
 | SC-004 | Git and staging recovered the original effect receipts without duplicate writes. The browser independently verified hold and recovery views. |

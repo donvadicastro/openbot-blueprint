@@ -252,8 +252,8 @@ export async function readTeamLeadThread(tx: ProductQuery, actor: ProductActor, 
       order by (m.message_id=$4) desc,m.created_at desc,m.message_id desc limit 200
     ) recent order by "createdAt",id`, [projectId, channelId, threadId, head.rootMessageId]);
   const references = await authorizedThreadDecisions(tx, actor, projectId, threadId);
-  const notices = head.workItemId ? await tx.unsafe<{ id: string; text: string; publishedAt: string }>(`
-    select n.notice_key as id,n.body->>'text' as text,n.published_at as "publishedAt" from bp_chat_notices n
+  const notices = head.workItemId ? await tx.unsafe<{ id: string; text: string }>(`
+    select n.notice_key as id,n.body->>'text' as text from bp_chat_notices n
     join bp_lead_requests r on (r.project_id,r.id)=(n.project_id,n.request_id)
     where n.project_id=$1 and r.work_item_id=$2 and n.channel_id=$3 and n.state='Published'
     order by n.published_at desc,n.notice_key desc limit 20`, [projectId, head.workItemId, channelId]) : [];
