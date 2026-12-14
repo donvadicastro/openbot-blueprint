@@ -422,8 +422,11 @@ async function runNavigation(){
     const reply = waitingDrawer.querySelector<HTMLTextAreaElement>('textarea')!;
     Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value')!.set!.call(reply,'Clarify only this request');
     reply.dispatchEvent(new Event('input',{bubbles:true}));
-    const send = await until('enabled reply',()=>{ const button=buttonText('Send reply'); return button&&!button.disabled&&button; });
-    send.click();
+    expect(waitingDrawer.textContent?.includes('Enter sends · Shift+Enter adds a line'),'the composer explains Enter and Shift+Enter');
+    reply.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',shiftKey:true,bubbles:true,cancelable:true}));
+    await new Promise(resolve=>setTimeout(resolve,150));
+    expect(reply.value==='Clarify only this request' && !waitingDrawer.textContent?.includes('Clarification received'),'Shift+Enter does not send the message');
+    reply.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true,cancelable:true}));
     await until('in-thread reply',()=>waitingDrawer.textContent?.includes('Clarification received'));
     expect(!waitingDrawer.querySelector(typingSelector),'the indicator disappears when the response arrives');
     expect([...waitingDrawer.querySelectorAll('.bp-thread-meta strong')].map(name=>name.textContent).join(',')==='Morgan Lee,Riley Chen,Avery,Avery','messages and replies appear in send order with their own authors');

@@ -534,12 +534,21 @@ function LeadComposer({ endpoint, threadId, onSent }: {
   }}>
     <label className="block text-sm font-medium">{label}
       <textarea className="mt-1 block w-full rounded-md border bg-background p-2 font-normal" rows={2} maxLength={20000}
-        value={text} disabled={sending} onChange={event => setText(event.target.value)} />
+        value={text} disabled={sending} onChange={event => setText(event.target.value)}
+        onKeyDown={event => {
+          if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
+            event.preventDefault();
+            event.currentTarget.form?.requestSubmit();
+          }
+        }} />
     </label>
     {error && <p role="alert" className="text-sm">{error}</p>}
-    <button className="rounded-md border px-3 py-1 text-sm" disabled={sending || !text.trim()} type="submit">
-      {sending ? 'Sending…' : threadId ? 'Send reply' : 'Send message'}
-    </button>
+    <div className="flex items-center justify-between gap-2">
+      <span className="text-xs text-muted-foreground">Enter sends · Shift+Enter adds a line</span>
+      <button className="rounded-md border px-3 py-1 text-sm" disabled={sending || !text.trim()} type="submit">
+        {sending ? 'Sending…' : threadId ? 'Send reply' : 'Send message'}
+      </button>
+    </div>
   </form>;
 }
 
