@@ -24,6 +24,9 @@ const workflowStatusReasons = new Map([
   ['The staging effect was not confirmed; reconcile it before continuing.', 'release-reconciliation'],
   ['The approved deployment could not be confirmed; reconcile it before continuing.', 'release-reconciliation'],
   ['The approved deployment could not be reconciled.', 'release-reconciliation'],
+  ['The shared staging environment is waiting for verification of another release.', 'release-shared-busy'],
+  ['Staging changed after approval. Prepare and approve a candidate for the current staging state.', 'release-shared-stale'],
+  ['This release needs separate authorization to retire earlier outcomes.', 'release-retirement-required'],
   ['The release was rejected by the approver.', 'release-rejected'],
   ['The outcome referenced a phase outside the pinned plan.', 'workflow-plan-invalid'],
   ['The workflow exceeded its phase limit.', 'workflow-phase-limit'],
@@ -55,9 +58,15 @@ export async function unreconciledEffects(tx: ProductQuery, projectId: string, r
   const phases = await tx.unsafe<{ phaseKey: string; actionKey: string }>(`select o.phase_key as "phaseKey",o.action_key as "actionKey"
     from bp_phase_activity_receipts x join bp_phase_occurrences o on (o.project_id,o.run_id,o.id)=(x.project_id,x.run_id,x.occurrence_id)
     where x.project_id=$1 and x.run_id=$2 and x.state='Running' for share of x,o`, [projectId, runId]);
-  const releases = await tx.unsafe<{ proposalId: string }>(`select proposal_id as "proposalId" from bp_release_effects
-    where project_id=$1 and run_id=$2 and state<>'Confirmed' for share`, [projectId, runId]);
-  return [...phases, ...releases.map(() => ({ phaseKey: 'deploy', actionKey: 'deploy' }))];
+  const releases = await tx.unsafe<{ proposalId: string }>(`select e.proposal_id as "proposalId" from bp_release_effects e
+    where e.project_id=$1 and e.run_id=$2 and e.state<>'Confirmed'
+      and not exists (select 1 from bp_shared_operation_intents operation where operation.project_id=e.project_id
+        and operation.run_id=e.run_id and operation.binding#>>'{evidence,releaseOperationId}'=e.operation_key
+        and operation.state='Absent') for share of e`, [projectId, runId]);
+  const shared = await tx.unsafe<{ phaseKey: string; actionKey:string }>(`select o.phase_key as "phaseKey",o.action_key as "actionKey"
+    from bp_shared_operation_intents i join bp_phase_occurrences o on (o.project_id,o.run_id,o.id)=(i.project_id,i.run_id,i.occurrence_id)
+    where i.project_id=$1 and i.run_id=$2 and i.state in ('Reserved','Applying','Uncertain','Confirmed') for share of i,o`,[projectId,runId]);
+  return [...phases, ...shared, ...releases.map(() => ({ phaseKey: 'deploy', actionKey: 'deploy' }))];
 }
 
 /** Deliver a durable wake-up only while the original work remains authorized. */

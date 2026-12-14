@@ -44,3 +44,9 @@ From the repository root, `sh test/integration/temporal-compose.sh` exercises a 
 `bash test/integration/workflow-adapter-compose.sh` also snapshots the disposable product and Temporal databases during a decision wait. It restores them under separate database names, removes transient membership records only in the restored copy, and starts an isolated Temporal server, worker, and product adapter. The restored run completes with one simulated workspace effect while the original remains waiting. This is a fixture recovery test; it does not restore a real VM or prove a coordinated production backup procedure.
 
 Temporal references: [TypeScript SDK](https://docs.temporal.io/develop/typescript), [PostgreSQL deployment example](https://github.com/temporalio/samples-server/blob/main/compose/docker-compose-postgres.yml), and [workflow message passing](https://docs.temporal.io/encyclopedia/workflow-message-passing).
+
+## Team Lead coordination
+
+The product scheduler can pause one run on a durable coordination hold and signal that same occurrence when the hold clears. The private gateway checks the pinned plan and hold ID before resuming the run. Repeated delivery of the same resume signal is idempotent.
+
+For a disposable shared staging trial, give the destination a stable `STAGING_FIXTURE_RESOURCE_ID`. Use the same identity for all aliases of the same physical destination and distinct identities for separate environments. The coordinated adapter reports its current generation, applies a release only at the approved generation, and keeps the destination reserved until verification. The fixture can look up a receipt after a later generation has been deployed. Start a fresh disposable fixture for coordinated tests or reconcile and migrate the current state of an existing target first.

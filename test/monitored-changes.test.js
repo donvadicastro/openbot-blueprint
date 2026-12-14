@@ -232,6 +232,15 @@ test('the scheduler publishes notices first and evaluates changes last, only whe
   const failing = fake([["state='Held' and trigger_kind<>'legacy' and notice_next_attempt_at", () => { throw Error('publication failed'); }], ['', () => []]]);
   await createDispatchScheduler({ database: failing }, { onError: error => errors.push(error.message) }).tick();
   assert.deepEqual(errors, ['publication failed']);
+
+  const failedRefresh = fake([['from bp_work_dependencies d', () => { throw Error('dependency refresh failed'); }], ['', () => []]]);
+  let threadChecked = false;
+  await createDispatchScheduler({ database: failedRefresh }, {
+    onError: error => errors.push(error.message),
+    dispatchLeadTurn: async () => { threadChecked = true; return false; },
+  }).tick();
+  assert.equal(threadChecked, true, 'a dependency refresh failure leaves the thread queue eligible');
+  assert.deepEqual(errors, ['publication failed', 'dependency refresh failed']);
 });
 
 const lead = { assignmentId: 'lead', botId: 'team-lead' };

@@ -10,7 +10,7 @@ const directory = await mkdtemp(join(tmpdir(), 'openbot-routing-test-'));
 const source = join(directory, 'source');
 await mkdir(join(source, 'contract'), { recursive: true });
 await writeFile(join(source, 'package.json'), '{"type":"module"}');
-for (const name of ['workflow-routing.ts', 'workflow-inputs.ts', 'access.ts', 'store.ts', 'canonical-chat.ts', 'readiness-gate.ts', 'workspace.ts', 'lead-requests.ts', 'chat-events.ts', 'work-query.ts', 'native-workflow-tool.ts', 'native-context.ts', 'project-history.ts', 'monitored-changes.ts', 'work-strategy.ts', 'workflow-reconcile.ts']) await copyFile(resolve('deploy/openbot/product', name), join(source, name));
+for (const name of ['workflow-routing.ts', 'workflow-inputs.ts', 'access.ts', 'store.ts', 'canonical-chat.ts', 'readiness-gate.ts', 'workspace.ts', 'lead-requests.ts', 'chat-events.ts', 'work-query.ts', 'native-workflow-tool.ts', 'native-context.ts', 'team-lead-threads.ts', 'project-history.ts', 'monitored-changes.ts', 'work-strategy.ts', 'workflow-reconcile.ts']) await copyFile(resolve('deploy/openbot/product', name), join(source, name));
 for (const name of ['blueprint-contract.ts', 'business.ts', 'schema.ts', 'types.ts', 'readiness.ts']) await copyFile(resolve('src', name), join(source, 'contract', name));
 execFileSync(resolve('node_modules/.bin/tsc'), ['--ignoreConfig', '--noCheck', '--target', 'ES2022', '--module', 'NodeNext', '--moduleResolution', 'NodeNext', '--rootDir', source, '--outDir', join(directory, 'out'), join(source, 'workflow-routing.ts'), join(source, 'native-workflow-tool.ts')], { stdio: 'pipe' });
 await writeFile(join(directory, 'out', 'package.json'), '{"type":"module"}');

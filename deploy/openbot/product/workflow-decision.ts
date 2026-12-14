@@ -5,13 +5,18 @@ import { captureDecisionGuidance } from './feedback.js';
 
 /** Commit an authorized answer and durable signal intent together. */
 export async function answerWorkflowDecision(module: ProductModule, actor: ProductActor, projectId: string,
-  workItemId: string, runId: string, decisionId: string, value: unknown) {
+  workItemId: string, runId: string, decisionId: string, value: unknown, threadId?: string) {
   if (typeof value !== 'string' || !value.trim() || value.length > 4000) throw new ProductError(422, 'invalid_decision', 'Provide an answer to the decision.');
   return module.database.begin(async tx => {
     const project = await requireProject(tx, actor, projectId, 'read');
     if (project.state !== 'Operational') throw new ProductError(409, 'project_not_operational', 'The project must be Operational to answer.');
     // Match the phase transition lock order before locking its decision.
     await tx.unsafe('select id from bp_workflow_runs where project_id=$1 and id=$2 for update', [projectId, runId]);
+    if (threadId) {
+      const [origin] = await tx.unsafe(`select thread_id from bp_team_lead_thread_work
+        where project_id=$1 and work_item_id=$2 and thread_id=$3 for share`, [projectId, workItemId, threadId]);
+      if (!origin) throw new ProductError(404, 'decision_not_found', 'Decision not found.');
+    }
     const [row] = await tx.unsafe<{ state: string; answer: unknown; answeredBy: string | null; choices: unknown; kind: string; release: boolean; question: string; channelId: string }>(`
       select d.state,d.answer,d.answered_by as "answeredBy",d.question,w.native_channel_id as "channelId",b.choices,(release.decision_id is not null) as release,
         case when b.decision_id is not null and clar.decision_id is null then 'choice'

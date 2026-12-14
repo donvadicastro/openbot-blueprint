@@ -2,6 +2,7 @@ import { ProductError, requireBotProject, type ProductActor, type ProductPermiss
 import { authorizedHistorySources, messageTime, messageVisibleTo } from "./project-history.js";
 
 export type VerifiedNativeRun = { actorId: string; botId: string; runId?: string; threadId?: string; depth?: number;
+  leadClaimId?: string;
   initiator?: { kind: string; id?: string }; handoff?: { key: string; owner: string } };
 
 function sameInitiator(left: unknown, right: unknown) {

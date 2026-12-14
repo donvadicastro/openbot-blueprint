@@ -10,6 +10,8 @@ import { captureSource } from "./source-import.js";
 import { registryTransaction } from "../../src/file-lock.js";
 import { guestIsolationSetup, guestIsolationVerify, guestProjectAccess } from "./guest-isolation.js";
 import { guestQaAction } from "./qa-sandbox.js";
+import { draftBindingPattern, draftGuestEnvironment, gitRevisionPattern, prepareGuestDraft } from "./draft-workspace.js";
+import { GitIntegration, type GitOperation } from "./git-integration.js";
 import { guestNodeInstall, nodeInstallArguments } from "./guest-toolchain.js";
 import { startWorkspaceEgressGateway, type WorkspaceEgressConfig, type WorkspaceEgressGateway } from "./egress-runtime.js";
 const execute = promisify(execFile);
@@ -239,21 +241,108 @@ test "$(stat -c '%u:%g:%a' /usr/local/share/ca-certificates/openbot-project-egre
       return result;
     } catch { return { status: "uncertain" as const }; }
   }
-  async reconcileAction(id: string, operationKey: string) {
-    const file = this.actionFile(id, operationKey);
+  async prepareDraft(id: string, draft: string, sourceRevision: string, previousCandidate?: string, deployedCandidate?: string) {
+    if (!/^obot-[a-f0-9]{24}$/.test(id) || !draftBindingPattern.test(draft) || !gitRevisionPattern.test(sourceRevision) ||
+        (previousCandidate !== undefined && !gitRevisionPattern.test(previousCandidate)) ||
+        (deployedCandidate !== undefined && (!previousCandidate || !gitRevisionPattern.test(deployedCandidate)))) {
+      throw new Error('Invalid draft binding.');
+    }
     return registryTransaction(this.lockDirectory(id), async () => {
+      const result = await this.command(['shell',id,'--','sh','-c',prepareGuestDraft,'prepare-draft',draft,sourceRevision,
+        ...(previousCandidate ? [previousCandidate] : []),...(deployedCandidate ? [deployedCandidate] : [])]);
+      const [,baseCommit] = /^ready ([0-9a-f]+)$/.exec(result.stdout.trim().split('\n').at(-1) ?? '') ?? [];
+      if (baseCommit && gitRevisionPattern.test(baseCommit)) return { status: 'ready' as const, baseCommit };
+      return { status: 'unavailable' as const };
+    }, 300000);
+  }
+  private gitStore(id: string, sourceRevision: string) {
+    if (!/^obot-[a-f0-9]{24}$/.test(id) || !gitRevisionPattern.test(sourceRevision)) throw new Error('Invalid Git store.');
+    return new GitIntegration(async (args,input) => {
+      const result = await this.command(['shell',id,'--','sh','-eu','-c',`
+source="$1"; input="$2"; shift 2
+store="$HOME/.openbot/source-git/$source"
+test -d "$store"
+export GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null GIT_NO_REPLACE_OBJECTS=1 GIT_ATTR_NOSYSTEM=1
+printf '%s' "$input" | flock -x "$store/openbot-coordination.lock" git \
+  -c core.hooksPath=/dev/null -c core.fsmonitor=false --git-dir="$store" "$@"
+`,'git-store',sourceRevision,input ?? '',...args]);
+      return result.stdout;
+    });
+  }
+  async sharedGitState(id: string, sourceRevision: string) {
+    const commit = await this.gitStore(id,sourceRevision).current();
+    return { commit, resourceIdentity: `${id}:${sourceRevision}:refs/heads/accepted` };
+  }
+  async lookupSharedGit(id: string, sourceRevision: string, operation: GitOperation) {
+    return registryTransaction(this.lockDirectory(id), () => this.gitStore(id,sourceRevision).lookup(operation), 300000);
+  }
+  async applySharedGit(id: string, sourceRevision: string, operation: GitOperation) {
+    return registryTransaction(this.lockDirectory(id), async () => {
+      const source = await this.sourceRevision(id);
+      if (source !== sourceRevision) return { status: 'stale' as const };
+      return this.gitStore(id,sourceRevision).apply(operation);
+    }, 300000);
+  }
+  private async sourceRevision(id: string) {
+    const result = await this.command(['shell',id,'--','sh','-eu','-c','cat "$HOME/.openbot/source-revision"']);
+    return result.stdout.trim();
+  }
+  async stageGitCandidate(id: string, draft: string, sourceRevision: string, candidate: string, previous?: string) {
+    if (!/^obot-[a-f0-9]{24}$/.test(id) || !draftBindingPattern.test(draft) ||
+        !gitRevisionPattern.test(sourceRevision) || !gitRevisionPattern.test(candidate) ||
+        (previous !== undefined && !gitRevisionPattern.test(previous))) throw new Error('Invalid Git candidate binding.');
+    return registryTransaction(join(this.lockDirectory(id),'drafts',draft), async () => {
+      const result = await this.command(['shell',id,'--','sh','-eu','-c',`
+${draftGuestEnvironment}
+source="$1"; revision="$2"
+test "$(cat "$draft/source-revision")" = "$source"
+export GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null GIT_NO_REPLACE_OBJECTS=1 GIT_ATTR_NOSYSTEM=1
+store="$HOME/.openbot/source-git/$source"
+bundle=$(mktemp "$HOME/.openbot/candidate-XXXXXXXX")
+trap 'rm -f -- "$bundle"' EXIT
+sudo -n ip netns exec openbot-project runuser -u "$runner_user" -- git -C "$worktree" bundle create - HEAD >"$bundle"
+test "$(git bundle list-heads "$bundle" HEAD | cut -d ' ' -f 1)" = "$revision"
+git -c core.hooksPath=/dev/null -c core.fsmonitor=false --git-dir="$store" fetch -q --no-tags --no-write-fetch-head "$bundle" HEAD
+git --git-dir="$store" cat-file -e "$revision^{commit}"
+git --git-dir="$store" update-ref "refs/openbot/candidates/$revision" "$revision"
+printf 'staged\\n'
+`,'git-candidate',draft,sourceRevision,candidate]);
+      if (result.stdout.trim() !== 'staged') throw new Error('The draft candidate could not be staged.');
+      const current = await this.sharedGitState(id,sourceRevision);
+      const git = this.gitStore(id,sourceRevision);
+      const anchor = await this.command(['shell',id,'--','sh','-eu','-c','cat "$HOME/.openbot/base-commit"']);
+      const preserves = await git.preserves(anchor.stdout.trim(), previous ?? current.commit, candidate);
+      const basedOnAccepted = (previous === undefined && preserves) || await git.includes(current.commit,candidate);
+      return { ...current, preserves, basedOnAccepted };
+    }, 300000);
+  }
+  private draftOperation(id: string, operationKey: string, draft?: string) {
+    if (draft !== undefined && !draftBindingPattern.test(draft)) throw new Error('Invalid draft binding.');
+    return draft
+      ? { lock: join(this.lockDirectory(id), 'drafts', draft), key: createHash('sha256').update(JSON.stringify([draft,operationKey])).digest('hex') }
+      : { lock: this.lockDirectory(id), key: operationKey };
+  }
+  async reconcileAction(id: string, operationKey: string, draft?: string) {
+    const scope = this.draftOperation(id, operationKey, draft);
+    operationKey = scope.key;
+    const file = this.actionFile(id, operationKey);
+    return registryTransaction(scope.lock, async () => {
       const record = await this.readAction(file);
       if (!record) return { status: "unknown" };
       if (record.status !== "completed") return this.recoverAction(id, operationKey, file, record);
       return { status: "completed", exitCode: record.exitCode, stdout: record.stdout, stderr: record.stderr };
     }, 300000);
   }
-  async runAction(id: string, operationKey: string, argv: string[], qa?: { revision: string }) {
+  async runAction(id: string, operationKey: string, argv: string[], qa?: { revision: string }, draft?: string) {
+    const scope = this.draftOperation(id, operationKey, draft);
+    operationKey = scope.key;
     const file = this.actionFile(id, operationKey);
     if (!Array.isArray(argv) || argv.length < 1 || argv.length > 128 || argv.some(value => typeof value !== "string" || value.includes("\0") || value.length > 8192) || !argv[0]) throw new Error("Invalid action arguments.");
     if (qa && (typeof qa.revision !== 'string' || !/^[a-f0-9]{40,64}$/.test(qa.revision))) throw new Error('Invalid QA candidate revision.');
     const digest = createHash("sha256").update(JSON.stringify(qa ? { argv, qa } : argv)).digest("hex");
-    return registryTransaction(this.lockDirectory(id), async () => {
+    const draftPrelude = draft ? draftGuestEnvironment : 'runner_user=openbot-project\nworktree="$HOME/project"\n';
+    const draftArgs = draft ? [draft] : [];
+    return registryTransaction(scope.lock, async () => {
       if (!await this.verifyIsolation(id)) throw new Error("Project network isolation is unavailable.");
       const previous = await this.readAction(file);
       if (previous) {
@@ -263,7 +352,7 @@ test "$(stat -c '%u:%g:%a' /usr/local/share/ca-certificates/openbot-project-egre
       }
       let egress: WorkspaceEgressGateway | undefined;
       if (!qa && this.egress && this.egress.policy.destinations.length) {
-        egress = await this.prepareEgressUnlocked(id);
+        egress = draft ? await registryTransaction(this.lockDirectory(id), () => this.prepareEgressUnlocked(id)) : await this.prepareEgressUnlocked(id);
       }
       await this.saveAction(file, { status: "running", digest });
       let result: { stdout: string; stderr: string; exitCode: number };
@@ -274,7 +363,7 @@ test "$(stat -c '%u:%g:%a' /usr/local/share/ca-certificates/openbot-project-egre
         if (egress) {
           const { sshConfigFile, hostname } = await this.sshTarget(id);
           const guestSock = `/tmp/ob-egress-${randomUUID()}.sock`;
-          const egressScript = `cd "$HOME/project" || exit 125
+          const egressScript = `${draftPrelude}
 marker="$1"; receipt="$2"; digest="$3"; sock="$4"; shift 4
 base="$HOME/.openbot/actions"; dir="$base/$receipt"; tmp="$base/$receipt.pending"
 umask 077
@@ -339,7 +428,7 @@ done
 proxy_port=$(sed -n '1p' "$portfile")
 py_pid=$(sed -n '2p' "$portfile")
 proxy="http://127.0.0.1:$proxy_port"
-sudo -n ip netns exec openbot-project unshare --mount --propagation private sh -c 'mount -t tmpfs -o nosuid,nodev,mode=755 tmpfs /run || exit 125; p="$1"; shift; exec runuser -u openbot-project -- setpriv --no-new-privs -- env HTTPS_PROXY="$p" https_proxy="$p" SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt NODE_EXTRA_CA_CERTS=/etc/ssl/certs/ca-certificates.crt npm_config_cafile=/etc/ssl/certs/ca-certificates.crt "$@"' openbot-exec "$proxy" "$@" >"$tmp/stdout" 2>"$tmp/stderr"
+sudo -n ip netns exec openbot-project unshare --mount --pid --fork --propagation private sh -c 'mount -t tmpfs -o nosuid,nodev,mode=755 tmpfs /run || exit 125; user="$1"; p="$2"; shift 2; exec runuser -u "$user" -- setpriv --no-new-privs -- env HTTPS_PROXY="$p" https_proxy="$p" SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt NODE_EXTRA_CA_CERTS=/etc/ssl/certs/ca-certificates.crt npm_config_cafile=/etc/ssl/certs/ca-certificates.crt "$@"' openbot-exec "$runner_user" "$proxy" sh -c 'cd "$1" || exit 125; shift; exec "$@"' openbot-work "$worktree" "$@" >"$tmp/stdout" 2>"$tmp/stderr"
 code=$?
 printf "%s" "$code" >"$tmp/exit" || exit 125
 mv "$tmp" "$dir" || exit 125
@@ -347,13 +436,18 @@ sync || exit 125
 cat "$dir/stdout"
 cat "$dir/stderr" >&2
 printf "\\n%s%s\\n" "$marker" "$code" >&2`;
-          const remote = ["sh", "-c", egressScript, "openbot-action", marker, receipt, digest, guestSock, ...argv].map(shellQuote).join(" ");
+          const remote = ["sh", "-c", egressScript, "openbot-action", ...draftArgs, marker, receipt, digest, guestSock, ...argv].map(shellQuote).join(" ");
           output = await execute("ssh", [
             "-F", sshConfigFile, "-T", "-o", "BatchMode=yes", "-o", "ControlMaster=no", "-o", "ControlPath=none",
             "-o", "ExitOnForwardFailure=yes", "-R", `${guestSock}:127.0.0.1:${egress.port}`, hostname, remote,
           ], { timeout: 240000, maxBuffer: 4 * 1024 * 1024 });
         } else {
-          const script = qa ? guestQaAction : `cd "$HOME/project" || exit 125
+          const guestExec = draft
+            ? `sudo -n ip netns exec openbot-project unshare --mount --pid --fork --propagation private sh -c 'mount -t tmpfs -o nosuid,nodev,mode=755 tmpfs /run || exit 125; user="$1"; shift; exec runuser -u "$user" -- setpriv --no-new-privs -- "$@"' openbot-exec "$runner_user" sh -c 'cd "$1" || exit 125; shift; exec "$@"' openbot-work "$worktree" "$@"`
+            : `sudo -n ip netns exec openbot-project unshare --mount --propagation private sh -c 'mount -t tmpfs -o nosuid,nodev,mode=755 tmpfs /run || exit 125; exec runuser -u openbot-project -- setpriv --no-new-privs -- "$@"' openbot-exec "$@"`;
+          const legacyCwd = draft ? '' : 'cd "$worktree" || exit 125';
+          const script = qa ? draftPrelude + guestQaAction : `${draftPrelude}
+${legacyCwd}
 marker="$1"; receipt="$2"; digest="$3"; shift 3
 base="$HOME/.openbot/actions"; dir="$base/$receipt"; tmp="$base/$receipt.pending"
 umask 077
@@ -361,7 +455,7 @@ mkdir -p "$base" || exit 125
 test ! -e "$dir" && test ! -e "$tmp" || exit 125
 mkdir "$tmp" || exit 125
 printf "%s" "$digest" >"$tmp/digest" || exit 125
-sudo -n ip netns exec openbot-project unshare --mount --propagation private sh -c 'mount -t tmpfs -o nosuid,nodev,mode=755 tmpfs /run || exit 125; exec runuser -u openbot-project -- setpriv --no-new-privs -- "$@"' openbot-exec "$@" >"$tmp/stdout" 2>"$tmp/stderr"
+${guestExec} >"$tmp/stdout" 2>"$tmp/stderr"
 code=$?
 printf "%s" "$code" >"$tmp/exit" || exit 125
 mv "$tmp" "$dir" || exit 125
@@ -369,7 +463,7 @@ sync || exit 125
 cat "$dir/stdout"
 cat "$dir/stderr" >&2
 printf "\\n%s%s\\n" "$marker" "$code" >&2`;
-          output = await this.command(["shell", id, "--", "sh", "-c", script, "openbot-action", marker, receipt, digest, ...(qa ? [qa.revision] : []), ...argv]);
+          output = await this.command(["shell", id, "--", "sh", "-c", script, "openbot-action", ...draftArgs, marker, receipt, digest, ...(qa ? [qa.revision] : []), ...argv]);
         }
         const index = output.stderr.lastIndexOf("\n" + marker);
         if (index < 0) return { status: "uncertain" };

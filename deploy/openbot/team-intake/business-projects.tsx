@@ -255,7 +255,10 @@ export function BusinessProjects({ onShowLegacy, onAllProjects, initialProjectId
 }
 
 type WorkSummary = { id: string; request: string; conversationId: string };
+type OutcomeRetirement = { kind: 'git' | 'deployment'; resourceId: string; expectedState: string; previous: string; candidate: string; recorded: boolean };
 export type WorkDetail = WorkSummary & { runs: { process?: { start: string; edges: { from: string; to: string; label: string }[] }; id: string; state: string; currentPhase: string; canRecover?: boolean;
+  coordination?: { kind: string; reason: string; nextAction: string };
+  retirement?: OutcomeRetirement;
   attempts: { occurrenceId: string; phase: string; attempt: number; retryNumber: number; state: string; reason: string | null; dispatch: string | null; feedbackClarification: boolean; rejections: { code: string }[] }[];
   qaProgress: { scenarioId: string; status: string; phase: string; occurrenceId: string; attempt: number; total: number; stale: boolean; updatedAt: string;
     steps: string[]; expected: string; observed: string | null; reason: string | null; evidenceId: string | null; reportVerdict: string | null }[];
@@ -310,6 +313,7 @@ function ProjectWork({ projectId, canAnswer, embedded }: { projectId: string; ca
           {attempt.feedbackClarification && <span> · Waiting for feedback clarification</span>}
         </p>)}
         {!!run.qaProgress.length && <QaProgressView scenarios={run.qaProgress} />}
+        {run.retirement && <OutcomeRetirementForm key={JSON.stringify(run.retirement)} projectId={projectId} runId={run.id} retirement={run.retirement} onSaved={() => { void detail.refetch(); }} />}
         {run.decisions.filter(decision => decision.state === 'Pending').map(decision => <fieldset key={decision.id} className="space-y-2" disabled={!(decision.canAnswer ?? canAnswer) || pending}>
           <legend className="font-medium">{decision.question}</legend>
           {decision.kind === 'choice' ? <div className="flex flex-wrap gap-2">{decision.choices?.map(choice => <Button type="button" variant="outline" key={choice} onClick={() => void answer(run.id, decision.id, choice)}>{choice}</Button>)}</div> : <div className="space-y-2">
@@ -325,6 +329,40 @@ function ProjectWork({ projectId, canAnswer, embedded }: { projectId: string; ca
     </div>}
     {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
   </section>;
+}
+
+export function OutcomeRetirementForm({ projectId, runId, retirement, onSaved }: {
+  projectId: string; runId: string; retirement: OutcomeRetirement; onSaved: () => void;
+}) {
+  const [reason, setReason] = useState('');
+  const [pending, setPending] = useState(false);
+  const [error, setError] = useState('');
+  async function authorize() {
+    setPending(true); setError('');
+    try {
+      const { kind, resourceId, expectedState, previous, candidate } = retirement;
+      const response = await tryClient(`/api/products/${encodeURIComponent(projectId)}/runs/${encodeURIComponent(runId)}/outcome-retirements`, {
+        method: 'POST', body: { kind, resourceId, expectedState, previous, candidate, reason },
+      });
+      if (!response.ok) {
+        const message = await response.json().catch(() => null) as { error?: string } | null;
+        throw new Error(message?.error || 'The authorization could not be saved.');
+      }
+      onSaved();
+    } catch (cause) { setError(cause instanceof Error ? cause.message : 'The authorization could not be saved.'); }
+    finally { setPending(false); }
+  }
+  return <fieldset className="space-y-2 rounded border px-3 py-2" disabled={pending || retirement.recorded}>
+    <legend className="font-medium">Retire an earlier {retirement.kind === 'git' ? 'code' : 'staging'} outcome</legend>
+    <p>Candidate <code title={retirement.candidate}>{retirement.candidate.slice(0, 12)}</code> would replace <code title={retirement.previous}>{retirement.previous.slice(0, 12)}</code> without preserving all verified changes.</p>
+    {retirement.recorded ? <p role="status">Replacement authorized.</p> : <>
+      <label className="block">Reason for replacing the earlier outcome
+        <textarea className="min-h-20 w-full rounded border bg-background px-2 py-1" maxLength={2000} value={reason} onChange={event => setReason(event.target.value)} />
+      </label>
+      <Button type="button" variant="outline" disabled={!reason.trim()} onClick={() => void authorize()}>Authorize replacement</Button>
+    </>}
+    {error && <p role="alert">{error}</p>}
+  </fieldset>;
 }
 
 export function ProjectWorkflowRecovery({ projectId, workItemId, runId }: { projectId: string; workItemId: string; runId: string }) {

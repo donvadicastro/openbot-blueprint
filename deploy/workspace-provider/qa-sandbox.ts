@@ -14,13 +14,14 @@ mkdir "$tmp" || exit 125
 printf "%s" "$digest" >"$tmp/digest" || exit 125
 run_qa() (
   set -eu
-  source="$HOME/project"
+  source="${'${worktree:-$HOME/project}'}"
+  source_user="${'${runner_user:-openbot-project}'}"
   stage=$(mktemp -d "$HOME/.openbot/qa-XXXXXXXX")
   cleanup() { sudo -n rm -rf -- "$stage"; }
   trap cleanup EXIT HUP INT TERM
   mkdir "$stage/snapshot" "$stage/root" "$stage/home"
-  tree=$(sudo -n ip netns exec openbot-project runuser -u openbot-project -- env GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null git -C "$source" rev-parse --verify "$revision^{tree}")
-  sudo -n ip netns exec openbot-project runuser -u openbot-project -- env GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null git -C "$source" archive --format=tar "$revision" >"$stage/source.tar"
+  tree=$(sudo -n ip netns exec openbot-project runuser -u "$source_user" -- env GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null GIT_NO_REPLACE_OBJECTS=1 git -C "$source" rev-parse --verify "$revision^{tree}")
+  sudo -n ip netns exec openbot-project runuser -u "$source_user" -- env GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null GIT_NO_REPLACE_OBJECTS=1 git -C "$source" archive --format=tar "$revision" >"$stage/source.tar"
   tar -xf "$stage/source.tar" -C "$stage/snapshot"
   # Relative links are useful in real repositories. Every link must resolve
   # lexically within the snapshot; checking each link also covers link chains.

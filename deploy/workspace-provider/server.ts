@@ -5,6 +5,7 @@ import { join, resolve } from "node:path";
 import type { BusinessWorkspace } from "../../src/types.js";
 import { workspaceEgressFromEnv } from "./egress-runtime.js";
 import { LimaPathError, LimaWorkspaceProvider } from "./lima.js";
+import { draftBindingPattern, gitRevisionPattern } from "./draft-workspace.js";
 
 export function workspaceServer(options: {
   token: string;
@@ -47,18 +48,47 @@ export function workspaceServer(options: {
           operation.finally(() => pending.delete(id)).catch(() => {});
         }
         result = await operation;
+      } else if (request.url === "/draft") {
+        if (typeof input.draft !== "string" || !draftBindingPattern.test(input.draft) ||
+            typeof input.sourceRevision !== "string" || !gitRevisionPattern.test(input.sourceRevision) ||
+            (input.previousCandidate !== undefined && (typeof input.previousCandidate !== "string" || !gitRevisionPattern.test(input.previousCandidate))) ||
+            (input.deployedCandidate !== undefined && (typeof input.deployedCandidate !== "string" || !gitRevisionPattern.test(input.deployedCandidate)))) {
+          throw new Error("Invalid draft binding.");
+        }
+        result = await provider.prepareDraft(id,input.draft,input.sourceRevision,input.previousCandidate,input.deployedCandidate);
+      } else if (request.url === "/git-state" || request.url === "/git-stage" ||
+                 request.url === "/git-apply" || request.url === "/git-lookup") {
+        if (typeof input.sourceRevision !== "string" || !gitRevisionPattern.test(input.sourceRevision)) throw new Error("Invalid Git source.");
+        if (request.url === "/git-state") result = await provider.sharedGitState(id,input.sourceRevision);
+        else if (request.url === "/git-stage") {
+          if (typeof input.draft !== "string" || !draftBindingPattern.test(input.draft) ||
+              typeof input.candidate !== "string" || !gitRevisionPattern.test(input.candidate) ||
+              (input.previous !== undefined && (typeof input.previous !== "string" || !gitRevisionPattern.test(input.previous)))) throw new Error("Invalid Git candidate.");
+          result = await provider.stageGitCandidate(id,input.draft,input.sourceRevision,input.candidate,input.previous);
+        } else {
+          const operation = input.operation;
+          if (!operation || typeof operation.id !== "string" || !draftBindingPattern.test(operation.id) ||
+              typeof operation.expected !== "string" || !gitRevisionPattern.test(operation.expected) ||
+              typeof operation.candidate !== "string" || !gitRevisionPattern.test(operation.candidate)) throw new Error("Invalid Git operation.");
+          result = request.url === "/git-apply" ? await provider.applySharedGit(id,input.sourceRevision,operation)
+            : await provider.lookupSharedGit(id,input.sourceRevision,operation);
+        }
       } else if (request.url === "/reset") {
         if (typeof input.operationKey !== "string" || !/^[a-zA-Z0-9._:-]{1,200}$/.test(input.operationKey)) throw new Error("Invalid operation key.");
         result = await provider.resetWorkspace(id, input.operationKey);
       } else if (request.url === "/run" || request.url === "/reconcile") {
+        if (input.draft !== undefined && (typeof input.draft !== "string" || !draftBindingPattern.test(input.draft))) throw new Error("Invalid draft binding.");
         if (typeof input.operationKey !== "string" || !/^[a-zA-Z0-9._:-]{1,200}$/.test(input.operationKey)) throw new Error("Invalid operation key.");
         if (request.url === "/run") {
           if (!Array.isArray(input.argv) || input.argv.length < 1 || input.argv.length > 128 || input.argv.some((value: unknown) => typeof value !== "string" || value.includes("\0") || value.length > 8192) || !input.argv[0]) throw new Error("Invalid action arguments.");
           if (input.qa !== undefined && (!input.qa || typeof input.qa !== 'object' || Array.isArray(input.qa) || Object.keys(input.qa).some(key => key !== 'revision') || typeof input.qa.revision !== 'string' || !/^[a-f0-9]{40,64}$/.test(input.qa.revision))) throw new Error('Invalid QA candidate binding.');
-          result = input.qa === undefined
-            ? await provider.runAction(id, input.operationKey, input.argv)
-            : await provider.runAction(id, input.operationKey, input.argv, input.qa);
-        } else result = await provider.reconcileAction(id, input.operationKey);
+          result = input.draft === undefined
+            ? input.qa === undefined
+              ? await provider.runAction(id, input.operationKey, input.argv)
+              : await provider.runAction(id, input.operationKey, input.argv, input.qa)
+            : await provider.runAction(id, input.operationKey, input.argv, input.qa, input.draft);
+        } else result = input.draft === undefined ? await provider.reconcileAction(id, input.operationKey)
+          : await provider.reconcileAction(id, input.operationKey, input.draft);
       } else if (request.url === "/import") {
         if (typeof input.source !== "string") throw new Error("Choose a source folder.");
         const selectedPath = input.source === "/projects" ? options.sourceRoot

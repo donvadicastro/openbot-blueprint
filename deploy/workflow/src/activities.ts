@@ -12,6 +12,9 @@ function parseOutcome(value: unknown, reconcile: boolean): PhaseOutcome | { kind
     return { kind: 'advance', nextPhase: item.nextPhase as string, ...(item.delaySeconds !== undefined ? { delaySeconds: item.delaySeconds as number } : {}) };
   }
   if (item.kind === 'wait' && text('decisionId') && text('question')) return { kind: 'wait', decisionId: item.decisionId as string, question: item.question as string };
+  if (item.kind === 'coordination-wait' && text('reason') && typeof item.holdId === 'string' && /^[a-f0-9-]{36}$/.test(item.holdId)) {
+    return { kind: item.kind, holdId: item.holdId, reason: item.reason as string };
+  }
   if (item.kind === 'complete' && text('result')) return { kind: 'complete', result: item.result as string };
   if ((item.kind === 'blocked' || item.kind === 'uncertain') && text('reason')) return { kind: item.kind, reason: item.reason as string };
   if (reconcile && item.kind === 'not-started') return { kind: 'not-started' };

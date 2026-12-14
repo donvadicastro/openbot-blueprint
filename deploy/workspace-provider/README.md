@@ -31,3 +31,7 @@ With Lima installed on a supported host, `npm run build && node test/integration
 To repeat the separate loopback-forwarding check, run `node test/integration/workspace-port-forward.mjs` after the build, with `LIMACTL_PATH` set if needed. It starts a temporary VM and guest listener, checks the corresponding host loopback port, and removes the VM. If cleanup fails it preserves the temporary Lima directory and reports its location for recovery.
 
 A disposable backup probe can be run with `OPENBOT_TEST_VM_BACKUP=1 LIMACTL_PATH=/path/to/limactl node test/integration/workspace-vm.mjs` after `npm run build`. It stops a newly created test VM, copies its disk directory and provider receipts within a temporary directory, restores them to the same paths, and checks its workspace and reconciles an action left uncertain before backup without repeating the effect. It does not back up an existing project or validate a combined database and workflow-engine restore.
+
+## Independent code drafts
+
+Threaded software work uses a provider-owned draft binding for each work item and rework generation. The provider seeds a protected Git store from the recorded source commit. Each draft gets its own guest account and checkout, with receipt keys and command locks scoped to that draft. QA reads the exact candidate into its protected snapshot. The accepted Git ref and operation receipts are updated atomically by the provider after the product authorizes integration. Rework uses a new checkout so the earlier draft and its evidence remain available.

@@ -55,6 +55,7 @@
     "startPhase": "clarify",
     "terminalPhases": [
       "verified",
+      "integrated",
       "released"
     ],
     "phases": [
@@ -87,7 +88,15 @@
         "action": "deploy"
       },
       {
+        "id": "integrate",
+        "action": "integrate"
+      },
+      {
         "id": "verified",
+        "terminal": true
+      },
+      {
+        "id": "integrated",
         "terminal": true
       },
       {
@@ -179,6 +188,24 @@
         }
       },
       {
+        "from": "verify",
+        "to": "integrate",
+        "when": {
+          "status": "succeeded",
+          "recordType": "qa-evidence",
+          "field": "verdict",
+          "equals": "passed",
+          "decision": "integrate"
+        }
+      },
+      {
+        "from": "integrate",
+        "to": "integrated",
+        "when": {
+          "status": "succeeded"
+        }
+      },
+      {
         "from": "prepare-release",
         "to": "deploy",
         "when": {
@@ -190,6 +217,30 @@
         "to": "released",
         "when": {
           "status": "succeeded"
+        }
+      },
+      {
+        "from": "integrate",
+        "to": "implement",
+        "when": {
+          "status": "failed",
+          "decision": "rework-integration"
+        }
+      },
+      {
+        "from": "deploy",
+        "to": "implement",
+        "when": {
+          "status": "failed",
+          "decision": "rework-release"
+        }
+      },
+      {
+        "from": "integrate",
+        "to": "integrate",
+        "when": {
+          "status": "failed",
+          "decision": "recheck-integration"
         }
       }
     ]

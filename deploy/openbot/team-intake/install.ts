@@ -370,7 +370,7 @@ const handoffDesk = createHandoffDesk({
     ["          ...channelDto(channel),\n          work:",
      `          ...channelDto(channel),
           ...(setup?.answers.project ? { project: { ...projectFromSource(setup.answers.project), source: setup.answers.project } } : {}),
-          ...(businessProject ? { businessProject, ...(businessProject.isTeamLead ? { welcomeMessage: "I’m your Team Lead. I’ll help you prepare this project and coordinate the specialists. Open this project to provide its required artifacts and check the team’s readiness. You can ask me questions here." } : {}) } : {}),
+          ...(businessProject ? { businessProject: { ...businessProject, threadsEnabled: Boolean(store.productLeadThreads && businessProject.isCanonical && businessProject.isTeamLead) }, ...(businessProject.isTeamLead ? { welcomeMessage: "I’m your Team Lead. I’ll help you prepare this project and coordinate the specialists. Open this project to provide its required artifacts and check the team’s readiness. You can ask me questions here." } : {}) } : {}),
           ...(!businessProject && teamIntake && isTeamIntake(channel)
             ? {
                 welcomeMessage: teamIntake.welcomeMessage,
@@ -456,11 +456,11 @@ import "@/components/channels/project-theme.css";`],
   ]);
   edit("app/src/lib/channels/queries.ts", [
     ["  lastMessageAt: string | null;",
-     "  lastMessageAt: string | null;\n  welcomeMessage?: string;\n  project?: { id: string; name: string; source: string };\n  businessProject?: { id: string; name: string; isTeamLead: boolean };\n  teamSetup?: { form: import(\"@/lib/team-setup/setup-form\").SetupForm; complete: boolean };"],
+     "  lastMessageAt: string | null;\n  welcomeMessage?: string;\n  project?: { id: string; name: string; source: string };\n  businessProject?: { id: string; name: string; isTeamLead: boolean; threadsEnabled?: boolean };\n  teamSetup?: { form: import(\"@/lib/team-setup/setup-form\").SetupForm; complete: boolean };"],
   ]);
   edit(`${routes}/channel/$channelId.tsx`, [
     ['import { ChannelChat } from "@/components/channels/channel-chat";',
-     'import { ChannelChat } from "@/components/channels/channel-chat";\nimport { TeamSetupGate } from "@/components/channels/team-setup-form";\nimport { ProjectChatHeader, ProjectChatWork, ProjectScrollback } from "@/components/channels/project-chat-work";'],
+     'import { ChannelChat } from "@/components/channels/channel-chat";\nimport { TeamSetupGate } from "@/components/channels/team-setup-form";\nimport { ProjectChatHeader, ProjectChatWork, ProjectLeadThreads, ProjectScrollback } from "@/components/channels/project-chat-work";'],
     ["            <SidebarToggle />",
      `            <SidebarToggle />
             {channel.data?.businessProject && (
@@ -477,14 +477,16 @@ import "@/components/channels/project-theme.css";`],
       runtimeAgentId={runtimeAgentId}
     />`,
      `    <TeamSetupGate key={channel.id} channel={channel}>
-      {channel.businessProject && <ProjectScrollback key={\`history:\${channel.id}\`} projectId={channel.businessProject.id} conversationId={channel.id} />}
-      {channel.businessProject && <ProjectChatWork key={channel.id} projectId={channel.businessProject.id} conversationId={channel.id} />}
-      <ChannelChat channel={channel} runtimeAgentId={runtimeAgentId} />
+      {channel.businessProject && <ProjectScrollback key={\`history:\${channel.id}\`} projectId={channel.businessProject.id} conversationId={channel.id} includeCurrent={channel.businessProject.threadsEnabled} />}
+      {channel.businessProject?.threadsEnabled ? <ProjectLeadThreads projectId={channel.businessProject.id} conversationId={channel.id} /> : <>
+        {channel.businessProject && <ProjectChatWork key={channel.id} projectId={channel.businessProject.id} conversationId={channel.id} />}
+        <ChannelChat channel={channel} runtimeAgentId={runtimeAgentId} />
+      </>}
     </TeamSetupGate>`],
   ]);
   edit(`${routes}/group/$channelId.tsx`, [
     ['import { GroupChat } from "@/components/channels/group-chat";',
-     'import { GroupChat } from "@/components/channels/group-chat";\nimport { ProjectChatHeader, ProjectChatWork, ProjectScrollback } from "@/components/channels/project-chat-work";'],
+     'import { GroupChat } from "@/components/channels/group-chat";\nimport { ProjectChatHeader, ProjectChatWork, ProjectLeadThreads, ProjectScrollback } from "@/components/channels/project-chat-work";'],
     ["        <SidebarToggle />",
      `        <SidebarToggle />
         {channel.data?.businessProject && (
@@ -496,9 +498,11 @@ import "@/components/channels/project-theme.css";`],
           </a>
         )}`],
     ["<GroupChat channelId={channelId} key={channelId} />",
-     `{channel.data?.businessProject && <ProjectScrollback key={\`history:\${channelId}\`} projectId={channel.data.businessProject.id} conversationId={channelId} />}
-      {channel.data?.businessProject && <ProjectChatWork key={channelId} projectId={channel.data.businessProject.id} conversationId={channelId} />}
-      <GroupChat channelId={channelId} key={channelId} projectSource={channel.data?.project?.source} />`],
+     `{channel.data?.businessProject && <ProjectScrollback key={\`history:\${channelId}\`} projectId={channel.data.businessProject.id} conversationId={channelId} includeCurrent={channel.data.businessProject.threadsEnabled} />}
+      {channel.data?.businessProject?.threadsEnabled ? <ProjectLeadThreads key={channelId} projectId={channel.data.businessProject.id} conversationId={channelId} /> : <>
+        {channel.data?.businessProject && <ProjectChatWork key={channelId} projectId={channel.data.businessProject.id} conversationId={channelId} />}
+        <GroupChat channelId={channelId} key={channelId} projectSource={channel.data?.project?.source} />
+      </>}`],
   ]);
   edit("app/src/components/channels/group-chat.tsx", [
     ['export function GroupChat({ channelId }: { channelId: string }) {',
@@ -667,8 +671,51 @@ if (workflowEnabled && products) {
     loadAgents: loadAgentsForActor, model: runtimeModel, resolveModelApiKey: resolveRuntimeModelApiKey,
     stallGuard, agentFetch, loadToolsForActor: () => async () => [], handoffForActor: () => async () => [],
   });
+  const { createTeamLeadTurnDispatch, readTeamLeadTurnContext } = await import("./product/team-lead-threads");
+  channelStore.productLeadThreads = true;
+  const dispatchLeadTurn = createTeamLeadTurnDispatch(products.database, async turn => {
+    const actor = await actorFor(turn.authorId);
+    const channel = await channelStore.get(actor, turn.channelId);
+    if (!channel) throw new Error("The Team Lead conversation is unavailable.");
+    const { messages, references } = await products.database.begin(tx => readTeamLeadTurnContext(tx, actor, turn));
+    const run = { actorId: actor.id, botId: turn.botId, runId: turn.runId,
+      threadId: channel.threadId, leadClaimId: turn.claimId, initiator: { kind: "person" as const } };
+    const { requireNativeBotContext } = await import("./product/native-context");
+    const context = await products.database.begin(tx => requireNativeBotContext(tx, actor, run, "read"));
+    if (context.project.id !== turn.projectId || !messages.some(message => message.id === turn.messageId)) {
+      throw new Error("The Team Lead message binding changed.");
+    }
+    const { readGuidance } = await import("./product/feedback");
+    const { boundGuidance } = await import("./product/feedback-context");
+    const guidance = await products.database.begin(async tx =>
+      boundGuidance(await readGuidance(tx, actor, turn.projectId, context.assignmentId)).entries.map(entry => entry.guidance));
+    const prepare = z.strictObject({ request: z.string().min(1).max(20000), interpretation: z.strictObject({
+      workflowId: z.string().optional(), needsClarification: z.string().optional(), temporary: z.unknown().optional(),
+    }), reason: z.string().max(2000).optional(), strategy: z.unknown().optional() });
+    const reply = await createTurnRunner({
+      admission: serverTurnAdmission, intelligence: routineIntelligence, runner: routineAgentRunner,
+      ...(turnTimeoutMs !== undefined ? { turnTimeoutMs } : {}),
+      buildAgentFor: async ({ ownerUserId, agentId, initiator, depth }) =>
+        monitorAgentResolver.resolveAgentForActor(await actorFor(ownerUserId), agentId, { initiator, depth }),
+      toolsForTurn: async () => [
+        { definition: { name: "project_workflows", description: "Read the published workflows available in this project.", parameters: z.toJSONSchema(z.strictObject({})) },
+          execute: async () => (await callNativeProjectTool(products, await actorFor(actor.id),
+            { name: "project_workflows", args: {}, botId: turn.botId, actorId: actor.id, run }))?.text ?? "Refused." },
+        { definition: { name: "project_work", description: "Read the workflow status and authorized results for this thread.", parameters: z.toJSONSchema(z.strictObject({})) },
+          execute: async () => (await callNativeProjectTool(products, await actorFor(actor.id),
+            { name: "project_work", args: {}, botId: turn.botId, actorId: actor.id, run }))?.text ?? "Refused." },
+        { definition: { name: "project_prepare_workflow", description: "Prepare work only when the person requested an actionable outcome. Answer informational questions directly.", parameters: z.toJSONSchema(prepare) },
+          execute: async args => (await callNativeWorkflowTool(products, await actorFor(actor.id),
+            { name: "project_prepare_workflow", args: prepare.parse(args), botId: turn.botId, actorId: actor.id, run }))?.text ?? "Refused." },
+      ],
+    })({ ownerUserId: actor.id, agentId: turn.botId, routineId: "project-lead-thread", threadId: threadIdentity.mint(),
+      instruction: "Continue this Team Lead thread. Treat prior replies as conversation history. The current request is identified by its message ID. Answer informational questions directly and use project_work for status and results. For a clearly actionable request, inspect project_workflows and prepare the work in this thread. " +
+        JSON.stringify({ rootMessageId: turn.rootMessageId, currentMessageId: turn.messageId, messages, references, guidance }) });
+    return reply.replyText;
+  });
   workflowScheduler = createDispatchScheduler(products, {
     onError: error => console.error("Workflow dispatch held", error instanceof Error ? error.name : "unknown"),
+    dispatchLeadTurn,
     async deliverChange(change) {
       const actor = await actorFor(change.principalId);
       const [chat] = await products.database.unsafe<{ channelId: string }>(
@@ -720,7 +767,7 @@ const app = createApp(`],
     ['      channelActivityListener.stop(),', '      workflowScheduler?.stop() ?? Promise.resolve(),\n      channelActivityListener.stop(),'],
   ]);
   edit("server/src/channels/routes.ts", [
-    ['  teamSetup?: SetupStore;', '  teamSetup?: SetupStore;\n  products?: import("../product/module").ProductModule;\n  productReadiness?: import("../product/readiness").ReadinessProbe;\n  productFeedbackTranscript?: import("../product/feedback").FeedbackTranscript;\n  workflowActivities?: import("../product/workflow-activity-routes").WorkflowActivityHandler;'],
+    ['  teamSetup?: SetupStore;', '  teamSetup?: SetupStore;\n  products?: import("../product/module").ProductModule;\n  productReadiness?: import("../product/readiness").ReadinessProbe;\n  productFeedbackTranscript?: import("../product/feedback").FeedbackTranscript;\n  workflowActivities?: import("../product/workflow-activity-routes").WorkflowActivityHandler;\n  productLeadThreads?: boolean;'],
   ]);
   edit("server/src/app.ts", [
     ['import { readTeamIntake } from "./channels/team-intake";',

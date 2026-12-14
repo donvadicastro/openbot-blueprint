@@ -3,6 +3,7 @@ import type { ProductModule } from './module.js';
 import type { JsonValue } from './store.js';
 import { authorizedWorkspaceActionInTransaction } from './workspace-actions.js';
 import type { PhaseRequest } from './phase-activity.js';
+import { resolveWorkDraft } from './work-drafts.js';
 
 type Candidate = Record<string, JsonValue>;
 type Context = { actorId: string; channelId: string; assignmentId: string; botId: string; actionId: string;
@@ -28,11 +29,16 @@ export async function requireCandidateProvenance(tx: ProductQuery, request: Phas
 /** Independently compare the candidate to the clean Git checkout in the isolated VM. */
 export async function verifyCandidateHead(module: ProductModule, tx: ProductQuery, request: PhaseRequest, phase: Context, candidate: Candidate) {
   await requireCandidateProvenance(tx, request, phase, candidate);
+  const draft = await resolveWorkDraft(tx, request);
+  const check = draft ? ['sh', '-c',
+    'git merge-base --is-ancestor "$1" HEAD && git rev-parse HEAD && test -z "$(git status --porcelain)"', 'verify-candidate', draft.baseCommit]
+    : ['sh', '-c', 'git rev-parse HEAD && test -z "$(git status --porcelain)"'];
   const result = await authorizedWorkspaceActionInTransaction(module, tx, {
     actor: { id: phase.actorId, role: 'user' }, projectId: request.projectId, assignmentId: phase.assignmentId,
     nativeBotId: phase.botId, actionId: phase.actionId, channelId: phase.channelId,
     tool: 'workspace-edit', operationKey: `${request.operationKey}:verify-candidate`,
-  }, ['sh', '-c', 'git rev-parse HEAD && test -z "$(git status --porcelain)"']);
+    ...(draft ? { draft: draft.binding } : {}),
+  }, check);
   if (result.status !== 'completed' || result.exitCode !== 0 || typeof result.stdout !== 'string' ||
       result.stdout.trim() !== candidate.revision) {
     throw new ProductError(409, 'candidate_unverified', 'The candidate does not match a clean workspace revision.');

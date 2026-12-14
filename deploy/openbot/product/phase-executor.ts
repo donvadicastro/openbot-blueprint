@@ -18,6 +18,10 @@ import { readClarifications, startClarifiedAttempt } from './phase-clarification
 import { requireReleaseInputs } from './release-preflight.js';
 import { executeReleaseDeployment, reconcileReleaseDeployment } from './release-deployment.js';
 import type { PhaseMcpGrant } from './phase-mcp.js';
+import { readCoordinationWait } from './shared-coordination.js';
+import { executeGitIntegration } from './git-integration.js';
+import { checkWorkDependencies } from './work-dependencies.js';
+import { readWorkDependencyInputs } from './workflow-inputs.js';
 
 type Tool = { name: string; kind: 'output' | 'workspace' | 'reconcile' | 'qa-progress'; description: string; execute(args: unknown): Promise<string> };
 type RunTurn = (input: { ownerUserId: string; agentId: string; instruction: string; tools: Tool[];
@@ -27,6 +31,9 @@ type RunTurn = (input: { ownerUserId: string; agentId: string; instruction: stri
 export function createPhaseExecutor(module: ProductModule, runTurn: RunTurn): WorkflowActivityHandler {
   const executor: WorkflowActivityHandler = {
     async execute(request) {
+      const coordination = await module.database.begin(async tx =>
+        await readCoordinationWait(tx, request) ?? await checkWorkDependencies(tx,request));
+      if (coordination) return coordination;
       if (request.decision) {
         const { decision, ...base } = request;
         const prior = await module.database.begin(tx => reconcilePhaseActivity(tx, base));
@@ -63,10 +70,18 @@ export function createPhaseExecutor(module: ProductModule, runTurn: RunTurn): Wo
       if (previous.kind === 'completed') return previous.outcome as Awaited<ReturnType<WorkflowActivityHandler['execute']>>;
       if (previous.kind === 'uncertain') {
         const pending = await pendingDecision(module, request);
-        return pending?.kind === 'not-started' ? executor.execute(request) : pending ?? previous;
+        if (pending) return pending.kind === 'not-started' ? executor.execute(request) : pending;
+        const phase = await module.database.begin(tx => resolvePhaseActivity(tx,request));
+        if (phase.definition.projectType === 'software-development' && phase.actionId === 'integrate') {
+          return executeGitIntegration(module,request,true);
+        }
+        return previous;
       }
       // Do not claim an unsupported phase: no irreversible activity has begun.
       const preliminary = await module.database.begin(tx => resolvePhaseActivity(tx, request));
+      if (preliminary.definition.projectType === 'software-development' && preliminary.actionId === 'integrate') {
+        return executeGitIntegration(module,request);
+      }
       if (preliminary.definition.projectType === 'software-development' && preliminary.actionId === 'deploy' && preliminary.action.approvalRequired) {
         return executeReleaseDeployment(module, request);
       }
@@ -110,7 +125,9 @@ export function createPhaseExecutor(module: ProductModule, runTurn: RunTurn): Wo
           const [vm] = await tx.unsafe<{ sourceRevision: string | null }>('select source_revision as "sourceRevision" from bp_project_vms where project_id=$1 and state=\'Ready\' for share', [request.projectId]);
           sourceRevision = vm?.sourceRevision ?? null;
         }
-        return { inputs, guidance: guidance.entries.map(item => item.guidance), omittedGuidance: guidance.omitted, sourceRevision, clarifications };
+        const prerequisiteInputs = await readWorkDependencyInputs(tx,request,current);
+        return { inputs: [...inputs,...prerequisiteInputs], guidance: guidance.entries.map(item => item.guidance),
+          omittedGuidance: guidance.omitted, sourceRevision, clarifications };
       });
       const outputTypes = phase.definition.business!.artifactTypes.filter(item => phase.action.outputTypes.includes(item.id))
         .map(item => ({ id: item.id, description: item.description, schema: item.schema }));
@@ -335,11 +352,18 @@ export function createPhaseExecutor(module: ProductModule, runTurn: RunTurn): Wo
     },
     async reconcile(request) {
       const { decision: _decision, ...base } = request;
+      const coordination = await module.database.begin(tx => readCoordinationWait(tx, base));
+      if (coordination) return coordination;
       const receipt = await module.database.begin(tx => reconcilePhaseActivity(tx, base));
       if (receipt.kind === 'completed') return receipt.outcome as Awaited<ReturnType<WorkflowActivityHandler['execute']>>;
       if (receipt.kind === 'uncertain') {
         const phase = await module.database.begin(tx => resolvePhaseActivity(tx, base));
-        if (phase.definition.projectType === 'software-development' && phase.actionId === 'deploy' && phase.action.approvalRequired) return reconcileReleaseDeployment(module, base);
+        if (phase.definition.projectType === 'software-development' && phase.actionId === 'integrate') {
+          return await pendingDecision(module,base) ?? await executeGitIntegration(module,base,true);
+        }
+        if (phase.definition.projectType === 'software-development' && phase.actionId === 'deploy' && phase.action.approvalRequired) {
+          return await pendingDecision(module,base) ?? await reconcileReleaseDeployment(module,base);
+        }
         return await pendingDecision(module, base) ?? await recoverRejectedTurn(module, base) ?? receipt;
       }
       return receipt;

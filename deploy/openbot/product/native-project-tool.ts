@@ -6,6 +6,7 @@ import { readGuidance, readGuidanceConflicts } from "./feedback.js";
 import { resolveAssignedArtifact, roleMayReadArtifact, type ArtifactRoleGrant } from "./store.js";
 import { requireReadyReports } from "./readiness-gate.js";
 import { readWorkflowEngineState } from "./workflow-reconcile.js";
+import { requireTeamLeadTurn } from "./team-lead-threads.js";
 import type { ProductModule } from "./module.js";
 
 type Callback = { name: string; args: Record<string, unknown>; botId: string; actorId: string; run: VerifiedNativeRun };
@@ -42,12 +43,15 @@ export async function callNativeProjectTool(module: ProductModule, actor: Produc
       }
       if (input.name === "project_work") {
         if (assignment.role !== version.definition.business.teamLeadRole) throw new ProductError(403, "project_permission_denied", "This action is reserved for the Team Lead.");
-        // Only the authenticated native conversation is queried. Artifact
-        // contents remain behind the separate role-scoped artifact tools.
+        const thread = input.run.leadClaimId && input.run.runId ? await requireTeamLeadTurn(transaction,{
+          projectId: project.id, channelId, authorId: actor.id, botId: input.botId, runId: input.run.runId, claimId: input.run.leadClaimId,
+        }) : undefined;
         const runs = await transaction.unsafe<{ workItemId: string; request: string; runId: string; state: string; phase: string }>(`
           select w.id as "workItemId",w.request,r.id as "runId",r.state,r.current_phase as phase
           from bp_work_items w join bp_workflow_runs r on (r.project_id,r.work_item_id)=(w.project_id,w.id)
-          where w.project_id=$1 and w.native_channel_id=$2 order by r.created_at desc,r.id desc limit 25 for share of w,r`, [project.id,channelId]);
+          where w.project_id=$1 and w.native_channel_id=$2 and ($3::text is null or exists (
+            select 1 from bp_team_lead_thread_work tw where (tw.project_id,tw.work_item_id,tw.thread_id)=(w.project_id,w.id,$3)))
+          order by r.created_at desc,r.id desc limit 25 for share of w,r`, [project.id,channelId,thread?.threadId ?? null]);
         const visibleRuns = [];
         for (const run of runs) {
           const outputs = await transaction.unsafe<{ artifactId: string; revisionId: string; type: string; payload: unknown }>(`

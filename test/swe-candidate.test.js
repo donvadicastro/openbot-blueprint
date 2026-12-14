@@ -18,8 +18,11 @@ test('candidate must bind the brief and source and match a clean guest commit', 
   const phase = { actorId: 'u', channelId: 'c', assignmentId: 'a', botId: 'engineer-bot', actionId: 'implement', occurrenceId: 'o', inputRevisions: [{ type: 'change-brief', revisionId: 'brief' }, { type: 'source-code', revisionId: 'source-record' }] };
   const candidate = { revision: commit, briefRevision: 'brief', sourceRevision: source };
   let exitCode = 0;
+  let draft;
   const project = { id: 'p', installationId: 'i', state: 'Operational', permissions: ['read', 'work'] };
   const tx = { async unsafe(sql) {
+    if (sql.includes('join bp_team_lead_thread_work')) return draft ? [{ workItemId: 'work', sourceRevision: source }] : [];
+    if (sql.includes('from bp_work_drafts')) return draft ? [draft] : [];
     if (sql.includes('from bp_phase_workspace_evidence')) return [{ exitCode }];
     if (sql.includes('from bp_project_vms')) return [{ sourceRevision: source, providerId: 'vm', state: 'Ready' }];
     if (sql.includes('from bp_conversations')) return [{ projectId: 'p', assignmentId: 'a' }];
@@ -40,14 +43,24 @@ test('candidate must bind the brief and source and match a clean guest commit', 
   exitCode = 0;
   const oldFetch = globalThis.fetch, oldUrl = process.env.WORKSPACE_PROVIDER_URL, oldToken = process.env.WORKSPACE_PROVIDER_TOKEN;
   process.env.WORKSPACE_PROVIDER_URL = 'http://provider.invalid'; process.env.WORKSPACE_PROVIDER_TOKEN = 'fixture';
-  let actualCommit = commit, verificationExit = 0;
-  globalThis.fetch = async url => ({ ok: true, json: async () => url.pathname === '/check' ? { id: 'vm', ready: true, isolated: true } : url.pathname === '/source' ? { hasProject: true, revision: source } : { status: 'completed', exitCode: verificationExit, stdout: actualCommit + '\n' } });
+  let actualCommit = commit, verificationExit = 0, runBody;
+  globalThis.fetch = async (url, init) => {
+    if (url.pathname === '/run') runBody = JSON.parse(init.body);
+    return { ok: true, json: async () => url.pathname === '/check' ? { id: 'vm', ready: true, isolated: true }
+      : url.pathname === '/source' ? { hasProject: true, revision: source }
+      : { status: 'completed', exitCode: verificationExit, stdout: actualCommit + '\n' } };
+  };
   try {
     await verifyCandidateHead(module, tx, request, phase, candidate);
     actualCommit = 'c'.repeat(40);
     await assert.rejects(verifyCandidateHead(module, tx, request, phase, candidate), error => error.code === 'candidate_unverified');
     actualCommit = commit; verificationExit = 1;
     await assert.rejects(verifyCandidateHead(module, tx, request, phase, candidate), error => error.code === 'candidate_unverified');
+    verificationExit = 0;
+    draft = { binding: 'd'.repeat(64), sourceRevision: source, baseCommit: 'e'.repeat(40) };
+    await verifyCandidateHead(module, tx, request, phase, candidate);
+    assert.equal(runBody.draft, draft.binding);
+    assert.equal(runBody.argv.at(-1), draft.baseCommit);
   } finally {
     globalThis.fetch = oldFetch;
     if (oldUrl === undefined) delete process.env.WORKSPACE_PROVIDER_URL; else process.env.WORKSPACE_PROVIDER_URL = oldUrl;

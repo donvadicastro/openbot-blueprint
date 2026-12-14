@@ -13,6 +13,9 @@ export function workflowStatusMessage(code: unknown): string {
     case 'phase-reconciliation-unavailable': return 'The previous workflow action could not yet be checked.';
     case 'release-reconciliation': return 'The staging deployment needs to be checked before work can continue.';
     case 'release-verification': return 'The staging deployment was recorded, but its verification is not confirmed.';
+    case 'release-shared-busy': return 'The staging environment is waiting for verification of another release.';
+    case 'release-shared-stale': return 'Staging changed after approval. Prepare and approve a candidate for the current staging state.';
+    case 'release-retirement-required': return 'This release needs separate authorization to retire earlier outcomes.';
     case 'release-target-unavailable': return 'The staging target is not configured.';
     case 'release-target-mismatch': return 'The approved staging target does not match the configured target.';
     case 'release-rejected': return 'The release was rejected by its approver; no deployment was started.';

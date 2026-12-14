@@ -1,5 +1,6 @@
 import { ProductError } from "./access.js";
-export async function workspaceCall(operation: "ensure" | "check" | "source" | "import" | "run" | "reconcile" | "reset", input: Record<string, unknown>) {
+export async function workspaceCall(operation: "ensure" | "check" | "source" | "import" | "run" | "reconcile" | "reset" | "draft" |
+  "git-state" | "git-stage" | "git-apply" | "git-lookup", input: Record<string, unknown>) {
   const endpoint = process.env.WORKSPACE_PROVIDER_URL;
   const token = process.env.WORKSPACE_PROVIDER_TOKEN;
   if (!endpoint || !token) throw new ProductError(409, "workspace_unconfigured", "Configure the project workspace provider before initialization.");
@@ -21,5 +22,7 @@ export async function workspaceCall(operation: "ensure" | "check" | "source" | "
   }
   const result: unknown = await response.json().catch(() => null);
   if (!result || typeof result !== "object" || Array.isArray(result)) throw new ProductError(409, "workspace_unavailable", "The project workspace returned an invalid response.");
-  return result as { id?: string; ready?: boolean; isolated?: boolean; qaSandbox?: string; status?: string; revision?: string | null; hasProject?: boolean; files?: number; excludesUncommittedChanges?: boolean; excludedPaths?: string[]; exitCode?: number; stdout?: string; stderr?: string };
+  return result as { id?: string; ready?: boolean; isolated?: boolean; qaSandbox?: string; status?: string; revision?: string | null; baseCommit?: string;
+    commit?: string; resourceIdentity?: string; preserves?: boolean; basedOnAccepted?: boolean; receipt?: { id: string; expected: string; candidate: string };
+    hasProject?: boolean; files?: number; excludesUncommittedChanges?: boolean; excludedPaths?: string[]; exitCode?: number; stdout?: string; stderr?: string };
 }

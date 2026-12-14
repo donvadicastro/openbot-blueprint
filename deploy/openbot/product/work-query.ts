@@ -2,7 +2,7 @@ import { ProductError, requireProject, type ProductActor } from './access.js';
 import type { ProductModule } from './module.js';
 
 /** List only work whose originating conversation is visible to this actor. */
-export async function listWorkItems(module: ProductModule, actor: ProductActor, projectId: string) {
+export async function listWorkItems(module: ProductModule, actor: ProductActor, projectId: string, workItemId?: string) {
   return module.database.begin(async tx => {
     await requireProject(tx, actor, projectId, 'read');
     return tx.unsafe<{ id: string; request: string; conversationId: string; createdAt: string; runState: string | null; runPhase: string | null }>(`
@@ -12,7 +12,8 @@ export async function listWorkItems(module: ProductModule, actor: ProductActor, 
       from bp_work_items w join bp_conversations c on c.project_id=w.project_id and c.native_channel_id=w.native_channel_id
       join channel_memberships m on m.channel_id=c.native_channel_id and m.user_id=$2
       join channels ch on ch.id=c.native_channel_id and ch.deleted_at is null
-      where w.project_id=$1 order by w.created_at desc,w.id desc limit 100 for share of w,c,m,ch`, [projectId,actor.id]);
+      where w.project_id=$1 and ($3::text is null or w.id=$3)
+      order by w.created_at desc,w.id desc limit 100 for share of w,c,m,ch`, [projectId,actor.id,workItemId ?? null]);
   });
 }
 
@@ -128,7 +129,47 @@ export async function readWorkItem(module: ProductModule, actor: ProductActor, p
           and not exists (select 1 from bp_qa_scenario_events newer where newer.project_id=e.project_id and newer.run_id=e.run_id
             and newer.occurrence_id=e.occurrence_id and newer.attempt=e.attempt and newer.scenario_id=e.scenario_id and newer.sequence>e.sequence)
         order by o.created_at,e.scenario_id for share of e,o,candidate,ca,plan,pa,brief,ba`, [projectId,run.id,actor.id]);
-      result.push({ ...run, canRecover: work.isRequester && project.permissions.includes('work') && project.state === 'Operational' && run.state === 'Running', attempts, decisions, qaProgress });
+      const [coordination] = await tx.unsafe<{ kind: string; reason: string; nextAction: string }>(`
+        select h.kind,h.reason,h.next_action as "nextAction" from bp_coordination_holds h
+        join bp_phase_occurrences o on (o.project_id,o.run_id,o.id)=(h.project_id,h.run_id,h.occurrence_id)
+        where h.project_id=$1 and h.run_id=$2 and o.phase_key=$3 and h.resolved_at is null
+        order by o.occurrence desc,h.created_at desc limit 1`, [projectId,run.id,run.currentPhase]);
+      const [dependencyCycle] = coordination ? [] : await tx.unsafe<{ kind: string; reason: string; nextAction: string }>(`
+        select 'decision' as kind,'A proposed dependency would create a cycle.' as reason,
+          'Choose which request proceeds first and remove the dependency that prevents it.' as "nextAction"
+        from bp_dependency_cycles issue join bp_phase_occurrences o
+          on (o.project_id,o.run_id,o.id)=(issue.project_id,issue.run_id,issue.occurrence_id)
+        where issue.project_id=$1 and issue.run_id=$2 and o.phase_key=$3 and issue.resolved_at is null limit 1`,
+      [projectId,run.id,run.currentPhase]);
+      const [retirement] = run.state === 'Running' && project.permissions.includes('approve') ? await tx.unsafe<{
+        kind:'git'|'deployment'; resourceId:string; expectedState:string; previous:string; candidate:string; recorded:boolean;
+      }>(`
+        select r.kind,r.resource_id as "resourceId",r.expected_state as "expectedState",r.previous,r.candidate,
+          exists(select 1 from bp_outcome_retirements e
+            join bp_memberships m on m.project_id=e.project_id and m.user_id=e.authorized_by
+            join channel_memberships cm on cm.channel_id=$5 and cm.user_id=e.authorized_by
+            where (e.project_id,e.run_id,e.resource_kind,e.resource_identity,e.expected_state,e.previous_candidate,e.replacement_candidate)
+              =($1,$2,r.kind,r.resource_id,r.expected_state,r.previous,r.candidate)
+              and 'read'=any(m.permissions) and 'approve'=any(m.permissions)) as recorded
+        from (
+          select 'git' as kind,g.resource_identity as resource_id,g.previous_candidate as expected_state,
+            g.previous_candidate as previous,g.replacement_candidate as candidate,g.candidate_revision_id,g.recorded_at
+          from bp_git_replacement_checks g join bp_phase_occurrences o
+            on (o.project_id,o.run_id,o.id)=(g.project_id,g.run_id,g.occurrence_id)
+          where g.project_id=$1 and g.run_id=$2 and $4='integrate'
+            and o.occurrence=(select max(occurrence) from bp_phase_occurrences where project_id=$1 and run_id=$2)
+          union all
+          select 'deployment',c.resource_identity,c.expected_generation::text,c.previous_candidate,
+            p.evidence->>'candidateCommit',p.candidate_revision_id,p.created_at
+          from bp_release_coordination c join bp_release_proposals p on (p.project_id,p.run_id,p.id)=(c.project_id,c.run_id,c.proposal_id)
+          where c.project_id=$1 and c.run_id=$2 and c.retirement_required and $4 in ('prepare-release','deploy')
+            and p.id=(select id from bp_release_proposals where project_id=$1 and run_id=$2 order by created_at desc,id desc limit 1)
+        ) r join bp_artifact_revisions ar on ar.project_id=$1 and ar.id=r.candidate_revision_id
+        join bp_artifacts a on (a.project_id,a.id)=(ar.project_id,ar.artifact_id)
+        where a.type_key='candidate' and a.status='supplied' and (a.allowed_user_ids is null or $3=any(a.allowed_user_ids))
+        order by r.recorded_at desc limit 1`,[projectId,run.id,actor.id,run.currentPhase,work.conversationId]) : [];
+      result.push({ ...run, canRecover: work.isRequester && project.permissions.includes('work') && project.state === 'Operational' && run.state === 'Running', attempts, decisions, qaProgress,
+        ...(coordination || dependencyCycle ? { coordination:coordination ?? dependencyCycle } : {}),...(retirement ? { retirement } : {}) });
     }
     return { ...work, runs: result };
   });

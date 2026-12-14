@@ -8,6 +8,7 @@ services:
     environment:
       STAGING_TARGET_TOKEN: ${STAGING_TARGET_TOKEN:?Set STAGING_TARGET_TOKEN}
       STAGING_DROP_FIRST_RECEIPT: ${STAGING_DROP_FIRST_RECEIPT:-false}
+      STAGING_FIXTURE_RESOURCE_ID: ${STAGING_FIXTURE_RESOURCE_ID:-}
     volumes:
       - staging-fixture-data:/data
     networks: [workflow]

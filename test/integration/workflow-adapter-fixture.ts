@@ -305,7 +305,8 @@ async function runMonitorFixture() {
   check(first.accepted && first.created && delayed.accepted && !delayed.created && concurrent.every(outcome => outcome.accepted && !outcome.created), 'duplicate, delayed and concurrent delivery of one file revision merge');
   const metric = { projectId, artifactId: 'service-request', kind: 'metric' as const, metric: 'errors', value: 9, previousValue: 1 };
   const queue = { projectId, artifactId: 'service-request', kind: 'queue' as const, queue: 'runs', event: 'failed', messageId: 'run-2' };
-  check((await ingestSignal(module, actor, { ...metric, occurredAt: at() })).accepted && (await ingestSignal(module, actor, { ...queue, occurredAt: at() })).accepted, 'a metric crossing and a queue event qualify');
+  const metricObservation = { ...metric, occurredAt: at() };
+  check((await ingestSignal(module, actor, metricObservation)).accepted && (await ingestSignal(module, actor, { ...queue, occurredAt: at() })).accepted, 'a metric crossing and a queue event qualify');
   check(await count('bp_monitor_changes') === 3 && await count('bp_work_items') === 0, 'three distinct receipts and no assignment yet');
 
   // The project chat is unreadable, so the Lead's request cannot be made visible: no request, notice or assignment exists.
@@ -332,7 +333,7 @@ async function runMonitorFixture() {
   // Replay: redelivering every signal changes no assignment, notice or decision.
   const before = { items: await count('bp_work_items'), requests: await count('bp_lead_requests'), notices: await count('bp_chat_notices') };
   await ingestSignal(module, actor, { ...docs, occurredAt: at(600) });
-  await ingestSignal(module, actor, { ...metric, occurredAt: at() });
+  await ingestSignal(module, actor, metricObservation);
   await ingestSignal(module, actor, { ...queue, occurredAt: at() });
   for (let attempt = 0; attempt < 5; attempt++) { try { await scheduler.tick(); } catch { /* Held work is retried. */ } await sleep(500); }
   const [after] = await database.unsafe<{ publishedAt: string }>(`select published_at::text as "publishedAt" from bp_chat_notices where project_id=$1`, [projectId]);

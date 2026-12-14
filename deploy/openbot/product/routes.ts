@@ -18,6 +18,9 @@ import { streamSSE } from "hono/streaming";
 import { chatStateEvent, readChatProjection } from "./chat-events.js";
 import { declareInterests } from "./monitored-changes.js";
 import { ingestSignal, type SourceSignal } from "./monitor-sources.js";
+import { acceptTeamLeadMessage, listTeamLeadThreads, readTeamLeadThread, referenceTeamLeadDecision } from "./team-lead-threads.js";
+import { cancelWorkDependency, declareWorkDependency } from "./work-dependencies.js";
+import { authorizeOutcomeRetirement } from "./outcome-retirements.js";
 
 function disableRequestTimeout(env: unknown, request: Request) {
   if (!env || typeof env !== "object" || !("server" in env)) return;
@@ -130,6 +133,34 @@ export function createProductRoutes(module: ProductModule, requireUser: Middlewa
     context.header("Cache-Control", "no-store");
     return context.json(await readConversationNotices(module.database, context.var.actor, context.req.param("id"), context.req.param("channelId")));
   });
+  routes.get("/:id/team-lead/:channelId/threads", async context => {
+    const { id, channelId } = context.req.param();
+    context.header("Cache-Control", "no-store");
+    return context.json(await module.database.begin(tx => listTeamLeadThreads(tx, context.var.actor, id, channelId,
+      context.req.query("cursor"))));
+  });
+  routes.get("/:id/team-lead/:channelId/threads/:threadId", async context => {
+    const { id, channelId, threadId } = context.req.param();
+    context.header("Cache-Control", "no-store");
+    return context.json(await module.database.begin(tx => readTeamLeadThread(tx, context.var.actor, id, channelId, threadId)));
+  });
+  routes.post("/:id/team-lead/:channelId/messages", async context => {
+    const { id, channelId } = context.req.param();
+    if (!channels.productLeadThreads) throw new ProductError(409, "thread_runner_unavailable", "The Team Lead thread runner is unavailable.");
+    const body: unknown = await context.req.json().catch(() => null);
+    if (!body || typeof body !== "object" || Array.isArray(body) ||
+        Object.keys(body).some(key => !["messageId", "threadId", "text"].includes(key))) {
+      throw new ProductError(422, "invalid_thread_message", "Enter a message for the Team Lead.");
+    }
+    return context.json(await module.database.begin(tx => acceptTeamLeadMessage(tx, context.var.actor, id, channelId,
+      body as Parameters<typeof acceptTeamLeadMessage>[4])), 202);
+  });
+  routes.post("/:id/team-lead/:channelId/threads/:threadId/references", async context => {
+    const { id, channelId, threadId } = context.req.param();
+    const body: unknown = await context.req.json().catch(() => null);
+    return context.json(await module.database.begin(tx => referenceTeamLeadDecision(tx, context.var.actor, id, channelId,
+      threadId, body as Parameters<typeof referenceTeamLeadDecision>[5])), 201);
+  });
   routes.get("/:id/readiness", async context => context.json(await readiness.inspect(context.var.actor, context.req.param("id"))));
   routes.put("/:id/interests/:assignmentId", async context => {
     const body = await context.req.json().catch(() => null);
@@ -154,8 +185,31 @@ export function createProductRoutes(module: ProductModule, requireUser: Middlewa
     return context.json(await readiness.refresh(context.var.actor, context.req.param("id")));
   });
   routes.post("/:id/archive", async context => context.json({ project: await archiveProject(module, context.var.actor, context.req.param("id")) }));
-  routes.get("/:id/work-items", async context => context.json({ workItems: await listWorkItems(module, context.var.actor, context.req.param("id")) }));
+  routes.get("/:id/work-items", async context => {
+    const workItemId = context.req.query("workItemId");
+    if (workItemId !== undefined && !/^[a-zA-Z0-9_-]{1,200}$/.test(workItemId)) {
+      throw new ProductError(404, "work_item_not_found", "Work item not found.");
+    }
+    return context.json({ workItems: await listWorkItems(module, context.var.actor, context.req.param("id"), workItemId) });
+  });
   routes.get("/:id/work-items/:workItemId", async context => context.json({ workItem: await readWorkItem(module, context.var.actor, context.req.param("id"), context.req.param("workItemId")) }));
+  routes.post("/:id/runs/:runId/dependencies", async context => {
+    const {id,runId} = context.req.param();
+    const body: unknown = await context.req.json().catch(() => null);
+    const result = await module.database.begin(tx => declareWorkDependency(tx,context.var.actor,id,runId,
+      body as Parameters<typeof declareWorkDependency>[4]));
+    return context.json(result,result.recorded ? 201 : 409);
+  });
+  routes.delete("/:id/runs/:runId/dependencies/:threadId/:resultType", async context => {
+    const {id,runId,threadId,resultType} = context.req.param();
+    return context.json(await module.database.begin(tx => cancelWorkDependency(tx,context.var.actor,id,runId,threadId,resultType)));
+  });
+  routes.post("/:id/runs/:runId/outcome-retirements", async context => {
+    const {id,runId} = context.req.param();
+    const body: unknown = await context.req.json().catch(() => null);
+    return context.json(await module.database.begin(tx => authorizeOutcomeRetirement(tx,context.var.actor,id,runId,
+      body as Parameters<typeof authorizeOutcomeRetirement>[4])),201);
+  });
   routes.get('/:id/work-items/:workItemId/runs/:runId/views/:viewId/events', async context => {
     const actor = context.var.actor;
     const { id, workItemId, runId, viewId } = context.req.param();
@@ -195,8 +249,11 @@ export function createProductRoutes(module: ProductModule, requireUser: Middlewa
   routes.post("/:id/work-items/:workItemId/runs/:runId/reconcile", async context => context.json(await reconcileWorkflow(module, context.var.actor, context.req.param("id"), context.req.param("workItemId"), context.req.param("runId"))));
   routes.post("/:id/work-items/:workItemId/runs/:runId/decisions/:decisionId", async context => {
     const body = await context.req.json().catch(() => null);
-    if (!body || typeof body !== 'object' || Array.isArray(body) || Object.keys(body).some(key => key !== 'value')) throw new ProductError(422, 'invalid_decision', 'Choose one of the available options.');
-    return context.json(await answerWorkflowDecision(module, context.var.actor, context.req.param('id'), context.req.param('workItemId'), context.req.param('runId'), context.req.param('decisionId'), body.value));
+    if (!body || typeof body !== 'object' || Array.isArray(body) || Object.keys(body).some(key => !['value','threadId'].includes(key)) ||
+        (body.threadId !== undefined && (typeof body.threadId !== 'string' || !/^[a-zA-Z0-9_-]{1,200}$/.test(body.threadId)))) {
+      throw new ProductError(422, 'invalid_decision', 'Choose one of the available options.');
+    }
+    return context.json(await answerWorkflowDecision(module, context.var.actor, context.req.param('id'), context.req.param('workItemId'), context.req.param('runId'), context.req.param('decisionId'), body.value, body.threadId));
   });
   routes.post("/:id/assignments/:assignmentId/feedback", async context => {
     const body = await context.req.json().catch(() => null);

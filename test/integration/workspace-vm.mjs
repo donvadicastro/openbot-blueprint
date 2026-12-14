@@ -26,6 +26,62 @@ try {
   const imported = await provider.importSource(id, root, sourceA);
   const originalStatus = await provider.sourceStatus(id);
   if (originalStatus.revision !== imported.revision || !originalStatus.hasProject) throw new Error('Original source state was not available.');
+  const firstDraft = 'a'.repeat(64), secondDraft = 'b'.repeat(64);
+  const [draftA,draftB] = await Promise.all([
+    provider.prepareDraft(id,firstDraft,imported.revision),provider.prepareDraft(id,secondDraft,imported.revision),
+  ]);
+  if (draftA.status !== 'ready' || draftB.status !== 'ready' || draftA.baseCommit !== draftB.baseCommit) {
+    throw new Error('The two drafts did not start on the same trusted baseline.');
+  }
+  const change = ['sh','-ec','printf draft-a > draft-a; git add draft-a; git commit -qm first; git rev-parse HEAD'];
+  const separate = ['sh','-ec',
+    'test ! -e draft-a; test ! -w "$1"; test ! -r "$1/.git"; printf draft-b > draft-b; git add draft-b; git commit -qm second; git rev-parse HEAD',
+    'draft-test',`/var/lib/openbot-drafts/${firstDraft}/checkout`];
+  const [editedA,editedB] = await Promise.all([
+    provider.runAction(id,'same-draft-operation',change,undefined,firstDraft),
+    provider.runAction(id,'same-draft-operation',separate,undefined,secondDraft),
+  ]);
+  if (editedA.status !== 'completed' || editedB.status !== 'completed' || editedA.exitCode || editedB.exitCode ||
+      editedA.stdout.trim() === editedB.stdout.trim()) throw new Error(`Guest draft execution was not isolated: ${JSON.stringify([editedA,editedB])}`);
+  const commitA = editedA.stdout.trim();
+  const draftQa = await provider.runAction(id,'isolated-qa',['sh','-ec','test -r draft-a && test ! -e draft-b && test ! -w draft-a'],
+    {revision:commitA},firstDraft);
+  if (draftQa.status !== 'completed' || draftQa.exitCode !== 0) throw new Error('QA did not receive the isolated exact candidate.');
+  const staged = await provider.stageGitCandidate(id,firstDraft,imported.revision,commitA);
+  const operation = { id:'a'.repeat(64), expected:staged.commit, candidate:commitA };
+  if (!staged.preserves || (await provider.applySharedGit(id,imported.revision,operation)).status !== 'confirmed' ||
+      (await provider.lookupSharedGit(id,imported.revision,operation)).status !== 'confirmed') {
+    throw new Error('The accepted Git ref or its durable operation receipt was unavailable.');
+  }
+  const commitB = editedB.stdout.trim();
+  const stale = await provider.stageGitCandidate(id,secondDraft,imported.revision,commitB);
+  if (stale.preserves || stale.commit !== commitA) throw new Error('The stale draft would have replaced accepted work.');
+  const incompatible = await provider.runAction(id,'overlapping-edit',['sh','-ec',
+    'printf competing > draft-a; git add draft-a; git commit -qm overlap; git rev-parse HEAD'],undefined,secondDraft);
+  if (incompatible.status !== 'completed' || incompatible.exitCode !== 0) throw new Error('The overlapping fixture edit failed.');
+  const overlap = incompatible.stdout.trim();
+  await provider.stageGitCandidate(id,secondDraft,imported.revision,overlap);
+  const conflictDraft = 'd'.repeat(64);
+  const conflict = await provider.prepareDraft(id,conflictDraft,imported.revision,overlap);
+  if (conflict.status !== 'ready' || conflict.baseCommit !== commitA) throw new Error('The conflict was not held in a private rework draft.');
+  const conflictCheck = await provider.runAction(id,'inspect-overlap',['sh','-ec','test -n "$(git ls-files --unmerged draft-a)"'],undefined,conflictDraft);
+  const resetDraft = await provider.runAction(id,'isolated-reset',['git','reset','--hard',commitB],undefined,secondDraft);
+  const originalDraft = await provider.runAction(id,'check-original-draft',['sh','-ec','test "$(git rev-parse HEAD)" = "$1" && test "$(cat draft-a)" = draft-a','check',commitA],undefined,firstDraft);
+  if ([conflictCheck,resetDraft,originalDraft].some(result => result.status !== 'completed' || result.exitCode !== 0)) {
+    throw new Error('The conflict or draft reset affected a sibling workspace.');
+  }
+  const combinedDraft = 'c'.repeat(64);
+  const combined = await provider.prepareDraft(id,combinedDraft,imported.revision,commitB);
+  if (combined.status !== 'ready' || combined.baseCommit !== commitA) throw new Error('Rework did not start from the accepted Git state.');
+  const checked = await provider.runAction(id,'combined-qa',['sh','-ec','test -f draft-a && test -f draft-b && git rev-parse HEAD'],
+    undefined,combinedDraft);
+  if (checked.status !== 'completed' || checked.exitCode !== 0) throw new Error('Compatible drafts did not combine.');
+  const combinedCommit = checked.stdout.trim();
+  const stagedCombined = await provider.stageGitCandidate(id,combinedDraft,imported.revision,combinedCommit);
+  if (!stagedCombined.preserves || (await provider.applySharedGit(id,imported.revision,{
+    id:'b'.repeat(64),expected:commitA,candidate:combinedCommit,
+  })).status !== 'confirmed') throw new Error('The combined Git candidate was not accepted.');
+  console.log('Draft isolation, scoped conflicts and reset, exact-commit QA, and accepted Git receipts verified in the disposable VM.');
   const expectedNode = blueprint.business.initialization.workspace.toolchain?.node.version;
   if (expectedNode) {
     const node = await provider.runAction(id, 'toolchain-check', ['sh', '-c', 'env -i PATH=/usr/bin:/bin node --version']);
@@ -135,7 +191,7 @@ connection, _ = server.accept()
 connection.close(); client.close(); server.close()
 `]);
   if (isolation.status !== 'completed' || isolation.exitCode !== 0) throw new Error('The project user or private network checks failed.');
-  const seed = await provider.runAction(id, 'qa-seed', ['sh', '-c', 'git init -q && git config user.email fixture@example.invalid && git config user.name fixture && git add input && git commit -qm fixture && git rev-parse HEAD']);
+  const seed = await provider.runAction(id, 'qa-seed', ['sh', '-c', 'git init -q && git config user.email fixture@example.invalid && git config user.name fixture && git add input && git commit -q --allow-empty -m fixture && git rev-parse HEAD']);
   const candidate = seed.stdout.trim();
   if (seed.status !== 'completed' || seed.exitCode !== 0 || !/^[a-f0-9]{40,64}$/.test(candidate)) throw new Error('Could not prepare the disposable QA candidate.');
   const dirty = await provider.runAction(id, 'qa-dirty-workspace', ['sh', '-c', 'printf dirty > input']);

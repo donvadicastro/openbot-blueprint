@@ -110,6 +110,8 @@ async function publishValidatedStrategy(tx: ProductQuery, input: { projectId: st
 /** Save the selected plan without dispatching until the workflow engine is available. */
 export async function saveWorkflowSelection(module: ProductModule, actor: ProductActor, projectId: string, input: {
   channelId: string; request: string; interpretation: Parameters<typeof selectWorkflow>[2]; lead: LeadAuthorship;
+  /** Resolved from the active server-owned Team Lead turn, never a model argument. */
+  thread?: { threadId: string; rootMessageId: string };
   /** Set when the Team Lead requests work for a monitored change instead of a person's message. */
   change?: { id: string };
   /** The Lead's strategy for this work item: route, rationale, blockers and verification. Validated against checked state. */
@@ -139,6 +141,17 @@ export async function saveWorkflowSelection(module: ProductModule, actor: Produc
       where c.project_id=$1 and c.native_channel_id=$2 for share of c, m, ch
     `, [projectId, input.channelId, actor.id]);
     if (!channel) throw new ProductError(404, "conversation_not_found", "Conversation not found.");
+    if (input.thread) {
+      if (!authorizeBinding) throw new ProductError(403, "thread_turn_required", "A verified Team Lead turn is required.");
+      await authorizeBinding(transaction);
+      const [root] = await transaction.unsafe(`select id from bp_team_lead_threads
+        where project_id=$1 and channel_id=$2 and id=$3 and root_message_id=$4 for update`,
+      [projectId, input.channelId, input.thread.threadId, input.thread.rootMessageId]);
+      if (!root) throw new ProductError(404, "thread_not_found", "Team Lead thread not found.");
+      const [existing] = await transaction.unsafe<{ workItemId: string }>(`select work_item_id as "workItemId"
+        from bp_team_lead_thread_work where project_id=$1 and thread_id=$2`, [projectId, input.thread.threadId]);
+      if (existing) return { status: "existing-work", itemId: existing.workItemId, message: "This thread already has a work item." };
+    }
     const definition = await module.definitionFor(project);
     const selection = selectWorkflow(definition, schema, input.interpretation);
     if (selection.status === "needs-input") return { status: "needs-input", question: selection.question };
@@ -154,6 +167,10 @@ export async function saveWorkflowSelection(module: ProductModule, actor: Produc
     const plan = { workflow: selection.workflow, guidance: selection.guidance, ...(selection.temporary ? { rationale: selection.rationale } : {}) };
     await transaction.unsafe('insert into bp_work_items(project_id,id,native_channel_id,requested_by,request) values($1,$2,$3,$4,$5)',
       [projectId, itemId, channel.id, actor.id, input.request.trim()]);
+    if (input.thread) {
+      await transaction.unsafe('insert into bp_team_lead_thread_work(project_id,thread_id,work_item_id) values($1,$2,$3)',
+        [projectId, input.thread.threadId, itemId]);
+    }
     await transaction.unsafe(`insert into bp_workflow_runs(project_id,id,work_item_id,blueprint_key,blueprint_version,workflow_key,plan_digest,plan,current_phase,state)
       values($1,$2,$3,$4,$5,$6,$7,$8::text::jsonb,$9,'Pending')`,
       [projectId, runId, itemId, project.blueprintKey, project.blueprintVersion, selection.temporary ? null : selection.workflow.id,

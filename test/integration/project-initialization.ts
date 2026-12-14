@@ -23,7 +23,7 @@ import { reservePhaseWorkspace, runPhaseWorkspace } from "/app/server/src/produc
 import { recordQaProgress } from "/app/server/src/product/qa-progress.ts";
 import { readChatProjection } from "/app/server/src/product/chat-events.ts";
 import { createRequireUser } from "/app/server/src/auth/guards.ts";
-import { resolveWorkflowInputs } from "/app/server/src/product/workflow-inputs.ts";
+import { readWorkDependencyInputs, resolveWorkflowInputs } from "/app/server/src/product/workflow-inputs.ts";
 import { requireReleaseInputs } from "/app/server/src/product/release-preflight.ts";
 import { requireApprovedRelease } from "/app/server/src/product/release-effect.ts";
 import { reconcileReleaseDeployment } from "/app/server/src/product/release-deployment.ts";
@@ -34,6 +34,9 @@ import { requireNativeBotContext } from "/app/server/src/product/native-context.
 import { callNativeProjectTool, nativeProjectTools } from "/app/server/src/product/native-project-tool.ts";
 import { callNativeFeedbackTool } from "/app/server/src/product/native-feedback-tool.ts";
 import { callNativeWorkflowTool } from "/app/server/src/product/native-workflow-tool.ts";
+import { acceptTeamLeadMessage, claimTeamLeadTurn, createTeamLeadTurnDispatch, listTeamLeadThreads, readTeamLeadTurnContext, readTeamLeadThread } from "/app/server/src/product/team-lead-threads.ts";
+import { reserveSharedOperation, startSharedOperation, recordSharedOperationObservation, readCoordinationWait } from "/app/server/src/product/shared-coordination.ts";
+import { checkWorkDependencies, declareWorkDependency, refreshWorkDependencies } from "/app/server/src/product/work-dependencies.ts";
 import { requireNativeWorkspaceAction } from "/app/server/src/product/native-action.ts";
 import { callNativeWorkspaceTool, nativeWorkspaceTools } from "/app/server/src/product/native-workspace-tool.ts";
 import { guardProjectDelegation } from "/app/server/src/product/delegation-guard.ts";
@@ -218,6 +221,69 @@ if (!forgedEvidenceRejected) throw Error('typed result accepted unauthorized evi
 const [laterRun] = await database.unsafe<{ planDigest: string }>('select plan_digest as "planDigest" from bp_workflow_runs where project_id=$1 and id=$2', [serviceProject.id, laterSelection.runId]);
 const laterRequest = { installationId: phaseRequest.installationId, projectId: serviceProject.id, runId: laterSelection.runId,
   planDigest: laterRun.planDigest, phase: 'clarify', occurrence: 1, operationKey: `${laterSelection.runId}:1` };
+const sharedCandidate = { resource: { kind: 'git' as const, authorityIdentity: 'fixture', destinationIdentity: 'accepted' },
+  expectedState: 'fixture-base', candidateDigest: 'a'.repeat(64), evidence: {} };
+const firstOperation = await database.begin(tx => reserveSharedOperation(tx, phaseRequest, sharedCandidate));
+if (firstOperation.kind !== 'reserved') throw Error('first shared effect did not acquire the resource');
+const { id: sharedId, bindingDigest: sharedBinding } = firstOperation.operation;
+const starts = await Promise.all([
+  database.begin(tx => startSharedOperation(tx, phaseRequest, sharedId)),
+  database.begin(tx => startSharedOperation(tx, phaseRequest, sharedId)),
+]);
+if (starts.filter(Boolean).length !== 1) throw Error('shared effect was started more than once');
+await database.begin(tx => recordSharedOperationObservation(tx, sharedId, sharedBinding, { state: 'Uncertain' }));
+const heldOperation = await database.begin(tx => reserveSharedOperation(tx, laterRequest, sharedCandidate));
+if (heldOperation.kind !== 'coordination-wait' ||
+    (await database.begin(tx => readCoordinationWait(tx, laterRequest)))?.holdId !== heldOperation.holdId) {
+  throw Error('uncertain shared effect did not hold the overlapping phase');
+}
+await database.begin(tx => recordSharedOperationObservation(tx, sharedId, sharedBinding, { state: 'Absent' }));
+if (await database.begin(tx => readCoordinationWait(tx, laterRequest))) throw Error('resolved hold still blocked its phase');
+if (!(await database.unsafe('select hold_id from bp_coordination_resume_intents where hold_id=$1', [heldOperation.holdId])).length) {
+  throw Error('resolved hold did not enqueue a durable resume');
+}
+const rootChannel = selection.channelId;
+const [a, b, c] = await Promise.all(['fixture-root-a','fixture-root-b','fixture-root-c'].map(messageId => database.begin(tx =>
+  acceptTeamLeadMessage(tx, actor, serviceProject.id, rootChannel, { messageId, text: messageId }))));
+const reply = await database.begin(tx => acceptTeamLeadMessage(tx, actor, serviceProject.id, rootChannel,
+  { messageId: 'fixture-reply-a', text: 'fixture reply', threadId: a.threadId }));
+if (reply.threadId !== a.threadId || new Set([a.threadId,b.threadId,c.threadId]).size !== 3) throw Error('thread membership was not preserved');
+const fixtureTurns = await Promise.all(Array.from({ length: 3 }, () => database.begin(claimTeamLeadTurn)));
+if (new Set(fixtureTurns.map(turn => turn?.threadId)).size !== 3 || fixtureTurns.some(turn => !turn)) throw Error('independent roots failed to claim concurrently');
+if (await database.begin(claimTeamLeadTurn)) throw Error('reply overtook an earlier turn in its thread');
+for (const turn of fixtureTurns) {
+  if (!turn) throw Error('thread turn was not claimed');
+  const context = await database.begin(tx => readTeamLeadTurnContext(tx, actor, turn));
+  if (context.messages.length !== 1 || context.messages[0]?.id !== turn.messageId) throw Error('Lead context leaked a sibling thread');
+}
+const reloaded = await database.begin(tx => readTeamLeadThread(tx, actor, serviceProject.id, rootChannel, a.threadId));
+if (reloaded.messages.map(item => item.id).join(',') !== 'fixture-root-a,fixture-reply-a' || reloaded.workItemId !== null) {
+  throw Error('reopened thread lost its messages or created work without approval');
+}
+const threadList = await database.begin(tx => listTeamLeadThreads(tx,actor,serviceProject.id,rootChannel));
+if (threadList.threads.some(item => item.authorName !== 'Project Owner' || !Number.isFinite(new Date(item.createdAt).getTime())) ||
+    reloaded.messages.some(item => item.authorName !== 'Project Owner' || item.answeredAt !== null)) {
+  throw Error('thread messages did not project the authenticated sender or assigned a timestamp to an unanswered turn');
+}
+const completedTurn = fixtureTurns.find(turn => turn?.threadId === c.threadId)!;
+await database.unsafe('insert into agents(id,name) values($1,$2)',[completedTurn.botId,'Avery']);
+await database.unsafe("update bp_team_lead_turn_intents set state='Pending',claim_id=null,lease_until=null where project_id=$1 and run_id=$2",
+  [serviceProject.id,completedTurn.runId]);
+const dispatchReply = createTeamLeadTurnDispatch(database,async turn => {
+  if (turn.runId !== completedTurn.runId) throw Error('the fixture answered another turn');
+  return 'Avery replied.';
+});
+if (!await dispatchReply()) throw Error('the fixture could not start the reply');
+let completedMessage;
+for (let attempt = 0; attempt < 30; attempt++) {
+  const updated = await database.begin(tx => readTeamLeadThread(tx,actor,serviceProject.id,rootChannel,c.threadId));
+  if (updated.messages[0]?.state === 'Answered') { completedMessage = updated.messages[0]; break; }
+  await new Promise(resolve => setTimeout(resolve,50));
+}
+if (completedMessage?.responderName !== 'Avery' || completedMessage.answer !== 'Avery replied.' || !completedMessage.answeredAt ||
+    new Date(completedMessage.answeredAt).getTime() < new Date(completedMessage.createdAt).getTime()) {
+  throw Error('the completed turn did not persist its reply time and project the responding bot');
+}
 const laterClaim = await database.begin(tx => claimPhaseActivity(tx, laterRequest));
 if (laterClaim.status !== 'claimed') throw Error('second workflow phase was not claimed');
 const laterOutput = await database.begin(tx => savePhaseOutput(tx, laterRequest, 'service-request', { status: 'ready' }));
@@ -897,6 +963,56 @@ if (!nativeWork.runs.some((run: any) => run.runId === firstSelection.runId) || n
 if (!(await callNativeProjectTool(serviceModule, actor, { ...signedCall, name: 'project_work', args: { projectId: 'other' } }))?.isError) throw Error('Team Lead work accepted a caller-selected project');
 const planningCall = { name: 'project_prepare_workflow', actorId: actor.id, botId: 'team-lead', run: verifiedCall.run,
   args: { request: 'Please handle this request.', interpretation: { workflowId: 'service-request' } } };
+const threadTurn = fixtureTurns.find(turn => turn?.threadId === a.threadId);
+if (!threadTurn) throw Error('expected an active Team Lead turn');
+const inThreadCall = { ...planningCall, run: { ...planningCall.run, runId: threadTurn.runId, leadClaimId: threadTurn.claimId } };
+const inThreadPlan = await callNativeWorkflowTool(serviceModule, actor, inThreadCall);
+if (inThreadPlan?.isError || JSON.parse(inThreadPlan?.text ?? '{}').status !== 'saved') throw Error('authenticated Lead turn could not link its own work');
+const inThreadReplay = await callNativeWorkflowTool(serviceModule, actor, inThreadCall);
+const workItemId = JSON.parse(inThreadPlan.text).itemId;
+if (JSON.parse(inThreadReplay?.text ?? '{}').itemId !== workItemId ||
+    (await database.begin(tx => readTeamLeadThread(tx, actor, serviceProject.id, rootChannel, a.threadId))).workItemId !== workItemId ||
+    (await database.begin(tx => readTeamLeadThread(tx, actor, serviceProject.id, rootChannel, b.threadId))).workItemId !== null) {
+  throw Error('Team Lead planning replay duplicated or leaked its thread work');
+}
+if (!(await callNativeWorkflowTool(serviceModule, actor, {
+  ...inThreadCall, run: { ...inThreadCall.run, leadClaimId: 'wrong-claim' },
+}))?.isError) throw Error('Lead tool accepted an invalid thread claim');
+const otherTurn = fixtureTurns.find(turn => turn?.threadId === b.threadId);
+if (!otherTurn) throw Error('expected the independent Lead turn');
+const threadStatus = await callNativeProjectTool(serviceModule,actor,{ ...signedCall,name:'project_work',run:inThreadCall.run });
+const unrelatedStatus = await callNativeProjectTool(serviceModule,actor,{ ...signedCall,name:'project_work',
+  run:{ ...planningCall.run,runId:otherTurn.runId,leadClaimId:otherTurn.claimId } });
+const statusRuns = JSON.parse(threadStatus?.text ?? '{}').runs;
+if (statusRuns?.length !== 1 || statusRuns[0].workItemId !== workItemId || JSON.parse(unrelatedStatus?.text ?? '{}').runs?.length !== 0) {
+  throw Error('The Team Lead work tool crossed a thread boundary.');
+}
+const otherPlan = await callNativeWorkflowTool(serviceModule, actor, {
+  ...planningCall, run: { ...planningCall.run, runId:otherTurn.runId,leadClaimId:otherTurn.claimId },
+});
+const targetRunId = JSON.parse(inThreadPlan.text).runId;
+const sourceRunId = JSON.parse(otherPlan?.text ?? '{}').runId;
+if (!sourceRunId) throw Error('could not prepare the prerequisite thread work');
+await database.begin(tx => declareWorkDependency(tx,actor,serviceProject.id,targetRunId,{threadId:b.threadId,resultType:'service-request'}));
+const cycle = await database.begin(tx => declareWorkDependency(tx,actor,serviceProject.id,sourceRunId,{threadId:a.threadId,resultType:'service-request'}));
+if (cycle.recorded || cycle.code !== 'dependency_cycle') throw Error('an explicit circular dependency was accepted');
+const [targetRun] = await database.unsafe<{ digest: string }>('select plan_digest as digest from bp_workflow_runs where project_id=$1 and id=$2',[serviceProject.id,targetRunId]);
+await database.unsafe("update bp_dispatch_intents set state='Dispatched' where project_id=$1 and run_id=$2",[serviceProject.id,targetRunId]);
+await database.unsafe("update bp_workflow_runs set state='Running' where project_id=$1 and id=$2",[serviceProject.id,targetRunId]);
+const gatedRequest = { ...phaseRequest,runId:targetRunId,planDigest:targetRun.digest,operationKey:`${targetRunId}:1` };
+const dependencyWait = await database.begin(tx => checkWorkDependencies(tx,gatedRequest));
+if (dependencyWait?.kind !== 'coordination-wait') throw Error('dependent work did not wait for its prerequisite');
+const [upstreamPhase] = await database.unsafe<{ id: string }>('select id from bp_phase_occurrences where project_id=$1 and run_id=$2',[serviceProject.id,sourceRunId]);
+const testResult = { status:'succeeded',outputs:[{ type:'service-request',revisionId:phaseOutput.revisionId }] };
+await database.unsafe(`insert into bp_phase_results(project_id,run_id,occurrence_id,attempt,result_digest,result)
+  values($1,$2,$3,1,$4,$5::text::jsonb)`,[serviceProject.id,sourceRunId,upstreamPhase.id,contentDigest(testResult),JSON.stringify(testResult)]);
+await database.unsafe("update bp_workflow_runs set state='Completed' where project_id=$1 and id=$2",[serviceProject.id,sourceRunId]);
+await database.begin(tx => refreshWorkDependencies(tx,serviceProject.id));
+const pinnedDependency = await database.begin(async tx => readWorkDependencyInputs(tx,gatedRequest,await resolvePhaseActivity(tx,gatedRequest)));
+if (pinnedDependency.length !== 1 || pinnedDependency[0].revisionId !== phaseOutput.revisionId ||
+    await database.begin(tx => readCoordinationWait(tx,gatedRequest))) throw Error('the accepted prerequisite did not resume the dependent step with its exact result');
+await database.unsafe("update bp_dispatch_intents set state='Completed' where project_id=$1 and run_id in ($2,$3)",
+  [serviceProject.id,targetRunId,sourceRunId]);
 const planned = await callNativeWorkflowTool(serviceModule, actor, planningCall);
 const plannedAgain = await callNativeWorkflowTool(serviceModule, actor, planningCall);
 const planReply = planned?.text ? JSON.parse(planned.text) : null;
@@ -2310,7 +2426,7 @@ const archived = await routes.request(`/${serviceProject.id}/archive`, { method:
 if (archived.status !== 200) throw Error('archive route failed');
 await archiveProject(serviceModule, actor, serviceProject.id);
 const [retained] = await database.unsafe<{ count: number }>('select count(*)::int as count from bp_work_items where project_id=$1', [serviceProject.id]);
-if (retained.count !== 6 + (process.env.LIVE_WORKFLOW_MODEL && !process.env.LIVE_SKIP_PHASE ? 1 : 0) + (process.env.LIVE_WORKFLOW_MODEL && !process.env.LIVE_SKIP_LEAD ? 1 : 0)) throw Error('archive did not preserve work history');
+if (retained.count !== 8 + (process.env.LIVE_WORKFLOW_MODEL && !process.env.LIVE_SKIP_PHASE ? 1 : 0) + (process.env.LIVE_WORKFLOW_MODEL && !process.env.LIVE_SKIP_LEAD ? 1 : 0)) throw Error('archive did not preserve work history');
 let archivedWorkRejected = false;
 try { await saveWorkflowSelection(serviceModule, actor, serviceProject.id, selection, 'after-archive', schema); }
 catch (error: any) { archivedWorkRejected = error.code === 'project_archived'; }

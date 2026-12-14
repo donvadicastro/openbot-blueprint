@@ -5,6 +5,7 @@ import { contentDigest, type JsonValue } from './store.js';
 import { resolvePhaseActivity, type PhaseRequest } from './phase-activity.js';
 import { authorizedWorkspaceActionInTransaction } from './workspace-actions.js';
 import { createHash } from 'node:crypto';
+import { resolveWorkDraft } from './work-drafts.js';
 
 /** Derive the Git revision from the pinned, authorized candidate rather than tool arguments. */
 export async function resolveQaCandidate(tx: ProductQuery, request: PhaseRequest, phase: Awaited<ReturnType<typeof resolvePhaseActivity>>, tool: 'workspace-edit' | 'test-runner') {
@@ -114,7 +115,10 @@ export async function runPhaseWorkspace(module: ProductModule, tx: ProductQuery,
       (argv && command.digest !== contentDigest((qaRevision ? { argv, qaRevision } : argv) as unknown as JsonValue))) throw new ProductError(409, 'workspace_command_conflict', `Step ${step} holds a different command than the one supplied. ${await stepGuidance(tx, request, phase.occurrenceId, tool)}`);
   // An implementation run starts from the imported baseline, never from another run's leftovers.
   // The provider resets once per key, so a retry or reconcile cannot discard this run's own work.
-  if (step === 1 && argv && tool === 'workspace-edit' && phase.action.outputTypes.includes('candidate')) {
+  const isEngineering = phase.definition.projectType === 'software-development' && tool === 'workspace-edit' &&
+    phase.action.outputTypes.includes('candidate');
+  const draft = isEngineering || qaRevision ? await resolveWorkDraft(tx, request, isEngineering && step === 1 && !!argv) : undefined;
+  if (step === 1 && argv && tool === 'workspace-edit' && phase.action.outputTypes.includes('candidate') && !draft) {
     let reset: { status?: string };
     try { reset = await workspaceCall('reset', { installationId: request.installationId, projectId: request.projectId, operationKey: `reset:${contentDigest([request.operationKey, 'workspace-reset'])}` }); }
     catch { throw new ProductError(409, 'workspace_reset_unconfirmed', 'The workspace could not be returned to its clean source. Repeat this step.'); }
@@ -124,7 +128,7 @@ export async function runPhaseWorkspace(module: ProductModule, tx: ProductQuery,
   const operationKey = step === 1 ? request.operationKey : contentDigest([request.operationKey, 'workspace-step', step]);
   const result = await authorizedWorkspaceActionInTransaction(module, tx, { actor: { id: phase.actorId, role: 'user' }, projectId: request.projectId,
     assignmentId: phase.assignmentId, nativeBotId: phase.botId, actionId: phase.actionId, channelId: phase.channelId,
-    operationKey, tool, ...(qaRevision ? { qaRevision } : {}) }, argv);
+    operationKey, tool, ...(draft ? { draft: draft.binding } : {}), ...(qaRevision ? { qaRevision } : {}) }, argv);
   if (result.status !== 'completed') return result;
   if (!Number.isInteger(result.exitCode) || result.exitCode! < 0 || result.exitCode! > 255 ||
       typeof result.stdout !== 'string' || typeof result.stderr !== 'string' ||

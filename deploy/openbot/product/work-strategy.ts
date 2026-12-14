@@ -24,7 +24,8 @@ export type StrategyProposal = {
 
 /** Where each software-development action may run. Actions not listed need no environment. */
 const ACTION_ENVIRONMENT: Record<string, PhaseEnvironment> = {
-  implement: "sandbox", verify: "sandbox", "prepare-release": "development-target", deploy: "development-target", "load-verify": "test-environment",
+  implement: "sandbox", verify: "sandbox", integrate: "sandbox",
+  "prepare-release": "development-target", deploy: "development-target", "load-verify": "test-environment",
 };
 export const environmentOf = (actionId: string): PhaseEnvironment => ACTION_ENVIRONMENT[actionId] ?? "none";
 const hasTestPhase = (workflow: BusinessWorkflow) => workflow.phases.some(phase => phase.action && environmentOf(phase.action) === "test-environment");
