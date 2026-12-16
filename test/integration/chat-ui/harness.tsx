@@ -6,12 +6,16 @@ import '/src/components/channels/project-theme.css';
 import { ProjectChatHeader, ProjectChatWork, ProjectLeadThreads, ProjectScrollback } from '/src/components/channels/project-chat-work';
 import { BotsMenu, ProjectsMenu, type MenuNavigation } from '/src/components/channels/project-navigation';
 import { WorkerReadiness } from '/src/components/channels/worker-readiness';
+import { ProjectDomainReport } from '/src/components/channels/domain-record-card';
+import { parseSearchText } from '/src/lib/search-text';
+import { validateProjectsSearch } from '/src/routes/_authed/_app/projects';
 let answered = false;
 let approved = false;
 let recoveryRequested = false;
 let runningStatusReadAt: number | undefined;
 let qaConnections = 0;
 let readinessCalls = 0;
+let finishReadinessCheck: (() => void) | undefined;
 let threadAccess = true;
 const requestTime = '2026-01-02T14:00:00.000Z';
 const replyTime = '2026-01-02T14:02:00.000Z';
@@ -32,11 +36,13 @@ const readinessBody = () => ({workers:[
   worker('builder','Builder Fixture','yellow','Ready with a warning',{issues:[{message:'Test runner is slow'}],capabilities:[{provider:'git',actions:['read']}]}),
   worker('verifier','Verifier Fixture','red','Blocked',{reason:'Cannot reach the workspace.',checks:[{id:'workspace-ready',passed:false,evidence:'No route'}],actions:[{id:'check-readiness',label:'Check readiness.'}]}),
 ],sharedBlocker:{kind:'workspace',reason:'The project workspace is unavailable.',actions:[]},
-  project:{id:'project',name:'Fixture Project',state:'Operational',blueprintVersion:'1',permissions:['read','work']},missingArtifacts:[],reports:[],workspace:null});
-const work = { id:'work', request:'Verify the checkout', conversationId:'channel', runs:[{id:'run',state:'Running',canRecover:true,currentPhase:'verify',process:{start:'verify',edges:[{from:'verify',to:'verify',label:'retry-qa'},{from:'verify',to:'released',label:'ship'}]},attempts:[{retryNumber:2,state:'Running',feedbackClarification:true,rejections:[{code:'invalid_action_result'}]}],qaProgress:[{scenarioId:'s1'}], decisions:[{id:'d1',state:'Pending',question:'Continue?',kind:'choice',choices:['verify-only'],deliveryState:null}]}] };
-const event = {type:'STATE_SNAPSHOT',snapshot:{projectId:'project',conversationId:'channel',workItemId:'work',runId:'run',viewId:'qa-view',records:[],qaProgress:['s1','s2','s3','s4'].map(scenarioId=>({scenarioId,status:'passed',phase:'verify',occurrenceId:'occ',attempt:1,total:4,stale:false,updatedAt:'2026-01-01',steps:['Open fixture'],expected:'Fixture passes',observed:'Fixture passes',reason:null,evidenceId:'evidence-1',reportVerdict:'passed'}))}};
+  project:{id:'project',name:'Fixture Project',state:'Operational',blueprintVersion:'1',permissions:['read','work','manage']},missingArtifacts:[],reports:[],workspace:null});
+const receiptId = 'a'.repeat(64), unlinkedReceiptId = 'b'.repeat(64);
+const work = { id:'work', request:'Verify the checkout', conversationId:'channel', runs:[{id:'run',state:'Running',canRecover:true,currentPhase:'verify',process:{start:'verify',edges:[{from:'verify',to:'verify',label:'retry-qa'},{from:'verify',to:'released',label:'ship'}]},attempts:[{retryNumber:2,state:'Running',feedbackClarification:true,rejections:[{code:'invalid_action_result'}]}],qaProgress:[{scenarioId:'s1',evidenceId:receiptId,evidenceAvailable:true}], decisions:[{id:'d1',state:'Pending',question:'Continue?',kind:'choice',choices:['verify-only'],deliveryState:null}]}] };
+const event = {type:'STATE_SNAPSHOT',snapshot:{projectId:'project',conversationId:'channel',workItemId:'work',runId:'run',viewId:'qa-view',records:[],qaProgress:['s1','s2','s3','s4'].map(scenarioId=>({scenarioId,status:'passed',phase:'verify',occurrenceId:'occ',attempt:1,total:4,stale:false,updatedAt:'2026-01-01',steps:['Open fixture'],expected:'Fixture passes',observed:'Fixture passes',reason:null,evidenceId:receiptId,evidenceAvailable:true,reportVerdict:'passed'}))}};
 const pendingEvent = {...event,snapshot:{...event.snapshot,qaProgress:event.snapshot.qaProgress.map(item=>({...item,reportVerdict:null}))}};
 const pmEvent = {type:'STATE_SNAPSHOT',snapshot:{projectId:'project',conversationId:'channel',workItemId:'work',runId:'run',viewId:'pm-view',records:[{type:'change-brief',revisionId:'brief-1',stale:false,fields:{scope:'Deliver a useful feature',scenarios:[{id:'scenario-one',expected:'It works'}]}}],qaProgress:[]}};
+const leadEvent = {...pmEvent,snapshot:{...pmEvent.snapshot,viewId:'lead-view',records:[]}};
 const releaseEvent = {type:'STATE_SNAPSHOT',snapshot:{projectId:'project',conversationId:'channel',workItemId:'work',runId:'run',viewId:'release-view',records:[{type:'candidate',revisionId:'candidate-1',stale:false,fields:{revision:'candidate-sha'}},{type:'qa-evidence',revisionId:'qa-1',stale:false,fields:{verdict:'passed'}},{type:'release-target',revisionId:'target-1',stale:false,fields:{url:'staging-fixture'}}],qaProgress:[]}};
 const finalReleaseEvent = {...releaseEvent,snapshot:{...releaseEvent.snapshot,records:[...releaseEvent.snapshot.records,{type:'deployment-evidence',revisionId:'deploy-1',stale:false,fields:{target:'staging-fixture',receipt:'verified-receipt',verified:true}}]}};
 // Projects menu, creation, and earlier-message fixtures
@@ -59,6 +65,14 @@ const historyPages:Record<string,unknown>={
 window.fetch = async (input, init) => {
   const path=String(input);
   const url=new URL(path,window.location.href);
+  if (url.pathname.endsWith('/report')) {
+    const ref = JSON.parse(url.searchParams.get('ref') ?? 'null');
+    if (JSON.stringify(ref) === JSON.stringify(['thread','channel','b','specialist-1','reply','artifact',1])) {
+      return Response.json({type:'qa-evidence', revisionId:'fixture-qa-1', workItemId:'work', runId:'run', receiptIds:[receiptId],
+        payload:{verdict:'passed',results:[{id:'save',status:'passed',observed:'Save completed',evidence:[receiptId,unlinkedReceiptId]}]}});
+    }
+    return new Response('Not found',{status:404});
+  }
   if (url.pathname.includes('/team-lead/channel/')) {
     if (!threadAccess) return Response.json({error: 'Unavailable'}, {status:404});
     if (url.pathname.endsWith('/threads')) return Response.json({ archived:false, cursor:null,
@@ -79,7 +93,28 @@ window.fetch = async (input, init) => {
       return Response.json({threadId:message.threadId,messageId:message.messageId}, {status:202});
     }
     const id = url.pathname.split('/').at(-1)!;
-    return Response.json({id,archived:false,workItemId:null,messages:threadMessages.get(id) ?? [],references:[],notices:[]});
+    return Response.json({id,archived:false,workItemId:id==='b'?'work':null,messages:threadMessages.get(id) ?? [],references:[],
+      notices:[{id:'internal',text:'Workflow saved pending execution'}],
+      specialistMessages:id==='b'?[{id:'specialist-1',authorName:'Avery',recipientName:'QA',responderName:'QA',
+        text:'Click Save in the test browser.',answer:'I clicked Save and saw a confirmation.',state:'Answered',
+        replyData:{records:[{type:'qa-verification',payload:{scope:'Save flow',gaps:['Retry after timeout'],checks:[
+          {id:'save',name:'Save a valid form',method:'manual',status:'passed',observed:'Confirmation appeared'},
+          {id:'timeout',name:'Save after timeout',method:'manual',status:'not-run',observed:''},
+        ],coverage:{planned:2,executed:1,passed:1,failed:0,blocked:0,notRun:1}}},
+        {type:'qa-verification',payload:{scope:'Required save',verdict:'passed',checks:[
+          {id:'required-save',method:'automated',status:'passed',observed:'Saved'},
+        ]}},
+        {type:'qa-verification',payload:{scope:'Optional decoration',verdict:'warning',checks:[
+          {id:'animation',method:'manual',status:'failed',criticality:'non-critical',observed:'No animation'},
+        ]}},
+        {type:'qa-verification',payload:{scope:'Persistence',verdict:'failed',checks:[
+          {id:'persistence',method:'manual',status:'failed',criticality:'critical',observed:'Changes were lost'},
+        ]}}],
+        artifacts:[{artifactId:'candidate',revisionId:'fixture-candidate-1',type:'candidate',payload:{revision:'abc'}},
+          {artifactId:'qa-report',revisionId:'fixture-qa-1',type:'qa-evidence',payload:{verdict:'passed',results:[
+            {id:'save',status:'passed',observed:'Save completed',evidence:[receiptId,unlinkedReceiptId]},
+          ]}}]},
+        createdAt:'2026-01-02T14:00:30.000Z',answeredAt:'2026-01-02T14:01:30.000Z'}]:[]});
   }
   if (url.pathname==='/api/products' && init?.method==='POST') {
     createPosts++;
@@ -92,11 +127,16 @@ window.fetch = async (input, init) => {
   if (url.pathname==='/api/products') return Response.json({projects:projectList()});
   if (url.pathname.includes('/chat-notices/')) return Response.json({items:[{conversationId:'channel',messageId:'notice:1',authorId:null,role:'system',kind:'notice',createdAt:'2026-01-04T10:00:01Z',text:'The Team Lead asked QA to verify the build.'}],cursor:null});
   if (url.pathname.endsWith('/history')) return Response.json(historyPages[url.searchParams.get('cursor') ?? 'first'] ?? {items:[],cursor:null});
-  if (path.endsWith('/readiness')) { readinessCalls++; return Response.json(readinessBody()); }
-  if (path.endsWith('/blueprint')) return Response.json({agents:[{id:'qa-bot',name:'QA Specialist'},{id:'pm-bot',name:'Product Manager'},{id:'release-bot',name:'Release Engineer'}],business:{roles:[{id:'qa',agentId:'qa-bot'},{id:'pm',agentId:'pm-bot'},{id:'release',agentId:'release-bot'}],views:[{id:'qa-view',role:'qa',recordTypes:['qa-evidence']},{id:'pm-view',role:'pm',recordTypes:['change-brief']},{id:'release-view',role:'release',recordTypes:['release-target','qa-evidence']} ]}});
-  if (path.endsWith('/work-items')) return Response.json({workItems:[{id:'work',request:'Verify the checkout',conversationId:'channel',...(approved?{runState:'Completed',runPhase:'released'}:{runState:'Running',runPhase:'verify'})}]});
+  if (path.endsWith('/readiness')) {
+    if (init?.method==='POST') await new Promise<void>(resolve=>{ finishReadinessCheck=resolve; });
+    readinessCalls++;
+    return Response.json(readinessBody());
+  }
+  if (path.endsWith('/blueprint')) return Response.json({agents:[{id:'qa-bot',name:'QA Specialist'},{id:'pm-bot',name:'Product Manager'},{id:'release-bot',name:'Release Engineer'},{id:'lead-bot',name:'Team Lead'}],business:{artifactTypes:[],initialization:{requiredArtifacts:[],recommendedArtifacts:[]},roles:[{id:'qa',agentId:'qa-bot'},{id:'pm',agentId:'pm-bot'},{id:'release',agentId:'release-bot'},{id:'team-lead',agentId:'lead-bot'}],views:[{id:'qa-view',role:'qa',recordTypes:['qa-evidence']},{id:'pm-view',role:'pm',recordTypes:['change-brief']},{id:'release-view',role:'release',recordTypes:['release-target','qa-evidence']},{id:'lead-view',role:'team-lead',recordTypes:['request-brief']} ]}});
+  if (url.pathname.endsWith('/work-items')) return Response.json({workItems:[{id:'work',request:'Verify the checkout',conversationId:'channel',...(approved?{runState:'Completed',runPhase:'released'}:{runState:'Running',runPhase:'verify'})}]});
   if (path.endsWith('/work-items/work')) return Response.json({workItem:{...work,runs:work.runs.map(r=>({...r,...(approved?{state:'Completed',currentPhase:'released',canRecover:false}:{}),decisions:answered?(approved?[]:[{id:'approval',state:'Pending',question:'Approve candidate-sha to staging-fixture?',kind:'choice',choices:['approve','reject'],approval:true,canAnswer:true}]):r.decisions}))}});
   if (path.endsWith('/events') && path.includes('/pm-view/')) return new Response(`data: ${JSON.stringify(pmEvent)}\n\n`,{headers:{'content-type':'text/event-stream'}});
+  if (path.endsWith('/events') && path.includes('/lead-view/')) return new Response(`data: ${JSON.stringify(leadEvent)}\n\n`,{headers:{'content-type':'text/event-stream'}});
   if (path.endsWith('/events') && path.includes('/release-view/')) return new Response(`data: ${JSON.stringify(approved ? finalReleaseEvent : releaseEvent)}\n\n`,{headers:{'content-type':'text/event-stream'}});
   if (path.endsWith('/events')) {
     qaConnections++;
@@ -143,8 +183,6 @@ const activated=new Set<string>();
 const interval=setInterval(()=>{
   const panel=[...document.querySelectorAll('summary')].find(el=>el.textContent?.includes('Project work in this conversation')) as HTMLElement | undefined;
   if(panel && !panel.parentElement?.hasAttribute('open')) panel.click();
-  const button=[...document.querySelectorAll('button')].find(b=>b.textContent?.includes('Verify the checkout')) as HTMLButtonElement | undefined;
-  if(button && button.getAttribute('aria-pressed') !== 'true') button.click();
   const scenario=[...document.querySelectorAll('summary')].find(el=>el.textContent?.includes('s1')) as HTMLElement | undefined;
   if(scenario && !scenario.parentElement?.hasAttribute('open')) scenario.click();
   const recovery=[...document.querySelectorAll('button')].find(b=>b.textContent==='Check for a recoverable result') as HTMLButtonElement | undefined;
@@ -166,13 +204,13 @@ const interval=setInterval(()=>{
     if(key && !activated.has(key) && button.getAttribute('aria-expanded')==='false' && sawCollapsed){
       // A native button is focusable and Enter or Space dispatch the same click as a pointer.
       button.focus();
-      if(document.activeElement===button && button.tagName==='BUTTON' && button.tabIndex>=0) button.click();
+      if(document.activeElement===button && button.tagName==='BUTTON' && button.tabIndex>=0) { button.click(); break; }
     } else if(key && region && button.getAttribute('aria-expanded')==='true') {
       const content=region.textContent ?? '';
       const ok=key==='planner' ? content.includes('Status: Ready')
         : key==='builder' ? content.includes('Warning: Test runner is slow') && content.includes('Verified access: git (read)')
         : content.includes('Cannot reach the workspace.') && content.includes('workspace-ready') && content.includes('Next step: Check readiness.');
-      if(ok){ activated.add(key); button.click(); }
+      if(ok){ activated.add(key); button.click(); break; }
     }
   }
   const sharedBlocker=document.querySelector('[aria-label="Shared project blocker"]');
@@ -185,20 +223,20 @@ const interval=setInterval(()=>{
   if(text.includes('Recovery requested.')) sawRecovery=true;
   if(text.includes('specialist result was rejected')) sawRejection=true;
   if(text.includes('Waiting for feedback clarification.')) sawFeedback=true;
-  if(answered && text.includes('QA Specialist') && text.includes('Passed · 4 of 4 scenarios passed (100%)') && text.includes('Open fixture') && text.includes('Evidence: evidence-1')) {
+  if(answered && text.includes('QA Specialist') && text.includes('Passed · 4 of 4 scenarios passed (100%)') && text.includes('Open fixture') && text.includes('View test-run receipt')) {
     verifiedQa=true;
     const selector=document.querySelector('select') as HTMLSelectElement | null;
     if(selector && selector.value!=='pm-view') { selector.value='pm-view'; selector.dispatchEvent(new Event('change',{bubbles:true})); }
   }
-  const brief=[...document.querySelectorAll('summary')].find(el=>el.textContent?.includes('change-brief')) as HTMLElement | undefined;
-  if(brief && !brief.parentElement?.hasAttribute('open')) brief.click();
   if(text.includes('Live updates were interrupted')) sawInterrupted=true;
-  const summaries=[...document.querySelectorAll('summary')].map(item=>item.textContent?.trim());
-  if(text.includes('Release evidence') && summaries.includes('candidate') && summaries.includes('qa-evidence') && summaries.includes('release-target') && text.includes('candidate-sha') && text.includes('staging-fixture')) sawReleaseEvidence=true;
+  const summaries=[...document.querySelectorAll('.bp-domain-caption')].map(item=>item.textContent?.trim());
+  if(text.includes('Release evidence') && summaries.some(summary=>summary?.startsWith('Implementation candidate')) &&
+    summaries.some(summary=>summary?.startsWith('QA evidence')) && summaries.some(summary=>summary?.startsWith('Release target')) &&
+    text.includes('candidate-sha') && text.includes('staging-fixture')) sawReleaseEvidence=true;
   const approve=[...document.querySelectorAll('button')].find(b=>b.textContent==='approve') as HTMLButtonElement | undefined;
   if(approve && sawReleaseEvidence && sawRecovery && !approved) approve.click();
   const workersOk=sawCollapsed && sawRefreshed && sawSharedBlocker && activated.size===3 && readinessCalls>=2;
-  if(workersOk && qaConnections >= 2 && sawInterrupted && sawRunningScenario && sawAwaiting && verifiedQa && sawReleaseEvidence && approved && recoveryRequested && sawRecovery && sawHeld && sawRunningWithoutRecovery && sawRejection && sawFeedback && !text.includes('specialist result was rejected') && !text.includes('Waiting for feedback clarification.') && text.includes('Attempt 2') && text.includes('Verified release to staging-fixture.') && text.includes('Run finished (released)') && text.includes('Product Manager') && text.includes('Deliver a useful feature') && text.includes('scenario-one') && text.includes('It works')) {
+  if(workersOk && qaConnections >= 2 && sawInterrupted && sawRunningScenario && sawAwaiting && verifiedQa && sawReleaseEvidence && approved && recoveryRequested && sawRecovery && sawHeld && sawRunningWithoutRecovery && sawRejection && sawFeedback && !text.includes('specialist result was rejected') && !text.includes('Waiting for feedback clarification.') && text.includes('Attempt 2') && text.includes('Verified release to staging-fixture.') && text.includes('Run finished (released)') && text.includes('Product Manager') && text.includes('Deliver a useful feature') && document.querySelector('[aria-label="Open change brief report"]')) {
     // Work and readiness fixtures passed; continue with menus, details, history and theme on a fresh tree
     clearInterval(interval); root.unmount(); void runNavigation();
   } else if(Date.now()>deadline) {
@@ -256,6 +294,9 @@ async function runNavigation(){
     // Default list excludes archives; owned theme is loaded and controls keep visible focus and hints
     await until('projects list',()=>listText('Projects').includes('Alpha Project'));
     expect(!listText('Projects').includes('Archived Project'),'default list excludes archived projects');
+    const projectMenu = document.querySelector('[data-bp-surface="projects-menu"]')!;
+    expect(getComputedStyle(projectMenu).backgroundColor==='rgb(23, 28, 43)' &&
+      getComputedStyle(document.documentElement).getPropertyValue('--sidebar').trim()==='#171c2b','navigation uses the navy palette');
     const create=byLabel('Create project') as HTMLButtonElement;
     expect(['flex','inline-flex'].includes(getComputedStyle(create).display),'theme styles apply to owned markup');
     expect(create.getBoundingClientRect().height>=(narrow?43:35),'control meets the target size');
@@ -352,6 +393,35 @@ async function runNavigation(){
     expect(getComputedStyle(panel).backgroundColor==='rgb(250, 250, 250)','panel follows a changed host token');
     expect(document.documentElement.scrollWidth<=window.innerWidth+1,'no horizontal overflow');
 
+    const checkReadiness = await until('check readiness action',()=>[...panel.querySelectorAll<HTMLButtonElement>('button')].find(button=>button.textContent==='Check readiness'));
+    const panelWorkers = () => [...panel.querySelectorAll<HTMLButtonElement>('button[aria-controls^="worker-details-"]')];
+    checkReadiness.click();
+    const checking = await until('workers switch to checking',()=>{
+      const workers=panelWorkers();
+      const pending=workers.filter(button=>button.dataset.state==='pending');
+      return finishReadinessCheck && workers.length===4 && workers.filter(button=>button.dataset.state==='green').length===2 && pending.length===2 && pending;
+    });
+    const checkingCircle = checking[0].querySelector('.bp-worker-circle')!;
+    expect(checkReadiness.disabled && getComputedStyle(checkingCircle).borderWidth==='2px','checking shows neutral rings and prevents overlapping checks');
+    if (!window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      expect(getComputedStyle(checkingCircle,'::before').animationName==='bp-worker-check','the pending circle shows a loading animation');
+    }
+    finishReadinessCheck!();
+    await until('worker results return',()=>!checkReadiness.disabled && panelWorkers().some(button=>button.dataset.state==='red'));
+    const verifier = panelWorkers().find(button=>button.dataset.state==='red')!;
+    for (const animation of panel.getAnimations()) animation.finish();
+    verifier.click();
+    const workerPopover = await until('floating readiness details positioned on screen',()=>{
+      const popup = panel.querySelector<HTMLElement>('.bp-worker-popover');
+      const bounds = popup?.getBoundingClientRect();
+      return bounds && bounds.width>0 && bounds.left>=0 && bounds.right<=window.innerWidth+1 && popup;
+    });
+    expect(!panel.querySelector('.bp-details-body')?.contains(workerPopover),'readiness details float outside the scrolling drawer content');
+    expect(workerPopover.textContent?.includes('Cannot reach the workspace.'),'the floating details show the worker result');
+    verifier.click();
+    await until('floating readiness details close',()=>verifier.getAttribute('aria-expanded')==='false' &&
+      (!workerPopover.isConnected || getComputedStyle(workerPopover).visibility==='hidden'));
+
     panel.dispatchEvent(new Event('cancel',{cancelable:true}));
     await expectDrawerClosed(panel,'Escape closes details');
     expect(document.activeElement===trigger,'focus returns to the details control after Escape');
@@ -370,7 +440,10 @@ async function runNavigation(){
     const threadHost = document.createElement('div');
     document.body.appendChild(threadHost);
     const threadRoot = createRoot(threadHost);
-    threadRoot.render(<QueryClientProvider client={new QueryClient()}><ProjectLeadThreads projectId="project" conversationId="channel" /></QueryClientProvider>);
+    threadRoot.render(<QueryClientProvider client={new QueryClient()}>
+      <ProjectScrollback projectId="project" conversationId="channel" threaded />
+      <ProjectLeadThreads projectId="project" conversationId="channel" />
+    </QueryClientProvider>);
     const getThreadDrawer = () => document.querySelector<HTMLDialogElement>('dialog[data-bp-surface="team-lead-thread"]');
     const threadButtons = () => [...threadHost.querySelectorAll<HTMLButtonElement>('button[aria-haspopup="dialog"]')];
     const threadButton = (message: string) => threadButtons().find(button => button.lastElementChild?.previousElementSibling?.textContent === message);
@@ -389,20 +462,79 @@ async function runNavigation(){
     rootComposer.dispatchEvent(new Event('input',{bubbles:true}));
     (first.lastElementChild as HTMLElement).click();
     const firstDrawer = await until('thread drawer',getThreadDrawer);
+    expect(getComputedStyle(threadHost.querySelector('[data-bp-surface="team-lead-threads"]')!).backgroundColor==='rgb(246, 245, 242)' &&
+      getComputedStyle(firstDrawer).backgroundColor==='rgb(255, 255, 255)' &&
+      getComputedStyle(firstDrawer).fontFamily.includes('Geist') &&
+      getComputedStyle(firstDrawer.querySelector('h2')!).fontFamily.includes('Instrument Serif'),'the project canvas and thread drawer use the new palette and typography');
     await until('Markdown heading in the reply',()=>firstDrawer.querySelector('h3')?.textContent==='First result');
     expect(firstDrawer.querySelector('ul li [data-streamdown="strong"]')?.textContent==='Verified','Markdown lists and emphasis render in the reply');
-    expect(firstDrawer.querySelector('code')?.textContent?.includes('candidate ready'),'Markdown fenced code renders in the reply');
+    expect([...firstDrawer.querySelectorAll('code')].some(code=>code.textContent?.includes('candidate ready')),
+      'Markdown fenced code renders in the reply');
     expect(firstDrawer.querySelector('a[href="https://example.com/release"]')?.textContent==='release notes','Markdown links render in the reply');
     expect(!firstDrawer.querySelector('#raw-thread-html'),'raw HTML does not create elements in the reply');
     const firstMetadata = [...firstDrawer.querySelectorAll('.bp-thread-meta')];
     const localTime = new Intl.DateTimeFormat(undefined,{ dateStyle:'medium',timeStyle:'short' });
-    expect(firstMetadata.map(meta=>meta.querySelector('strong')?.textContent).join(',')==='Morgan Lee,Avery','the thread shows the sender and responder');
-    expect(firstMetadata.map(meta=>meta.querySelector('time')?.dateTime).join(',')===`${requestTime},${replyTime}` &&
-      firstMetadata[1].querySelector('time')?.textContent===localTime.format(new Date(replyTime)),'each message shows its own timestamp in local time');
+    expect(firstMetadata.map(meta=>meta.querySelector('strong')?.textContent).join(',')==='Morgan Lee,Avery,QA,Avery','the thread shows each author and specialist reply in order');
+    const firstEntry = firstDrawer.querySelector('.bp-thread-entry')!;
+    const firstBody = firstEntry.querySelector('.bp-thread-message')!;
+    expect(firstEntry.querySelector('.bp-thread-avatar')?.textContent==='ML' &&
+      !firstBody.contains(firstMetadata[0]) &&
+      parseFloat(getComputedStyle(firstMetadata[0].querySelector('strong')!).fontSize) >
+        parseFloat(getComputedStyle(firstMetadata[0].querySelector('time')!).fontSize) &&
+      firstBody.getBoundingClientRect().top >= firstMetadata[0].getBoundingClientRect().bottom,
+      'the avatar and sender header sit outside the message bubble with a smaller timestamp');
+    expect(firstDrawer.textContent?.includes('@QA Click Save in the test browser.') && firstDrawer.textContent?.includes('I clicked Save and saw a confirmation.'),'the thread shows the addressed assignment and observed result');
+    expect(!firstDrawer.textContent?.includes('Workflow saved pending execution') &&
+      !threadHost.querySelector('[aria-label="Team Lead updates"]') && !threadHost.textContent?.includes('Click Save in the test browser.'),
+      'administrative notices are absent and specialist conversation stays inside the drawer');
+    const qaCards = [...firstDrawer.querySelectorAll<HTMLElement>('.bp-domain-card')];
+    const qaSummary = qaCards.find(card=>card.textContent?.includes('1 passed · 1 of 2 run'));
+    expect(qaSummary?.dataset.tone==='yellow' && qaSummary.getBoundingClientRect().height<64 &&
+      !firstDrawer.textContent?.includes('Confirmation appeared') && !firstDrawer.textContent?.includes('Retry after timeout') &&
+      !firstDrawer.textContent?.includes('fixture-candidate-1'),'the thread shows coverage in a compact card and keeps report details separate');
+    expect(qaCards.some(card=>card.dataset.tone==='green' && card.querySelector('.bp-domain-status')?.textContent==='Passed') &&
+      qaCards.some(card=>card.dataset.tone==='yellow' && card.querySelector('.bp-domain-status')?.textContent==='Passed with warnings') &&
+      qaCards.some(card=>card.dataset.tone==='red' && card.querySelector('.bp-domain-status')?.textContent==='Failed'),
+      'QA cards distinguish passed, non-critical failures, and critical failures');
+    expect(firstMetadata[0].querySelector('time')?.dateTime===requestTime && firstMetadata[3].querySelector('time')?.dateTime===replyTime &&
+      firstMetadata[3].querySelector('time')?.textContent===localTime.format(new Date(replyTime)),'each message shows its own timestamp in local time');
     expect(firstDrawer.matches(':modal') && first.getAttribute('aria-expanded')==='true' && document.activeElement?.tagName==='H2','the thread opens as a modal drawer and takes focus');
     expect(!threadHost.contains(firstDrawer) && !firstDrawer.textContent?.includes('Second result'),'the thread drawer stays outside the list and shows only its own result');
+    const threadMessages = firstDrawer.querySelector('[aria-label="Thread messages"]')!;
+    const reportLink = threadMessages.querySelector<HTMLAnchorElement>('a[aria-label="Open qa evidence report"]')!;
+    const reportURL = new URL(reportLink.href);
+    const reportSearch = validateProjectsSearch(parseSearchText(reportURL.search));
+    expect(reportLink.target==='_blank' && reportURL.pathname==='/projects' &&
+      reportSearch.businessProject==='project' && reportSearch.report===reportURL.searchParams.get('report') &&
+      !threadMessages.querySelector('a[href*="/qa-receipts/"]'),'the thread opens a separate project report');
+    const reportHost = document.createElement('div');
+    document.body.append(reportHost);
+    const reportRoot = createRoot(reportHost);
+    reportRoot.render(<QueryClientProvider client={new QueryClient()}>
+      <ProjectDomainReport projectId={reportSearch.businessProject!} reference={reportSearch.report!} />
+    </QueryClientProvider>);
+    const receiptLink = await until('linked QA receipt in the project report',()=>reportHost.querySelector<HTMLAnchorElement>(`a[href$="/qa-receipts/${receiptId}"]`));
+    expect(receiptLink.textContent==='View test-run receipt' && reportHost.textContent?.includes('Save completed') &&
+      !reportHost.querySelector(`a[href$="/qa-receipts/${unlinkedReceiptId}"]`),'the project report contains the scenario and its available receipt');
+    reportRoot.unmount(); reportHost.remove();
     const threadBounds = firstDrawer.getBoundingClientRect();
-    expect(threadBounds.width<window.innerWidth && getComputedStyle(firstDrawer).right==='0px','the thread drawer is attached to the right edge');
+    const rem = parseFloat(getComputedStyle(document.documentElement).fontSize);
+    const expectedThreadWidth = narrow ? window.innerWidth : Math.min(48 * rem, window.innerWidth - 3 * rem);
+    expect(Math.abs(threadBounds.width - expectedThreadWidth) < 1 && getComputedStyle(firstDrawer).right==='0px',
+      'the thread drawer is wide on desktop and fills narrow viewports');
+    const workSummary = await until('thread work details',()=>[...firstDrawer.querySelectorAll('summary')].find(el=>el.textContent==='Work details'));
+    workSummary.click();
+    const workPanel = workSummary.parentElement!;
+    const specialistSelect = await until('thread specialist selector',()=>workPanel.querySelector<HTMLSelectElement>('select'));
+    expect([...workPanel.querySelectorAll('p')].some(el=>el.textContent==='Verify the checkout' && getComputedStyle(el).textDecorationLine==='none') &&
+      ![...workPanel.querySelectorAll('button,a')].some(el=>el.textContent==='Verify the checkout'),'a sole task is readable text');
+    specialistSelect.value='pm-view';
+    specialistSelect.dispatchEvent(new Event('change',{bubbles:true}));
+    await until('selected PM records',()=>workPanel.querySelector('[aria-label="Product Manager work records"] .bp-domain-caption')?.textContent?.includes('Change brief'));
+    specialistSelect.value='lead-view';
+    specialistSelect.dispatchEvent(new Event('change',{bubbles:true}));
+    await until('selected specialist empty state',()=>workPanel.querySelector('[aria-label="Team Lead work records"]')?.textContent?.includes('No work records for Team Lead yet.'));
+    expect(!workPanel.querySelector('[aria-label="Product Manager work records"]'),'changing specialists clears the previous view');
     waiting.focus();
     expect(firstDrawer.contains(document.activeElement),'the thread drawer keeps focus inside');
     firstDrawer.dispatchEvent(new Event('cancel',{cancelable:true}));

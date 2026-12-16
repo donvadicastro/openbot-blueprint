@@ -9,6 +9,11 @@
 | Root row and thread view | Show the root, authorized replies, current work status, latest result or blocker and next action. Keep the main timeline available while work runs. Opening or closing a thread preserves the main conversation position and draft. Place status notices, assignments and decisions at their originating root. |
 | Reopen or reconnect | Read the current authorized snapshot and replay or refetch subsequent changes. Reopening does not dispatch work. If access is lost, clear protected content and stop updates. Archive permits authorized history reads. |
 | Informational question | Answer in the root thread with no work item or workflow dispatch. Existing setup and monitored-change handling use their verified purpose and provenance. |
+| Specialist assignment | The Team Lead addresses an authorized project bot with a concrete request. Record the assignment in the originating thread, with the sender, recipient, and time. Give the specialist the authorized context it needs for that request. |
+| Specialist reply | Record the named bot's result, question, or blocker in the same thread. Deliver that reply to the Team Lead as context so it can decide what message or action comes next. |
+| Manual QA | When the requested behavior can be checked with an authorized browser, QA can perform the interaction and report the steps and observations in the thread. If a required tool or permission is missing, QA reports the blocker there. |
+| Structured specialist exchange | Share a chat summary, optional typed records, and optional exact artifact revision references. Validate a record against its published model and the sender and recipient roles. Include record values in the receiving bot's context. Readers can inspect the values the channel and artifact permissions allow. |
+| QA coverage | Keep scenario method, status, expectation and observation as structured fields. Derive passed, failed, blocked, and skipped counts from the reported cases, with declared gaps beside them. Preserve the separate governed evidence checks for merges and releases. |
 
 ## Product boundary
 

@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
-import { ProductError, requirePermission, requireProject, type ProductActor, type ProductQuery } from './access.js';
+import { ProductError, requireOperational, requirePermission, requireProject, type ProductActor, type ProductQuery } from './access.js';
 import { contentDigest, type JsonValue, type ProductDatabase } from './store.js';
+import { projectThreadData, readSpecialistModels, readThreadRevisions, threadModelsFor, validateThreadData, type ThreadData } from './thread-specialist-data.js';
 
 type ThreadMessageInput = { messageId: string; text: string; threadId?: string };
 type MessageIdentity = { id: string; rootMessageId: string; authorId: string; digest: string };
@@ -137,7 +138,241 @@ export async function readTeamLeadTurnContext(tx: ProductQuery, actor: ProductAc
       order by (m.message_id in ($4,$5)) desc,m.created_at desc,m.message_id desc limit 12
     ) messages order by created_at,id`, [turn.projectId, turn.channelId, turn.threadId, turn.rootMessageId, turn.messageId, turn.turnCutoff]);
   const references = await authorizedThreadDecisions(tx, actor, turn.projectId, turn.threadId, turn.turnCutoff);
-  return { messages, references };
+  const specialistMessages = await readSpecialistMessages(tx,actor,turn.projectId,turn.threadId,12,turn.turnCutoff);
+  const workflowMessages = await readThreadWorkflowMessages(tx,actor,turn.projectId,turn.threadId,12,turn.turnCutoff);
+  return { messages, references, specialistMessages: [...specialistMessages, ...workflowMessages] };
+}
+
+type SpecialistExchange = { id:string; authorName:string; recipientName:string; responderName:string; text:string; createdAt:string;
+  answer:string | null; answeredAt:string | null; state:'Running' | 'Answered' | 'Uncertain'; requestData:ThreadData; replyData:ThreadData };
+type SpecialistRoute = { assignmentId:string; botId:string; revision:number };
+type SpecialistReply = { summary:string; data?:ThreadData };
+
+const workflowTasks: Record<string, string> = {
+  clarify: 'Please confirm what the user wants to build and ask about any missing details.',
+  discover: 'Please turn this request into a change brief with acceptance scenarios.',
+  implement: 'Please implement the agreed change in the project workspace.',
+  verify: 'Please verify the candidate against the acceptance scenarios and report what passed and any gaps.',
+  'prepare-release': 'Please review the candidate and verification evidence for release.',
+  deploy: 'Please deploy the approved candidate and verify the outcome.',
+};
+
+export function threadWorkflowTask(actionId: string, request: string) {
+  const task = Object.hasOwn(workflowTasks,actionId) ? workflowTasks[actionId]
+    : `Please handle ${actionId.replaceAll('-',' ')} for this request.`;
+  return `${task}\n\n${request}`;
+}
+
+async function readThreadWorkflowMessages(tx: ProductQuery, actor: ProductActor, projectId: string, threadId: string, limit: number, cutoff?: string, messageId?: string) {
+  const rows = await tx.unsafe<{
+    id: string; authorName: string; recipientName: string; actionId: string; request: string; createdAt: string;
+    answeredAt: string | null; status: string | null; summary: string | null; question: string | null; reason: string | null;
+    restricted: boolean; stopped: boolean; artifacts: NonNullable<ThreadData['artifacts']>; workItemId: string; runId: string;
+  }>(`
+    select o.id||':'||receipt.attempt as id,coalesce(nullif(trim(lead.name),''),'Team Lead') as "authorName",
+      coalesce(nullif(trim(bot.name),''),assignment.role_key) as "recipientName",o.action_key as "actionId",
+      left(w.request,8000) as request,receipt.created_at as "createdAt",result.created_at as "answeredAt",w.id as "workItemId",run.id as "runId",
+      result.result->>'status' as status,result.result->>'summary' as summary,
+      result.result->>'question' as question,result.result->>'reason' as reason,
+      coalesce((select jsonb_agg(ref) from (
+        select jsonb_build_object('artifactId',revision.artifact_id,'revisionId',revision.id) as ref
+        from jsonb_array_elements(coalesce(result.result->'outputs','[]'::jsonb)) output
+        join bp_artifact_revisions revision on revision.project_id=run.project_id and revision.id=output->>'revisionId'
+        join bp_artifacts artifact on (artifact.project_id,artifact.id)=(revision.project_id,revision.artifact_id)
+          and artifact.type_key=output->>'type' and artifact.type_key<>'deployment-evidence'
+        order by artifact.type_key limit 6
+      ) outputs),'[]'::jsonb) as artifacts,
+      (run.state<>'Running' or receipt.state<>'Running' or exists (select 1 from bp_phase_result_rejections rejected
+        where (rejected.project_id,rejected.run_id,rejected.occurrence_id,rejected.attempt)=
+          (receipt.project_id,receipt.run_id,receipt.occurrence_id,receipt.attempt))) as stopped,
+      exists (select 1 from (
+        select ref->>'revisionId' as revision_id
+        from jsonb_array_elements(attempt.input_revisions || coalesce(result.result->'outputs','[]'::jsonb)) ref
+        union select value from jsonb_each_text(coalesce(result.result->'evidence','{}'::jsonb))
+      ) refs where not exists (
+        select 1 from bp_artifact_revisions revision
+        join bp_artifacts artifact on (artifact.project_id,artifact.id)=(revision.project_id,revision.artifact_id)
+        where revision.project_id=receipt.project_id and revision.id=refs.revision_id and artifact.status='supplied'
+          and (artifact.allowed_user_ids is null or $4=any(artifact.allowed_user_ids))
+      )) as restricted
+    from bp_team_lead_thread_work link
+    join bp_team_lead_threads thread on (thread.project_id,thread.id)=(link.project_id,link.thread_id)
+    join bp_project_chats chat on (chat.project_id,chat.native_channel_id)=(thread.project_id,thread.channel_id)
+    join bp_assignments lead_assignment on (lead_assignment.project_id,lead_assignment.id)=(chat.project_id,chat.team_lead_assignment_id)
+    join bp_work_items w on (w.project_id,w.id)=(link.project_id,link.work_item_id)
+    join bp_workflow_runs run on (run.project_id,run.work_item_id)=(w.project_id,w.id)
+    join bp_blueprint_versions blueprint on (blueprint.blueprint_key,blueprint.version)=(run.blueprint_key,run.blueprint_version)
+    join bp_phase_activity_receipts receipt on (receipt.project_id,receipt.run_id)=(run.project_id,run.id)
+    join bp_phase_occurrences o on (o.project_id,o.run_id,o.id)=(receipt.project_id,receipt.run_id,receipt.occurrence_id)
+    join bp_action_attempts attempt on (attempt.project_id,attempt.run_id,attempt.occurrence_id,attempt.attempt)=
+      (receipt.project_id,receipt.run_id,receipt.occurrence_id,receipt.attempt)
+    join bp_assignments assignment on (assignment.project_id,assignment.id)=(o.project_id,o.assignment_id)
+    left join bp_phase_results result on (result.project_id,result.run_id,result.occurrence_id,result.attempt)=
+      (receipt.project_id,receipt.run_id,receipt.occurrence_id,receipt.attempt) and ($5::timestamptz is null or result.created_at<=$5)
+    left join agents lead on lead.id=lead_assignment.native_bot_id
+    left join agents bot on bot.id=assignment.native_bot_id
+    where link.project_id=$1 and link.thread_id=$2 and assignment.id<>lead_assignment.id
+      and ($6::text is null or o.id||':'||receipt.attempt=$6)
+      and not (blueprint.definition->>'projectType'='software-development' and o.action_key in ('integrate','deploy'))
+      and ($5::timestamptz is null or
+      receipt.created_at between $5::timestamptz-interval '24 hours' and $5)
+    order by receipt.created_at desc,o.id,receipt.attempt desc limit $3`, [projectId,threadId,limit,actor.id,cutoff ?? null,messageId ?? null]);
+  const visible = cutoff ? undefined : await readThreadRevisions(tx,actor,projectId,rows.flatMap(row => row.restricted ? [] : row.artifacts));
+  return rows.map(row => {
+    const answer = !row.status ? null : row.restricted ? 'The specialist shared a restricted reply.'
+      : row.status === 'needs-input' ? row.question
+      : row.status === 'succeeded' ? row.summary ?? 'I completed the assigned work.'
+      : row.reason ?? row.summary ?? 'I couldn’t complete this assignment.';
+    return { id: row.id, authorName: row.authorName, recipientName: row.recipientName, responderName: row.recipientName,
+      text: threadWorkflowTask(row.actionId,row.request),
+      createdAt: row.createdAt, answer, answeredAt: row.answeredAt,
+      workItemId: row.workItemId, runId: row.runId,
+      replyData: visible && !row.restricted ? projectThreadData({ artifacts: row.artifacts },visible) : null,
+      state: answer ? 'Answered' : row.stopped ? 'Uncertain' : 'Running' };
+  });
+}
+
+export async function requireLatestTeamLeadMessage(tx: ProductQuery, turn: ThreadTurn) {
+  const [newer] = await tx.unsafe(`select 1 from bp_team_lead_turns
+    where (project_id,thread_id)=($1,$2) and (turn_cutoff,run_id)>($3::timestamptz,$4) limit 1`,
+  [turn.projectId,turn.threadId,turn.turnCutoff,turn.runId]);
+  if (newer) throw new ProductError(409,'thread_message_changed','A newer message is waiting in this thread. Let the Team Lead consider it before starting more work.');
+}
+
+async function readSpecialistMessages(tx: ProductQuery, actor:ProductActor, projectId:string, threadId:string, limit:number, cutoff?:string, messageId?:string) {
+  const rows = await tx.unsafe<SpecialistExchange>(`
+    select s.id,coalesce(lead.name,'Team Lead') as "authorName",coalesce(bot.name,a.role_key) as "recipientName",
+      coalesce(bot.name,a.role_key) as "responderName",s.task as text,s.created_at as "createdAt",
+      s.answer,s.answered_at as "answeredAt",s.request_data as "requestData",s.reply_data as "replyData",
+      case when s.state='Running' and (i.state<>'Running' or i.claim_id is distinct from s.claim_id or i.lease_until<=now())
+        then 'Uncertain' else s.state end as state
+    from bp_thread_specialist_messages s
+    join bp_team_lead_turns t on (t.project_id,t.run_id)=(s.project_id,s.lead_run_id)
+    join bp_team_lead_turn_intents i on (i.project_id,i.run_id)=(s.project_id,s.lead_run_id)
+    join bp_assignments a on (a.project_id,a.id)=(s.project_id,s.recipient_assignment_id)
+    left join agents lead on lead.id=t.bot_id
+    left join agents bot on bot.id=s.recipient_bot_id
+    where t.project_id=$1 and t.thread_id=$2 and ($5::text is null or s.id=$5) and ($4::timestamptz is null or
+      (t.turn_cutoff<=$4 and s.created_at >= $4::timestamptz-interval '24 hours'))
+    order by s.created_at desc,s.id desc limit $3`,[projectId,threadId,limit,cutoff ?? null,messageId ?? null]);
+  const visible = await readThreadRevisions(tx,actor,projectId,rows.flatMap(row=>[...(row.requestData.artifacts ?? []),...(row.replyData.artifacts ?? [])]));
+  return rows.map(row=>{
+    const requestData = projectThreadData(row.requestData,visible), replyData = projectThreadData(row.replyData,visible);
+    return requestData && replyData ? { ...row,requestData,replyData } : {
+      ...row,text:'This exchange includes restricted project data.',answer:row.answer ? 'The specialist shared a restricted reply.' : null,
+      requestData:null,replyData:null,
+    };
+  });
+}
+
+export async function readThreadReport(tx: ProductQuery, actor: ProductActor, projectId: string, channelId: string,
+  threadId: string, messageId: string, direction: 'request'|'reply', kind: 'record'|'artifact', index: number) {
+  await requireChannel(tx,actor,projectId,channelId);
+  const [thread] = await tx.unsafe('select id from bp_team_lead_threads where (project_id,channel_id,id)=($1,$2,$3) for share',
+    [projectId,channelId,threadId]);
+  if (!thread) throw missingThread();
+  const [message] = await readSpecialistMessages(tx,actor,projectId,threadId,1,undefined,messageId);
+  const [workflow] = message ? [] : await readThreadWorkflowMessages(tx,actor,projectId,threadId,1,undefined,messageId);
+  const data = direction==='reply' ? (message ?? workflow)?.replyData : message?.requestData;
+  if (kind==='record') {
+    const record = data?.records[index];
+    if (record) return { ...record, revisionId:null, workItemId:null, runId:null };
+  } else {
+    const artifact = data?.artifacts[index];
+    if (artifact) {
+      const [revision] = await tx.unsafe<{ payload: JsonValue; digest: string }>(`
+        select r.payload,r.digest from bp_artifact_revisions r
+        join bp_artifacts a on (a.project_id,a.id)=(r.project_id,r.artifact_id)
+        where (r.project_id,r.artifact_id,r.id)=($1,$2,$3) and a.status='supplied'
+          and (a.allowed_user_ids is null or $4=any(a.allowed_user_ids)) for share of a,r`,
+      [projectId,artifact.artifactId,artifact.revisionId,actor.id]);
+      if (revision && contentDigest(revision.payload)===revision.digest) return {
+        type:artifact.type,payload:revision.payload,revisionId:artifact.revisionId,
+        workItemId:workflow?.workItemId ?? null,runId:workflow?.runId ?? null,
+      };
+    }
+  }
+  throw new ProductError(404,'project_report_not_found','Project report is unavailable.');
+}
+
+async function authorizeSpecialist(tx: ProductQuery, actor: ProductActor, turn: ThreadTurn, role: string) {
+  const { project,botId } = await requireChannel(tx,actor,turn.projectId,turn.channelId);
+  requirePermission(project,'work');
+  requireOperational(project);
+  const binding = await requireTeamLeadTurn(tx,turn);
+  if (actor.id !== turn.authorId || botId !== turn.botId || binding.threadId !== turn.threadId) throw missingThread();
+  const [recipient] = await tx.unsafe<SpecialistRoute>(`
+    select a.id as "assignmentId",a.native_bot_id as "botId",a.revision from bp_assignments a
+    join bp_readiness r on (r.project_id,r.assignment_id,r.assignment_revision)=(a.project_id,a.id,a.revision) and r.status='Ready'
+    where a.project_id=$1 and a.role_key=$2 and a.native_bot_id<>$3 for share of a,r`,[turn.projectId,role,botId]);
+  if (!recipient) throw new ProductError(409,'specialist_unavailable','That project specialist is unavailable or has a readiness check pending.');
+  return recipient;
+}
+
+/** Persist the Lead's message before calling the specialist, then return its reply to the same Lead turn. */
+export async function askThreadSpecialist(database: ProductDatabase, actor: ProductActor, turn: ThreadTurn,
+  input: { role:string; task:string; browserUrl?:string; data?:ThreadData },
+  deliver: (recipient: SpecialistRoute, id:string, task:string, authorize: () => Promise<void>, exchange: {
+    input: ReturnType<typeof projectThreadData>; replyModels: ReturnType<typeof threadModelsFor>; validateReply: (reply:SpecialistReply)=>Promise<void>;
+  }) => Promise<string | SpecialistReply>) {
+  const task = input.task.trim();
+  if (!validId(input.role) || !task || task.length>8000 || task.includes('\0')) throw new ProductError(422,'invalid_specialist_message','Provide a project role and a task.');
+  const assignment = await database.begin(async tx => {
+    const recipient = await authorizeSpecialist(tx,actor,turn,input.role);
+    const {leadRole,models} = await readSpecialistModels(tx,turn.projectId);
+    const request = await validateThreadData(tx,actor,turn.projectId,input.data ?? {},models,leadRole,input.role);
+    const digest = input.data ? contentDigest([task,input.browserUrl ?? null,request.stored]) : contentDigest([task,input.browserUrl ?? null]);
+    await tx.unsafe('select pg_advisory_xact_lock(hashtextextended($1,0))',[`lead-specialist:${turn.projectId}:${turn.runId}`]);
+    const [existing] = await tx.unsafe<{ id:string; answer:string | null; replyData:ThreadData }>(`select id,answer,reply_data as "replyData" from bp_thread_specialist_messages
+      where (project_id,lead_run_id,recipient_assignment_id,task_digest)=($1,$2,$3,$4)`,[turn.projectId,turn.runId,recipient.assignmentId,digest]);
+    if (existing) {
+      const visible = await readThreadRevisions(tx,actor,turn.projectId,existing.replyData.artifacts ?? []);
+      const data = projectThreadData(existing.replyData,visible);
+      return { id:existing.id,answer:data ? existing.answer : null,data };
+    }
+    await requireLatestTeamLeadMessage(tx,turn);
+    const [created] = await tx.unsafe<{id:string}>(`insert into bp_thread_specialist_messages
+      (project_id,lead_run_id,id,claim_id,recipient_assignment_id,recipient_bot_id,recipient_revision,task,task_digest,request_data)
+      select $1,$2,$3,$4,$5,$6,$7,$8,$9,$10::text::jsonb where (select count(*) from bp_thread_specialist_messages where project_id=$1 and lead_run_id=$2)<8
+      returning id`, [turn.projectId,turn.runId,randomUUID(),turn.claimId,recipient.assignmentId,recipient.botId,recipient.revision,task,digest,JSON.stringify(request.stored)]);
+    if (!created) throw new ProductError(409,'specialist_limit','This turn has reached its specialist message limit. Summarize the results and ask the person to continue if needed.');
+    return { id:created.id,recipient,request,leadRole,models };
+  });
+  if (!assignment.recipient) return assignment.answer ? { state:'answered', answer:assignment.answer,data:assignment.data } : { state:'held', reason:'The original reply is pending or restricted. Check the thread before assigning the same action again.' };
+  const {id,recipient,request,leadRole,models} = assignment;
+  async function recheck(tx:ProductQuery) {
+    const current = await authorizeSpecialist(tx,actor,turn,input.role);
+    if (current.assignmentId !== recipient.assignmentId || current.botId !== recipient.botId || current.revision !== recipient.revision) throw missingThread();
+  }
+  async function checkReply(tx:ProductQuery, reply:SpecialistReply) {
+    await recheck(tx);
+    const visibleInputs = await readThreadRevisions(tx,actor,turn.projectId,request.stored.artifacts ?? []);
+    if (!projectThreadData(request.stored,visibleInputs)) throw new ProductError(404,'thread_artifact_unavailable','A referenced input revision is no longer available.');
+    return validateThreadData(tx,actor,turn.projectId,reply.data ?? {},models,input.role,leadRole,true);
+  }
+  try {
+    const result = await deliver(recipient,id,task,() => database.begin(async tx => {
+      await recheck(tx);
+      await requireLatestTeamLeadMessage(tx,turn);
+      const visibleInputs = await readThreadRevisions(tx,actor,turn.projectId,request.stored.artifacts ?? []);
+      if (!projectThreadData(request.stored,visibleInputs)) throw missingThread();
+    }),{ input:request.projected,replyModels:threadModelsFor(models,input.role,leadRole),
+      validateReply:async reply=>{ await database.begin(tx=>checkReply(tx,reply)); } });
+    const reply = typeof result==='string' ? { summary:result } : result;
+    const answer = reply.summary.trim().slice(0,16000);
+    if (!answer) throw new Error('Empty specialist response');
+    const data = await database.begin(async tx => {
+      const checked = await checkReply(tx,reply);
+      await tx.unsafe(`update bp_thread_specialist_messages set state='Answered',answer=$4,reply_data=$5::text::jsonb,answered_at=clock_timestamp()
+        where (project_id,id,claim_id)=($1,$2,$3) and state='Running'`,[turn.projectId,id,turn.claimId,answer,JSON.stringify(checked.stored)]);
+      return checked.projected;
+    });
+    return { state:'answered',answer,data };
+  } catch {
+    await database.unsafe(`update bp_thread_specialist_messages set state='Uncertain'
+      where (project_id,id,claim_id)=($1,$2,$3) and state='Running'`,[turn.projectId,id,turn.claimId]);
+    return { state:'held',reason:'The specialist did not return a confirmed reply. Report that blocker in the thread.' };
+  }
 }
 
 async function authorizedThreadDecisions(tx: ProductQuery, actor: ProductActor, projectId: string, threadId: string, cutoff?: string) {
@@ -252,12 +487,9 @@ export async function readTeamLeadThread(tx: ProductQuery, actor: ProductActor, 
       order by (m.message_id=$4) desc,m.created_at desc,m.message_id desc limit 200
     ) recent order by "createdAt",id`, [projectId, channelId, threadId, head.rootMessageId]);
   const references = await authorizedThreadDecisions(tx, actor, projectId, threadId);
-  const notices = head.workItemId ? await tx.unsafe<{ id: string; text: string }>(`
-    select n.notice_key as id,n.body->>'text' as text from bp_chat_notices n
-    join bp_lead_requests r on (r.project_id,r.id)=(n.project_id,n.request_id)
-    where n.project_id=$1 and r.work_item_id=$2 and n.channel_id=$3 and n.state='Published'
-    order by n.published_at desc,n.notice_key desc limit 20`, [projectId, head.workItemId, channelId]) : [];
-  return { ...head, archived: project.state === 'Archived', messages, references, notices };
+  const specialistMessages = await readSpecialistMessages(tx,actor,projectId,threadId,100);
+  const workflowMessages = head.workItemId ? await readThreadWorkflowMessages(tx,actor,projectId,threadId,100) : [];
+  return { ...head, archived: project.state === 'Archived', messages, specialistMessages: [...specialistMessages,...workflowMessages], references };
 }
 
 export type TeamLeadTurnHandler = (turn: ThreadTurn) => Promise<string>;

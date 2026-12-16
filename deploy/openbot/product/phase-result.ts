@@ -7,7 +7,8 @@ import type { ProductModule } from "./module.js";
 import { verifyCandidateHead } from "./swe-candidate.js";
 
 /** Accept only a result from a trusted runner; this function does not advance the workflow. */
-export async function recordPhaseResult(tx: ProductQuery, request: PhaseRequest, result: ActionResult, module?: ProductModule) {
+export async function recordPhaseResult(tx: ProductQuery, request: PhaseRequest, result: ActionResult, module?: ProductModule,
+  options?: { recoveringCandidate?: boolean }) {
   await tx.unsafe('select id from bp_workflow_runs where project_id=$1 and id=$2 for update', [request.projectId, request.runId]);
   const phase = await resolvePhaseActivity(tx, request);
   const [receipt] = await tx.unsafe<{ requestDigest: string; state: string }>(`select request_digest as "requestDigest",state
@@ -49,7 +50,7 @@ export async function recordPhaseResult(tx: ProductQuery, request: PhaseRequest,
   if (phase.definition.projectType === 'software-development' && result.outputs.some(output => output.type === 'candidate')) {
     const candidate = revisions.find(item => item.type === 'candidate' && result.outputs.some(output => output.type === 'candidate' && output.revisionId === item.id));
     if (!module || !candidate) throw new ProductError(409, 'candidate_unverified', 'The candidate workspace cannot be verified.');
-    await verifyCandidateHead(module, tx, request, phase, candidate.payload);
+    await verifyCandidateHead(module, tx, request, phase, candidate.payload, options?.recoveringCandidate);
   }
   const digest = contentDigest(result as unknown as JsonValue);
   const [existing] = await tx.unsafe<{ digest: string }>(`select result_digest as digest from bp_phase_results

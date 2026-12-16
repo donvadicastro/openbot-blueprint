@@ -1,4 +1,5 @@
-import { ProductError, requireProject, type ProductActor } from './access.js';
+import { ProductError, requireProject, type ProductActor, type ProductQuery } from './access.js';
+import { contentDigest } from './store.js';
 import type { ProductModule } from './module.js';
 
 /** List only work whose originating conversation is visible to this actor. */
@@ -19,8 +20,11 @@ export async function listWorkItems(module: ProductModule, actor: ProductActor, 
 
 /** Read workflow progress only through its originating, currently accessible conversation. */
 export async function readWorkItem(module: ProductModule, actor: ProductActor, projectId: string, workItemId: string) {
+  return module.database.begin(tx => readWorkItemSnapshot(tx,actor,projectId,workItemId));
+}
+
+async function readWorkItemSnapshot(tx: ProductQuery, actor: ProductActor, projectId: string, workItemId: string) {
   if (typeof workItemId !== 'string' || !workItemId || workItemId.length > 200) throw new ProductError(404, 'work_item_not_found', 'Work item not found.');
-  return module.database.begin(async tx => {
     const project = await requireProject(tx, actor, projectId, 'read');
     const [work] = await tx.unsafe<{ id: string; conversationId: string; request: string; createdAt: string; isRequester: boolean }>(`
       select w.id,w.native_channel_id as "conversationId",w.request,w.created_at as "createdAt",(w.requested_by=$3) as "isRequester"
@@ -92,6 +96,9 @@ export async function readWorkItem(module: ProductModule, actor: ProductActor, p
                     and (artifact.allowed_user_ids is null or $3=any(artifact.allowed_user_ids))))))
         order by d.created_at,d.id for share of d,a,x`, [projectId, run.id, actor.id]);
       const qaProgress = await tx.unsafe(`select e.scenario_id as "scenarioId",e.status,e.observed,e.reason,e.evidence_id as "evidenceId",
+          exists(select 1 from bp_phase_workspace_evidence receipt
+            where (receipt.project_id,receipt.run_id,receipt.occurrence_id,receipt.evidence_id)=(e.project_id,e.run_id,e.occurrence_id,e.evidence_id)
+              and receipt.tool_key='test-runner' and receipt.qa_revision=candidate.payload->>'revision') as "evidenceAvailable",
           scenario.value->'steps' as steps,scenario.value->>'expected' as expected,
           (select report_revision.payload->>'verdict' from bp_phase_results accepted,
             jsonb_array_elements(accepted.result->'outputs') output
@@ -172,5 +179,24 @@ export async function readWorkItem(module: ProductModule, actor: ProductActor, p
         ...(coordination || dependencyCycle ? { coordination:coordination ?? dependencyCycle } : {}),...(retirement ? { retirement } : {}) });
     }
     return { ...work, runs: result };
+}
+
+export async function readQaReceipt(module: ProductModule, actor: ProductActor, projectId: string,
+  workItemId: string, runId: string, evidenceId: string) {
+  const unavailable = () => new ProductError(404,'qa_receipt_unavailable','Test-run receipt is unavailable.');
+  if (!/^[0-9a-f]{64}$/.test(evidenceId)) throw unavailable();
+  return module.database.begin(async tx => {
+    const work = await readWorkItemSnapshot(tx,actor,projectId,workItemId);
+    const scenario = work.runs.find(run=>run.id===runId)?.qaProgress.find(item=>item.evidenceId===evidenceId && item.evidenceAvailable===true);
+    if (!scenario) throw unavailable();
+    const [receipt] = await tx.unsafe<{ exitCode:number; stdout:string; stderr:string; digest:string; qaRevision:string }>(`
+      select exit_code as "exitCode",stdout,stderr,digest,qa_revision as "qaRevision"
+      from bp_phase_workspace_evidence
+      where (project_id,run_id,occurrence_id,evidence_id)=($1,$2,$3,$4) and tool_key='test-runner' for share`,
+    [projectId,runId,scenario.occurrenceId,evidenceId]);
+    if (!receipt) throw unavailable();
+    const { digest,...evidence } = receipt;
+    if (digest!==contentDigest(evidence)) throw unavailable();
+    return evidence;
   });
 }

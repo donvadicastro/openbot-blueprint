@@ -23,6 +23,8 @@ As a project member, I want each top-level TEAM_LEAD message to start its own th
 3. **Given** a top-level message that only asks a question, **When** TEAM_LEAD handles it, **Then** the answer appears in that thread and no delivery work starts.
 4. **Given** an active thread uses shared project guidance and explicitly references an authorized decision from another thread, **When** TEAM_LEAD uses the decision, **Then** its source is visible to authorized members, and the rest of the referenced thread stays outside the working context.
 5. **Given** work continued while the member was away, **When** they reopen the thread, **Then** its replies, work status, decisions, and results are available there subject to existing access controls.
+6. **Given** the Team Lead needs a specialist, **When** it asks that specialist to do something, **Then** the assignment and the named specialist's reply appear as messages in the original thread. The Team Lead uses the reply, thread context, and authorized project knowledge to choose its next action.
+7. **Given** QA has no automated test harness for the requested behavior and has access to an authorized browser and test target, **When** the Team Lead asks QA to exercise the feature manually, **Then** QA follows the interaction in the browser and reports what it tried, what it observed, and any blocker. The Team Lead decides whether to close the request, ask a follow-up, or revise the approach.
 
 ### User Story 2 - Integrate changes from concurrent threads (Priority: P1)
 
@@ -76,6 +78,13 @@ As a release approver, I want the coordinator to account for what is already dep
 - **FR-008** — The coordinator MUST prevent overlapping deployments to the same environment. Before deployment it MUST check that the candidate preserves the outcomes of prior verified releases in the current environment, subject to explicitly authorized changes. Deployment MUST use matching verification and approval for the exact candidate and target under the existing release rules. A changed candidate or target MUST receive applicable verification and fresh approval.
 - **FR-009** — After failure, interruption, or retry, OpenBot MUST retain thread and coordination history and reconcile any uncertain shared operation before retrying it or allowing a conflicting operation. A retry of the same approved operation MUST preserve a single external outcome. Release completion MUST include post-deployment verification evidence.
 - **FR-010** — Thread context, cross-thread references, coordination records, and status MUST respect existing project, artifact, and role permissions. The coordinator MUST act within existing authorization and approval requirements.
+- **FR-011** — Ordinary work MUST advance through messages in the originating thread. The Team Lead addresses a specific project bot and states the task. The thread shows the assignment, who sent and received it, and the specialist's reply, including a result, question, or blocker.
+- **FR-012** — The Team Lead MUST receive specialist replies as context for its next decision. It chooses the next action from the observed result, the goal, and authorized project knowledge. It can ask another question, change the approach, delegate to a different specialist, or report the outcome.
+- **FR-013** — The Team Lead MUST be able to request manual verification when the available tools fit the task. A QA bot with browser access can perform the requested interaction and report its observations. If the required access or tool is missing, it reports the blocker in the thread.
+- **FR-014** — Shared merges and deployments requested from a thread MUST still satisfy the coordinator's resource checks, evidence requirements, and approvals. The outcome or blocker appears in the same thread.
+- **FR-015** — The Team Lead MUST treat a matching published workflow as the default starting path for a new actionable message. The Lead can continue along that path or revise the next step based on the discussion and observed results.
+- **FR-016** — Specialist assignments and replies MUST be able to carry a readable summary, typed records from the participating roles' data models, and references to exact artifact revisions. The Team Lead can use the structured values in its next decision. Artifact access is checked when shared and when the exchange is read.
+- **FR-017** — QA can report individual scenarios, execution method, observed behavior, and coverage gaps. The application derives coverage counts from the reported scenarios. Conversational observations retain their provenance and are distinct from the evidence required for shared integration or deployment.
 
 ### Key Entities *(include if feature involves data)*
 
@@ -93,6 +102,7 @@ As a release approver, I want the coordinator to account for what is already dep
 - **SC-003** — In a shared-environment trial with two releases and one candidate prepared against an older state, zero stale deployments take effect and zero verified outcomes are unintentionally reverted. Both releases are visible in the final environment once a valid, approved candidate is deployed.
 - **SC-004** — In interrupted merge and deployment trials, every affected thread recovers its history and displays the correct waiting or completed state. Retrying the same operation produces zero duplicate external outcomes.
 - **SC-005** — In a usability trial, at least 4 of 5 project members can find a thread's latest outcome or identify its blocker and next action within one minute without assistance.
+- **SC-006** — In a browser verification trial without an automated test harness, the thread contains the Lead's task message, QA's observed browser result, and the Lead's follow-up based on that result. Another thread can continue during the exchange.
 
 ## Assumptions
 

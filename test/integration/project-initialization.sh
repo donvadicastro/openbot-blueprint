@@ -45,6 +45,11 @@ create table work_items (kind text, key text, claimed_by text, finished_at times
 insert into users values ('owner', 'Project Owner');
 SQL
 for migration in deploy/openbot/product/migrations/*.sql; do
+  if [ "${migration##*/}" = 046-repair-release-coordination.sql ]; then
+    # Model a database that applied the original migration 040 before the flag was added.
+    docker exec "$postgres" psql -U postgres -v ON_ERROR_STOP=1 \
+      -c 'alter table bp_release_coordination drop column retirement_required' >/dev/null
+  fi
   docker exec -i "$postgres" psql -U postgres -v ON_ERROR_STOP=1 <"$migration" >/dev/null
 done
 if [ "$LIVE_REAL_READINESS" = 1 ]; then

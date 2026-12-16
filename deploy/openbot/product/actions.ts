@@ -8,6 +8,7 @@ export type ActionResult = ActionBinding & {
   evidence: Record<string, string>;
   question?: string;
   reason?: string;
+  summary?: string;
 };
 
 /** The caller resolves authorized, immutable revisions and locks the matching run before accepting a result. */
@@ -28,6 +29,8 @@ export function validateActionResult(action: BusinessAction, expected: ActionBin
   } else if (result.question !== undefined) {
     return invalid("Only a clarification may include a question.");
   }
+  if (result.summary !== undefined && (typeof result.summary !== "string" || !result.summary.trim() ||
+      result.summary.length > 2000 || result.summary.includes('\0'))) return invalid("A chat summary must contain 1 to 2000 characters.");
   // A failed turn may be retried by policy, so its reason is optional. A
   // blocked turn stops the run and must say why. Either way a supplied reason
   // must be bounded and non-blank.

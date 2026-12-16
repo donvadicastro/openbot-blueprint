@@ -6,7 +6,7 @@ import { contentDigest, roleMayReadArtifact, type JsonValue } from './store.js';
 
 /** Build a fresh, viewer-specific state; never accept a projection from a client. */
 export async function readChatProjection(module: ProductModule, actor: ProductActor, projectId: string,
-  workItemId: string, runId: string, viewId: string) {
+  workItemId: string, runId: string, viewId: string, reportRevision?: string) {
   const project = await requireProject(module.database, actor, projectId, 'read');
   const definition = await module.definitionFor(project);
   const view = definition.business?.views.find(item => item.id === viewId);
@@ -30,6 +30,7 @@ export async function readChatProjection(module: ProductModule, actor: ProductAc
     join channel_memberships cm on cm.channel_id=c.native_channel_id and cm.user_id=$4
     join channels ch on ch.id=c.native_channel_id and ch.deleted_at is null
     where a.project_id=$1 and a.type_key in (select jsonb_array_elements_text($5::text::jsonb)) and a.status='supplied'
+      and ($6::text is null or r.id=$6)
       and (a.allowed_user_ids is null or $4=any(a.allowed_user_ids))
       and exists (select 1 from bp_action_attempts attempt
         left join bp_phase_results result on (result.project_id,result.run_id,result.occurrence_id,result.attempt)=(attempt.project_id,attempt.run_id,attempt.occurrence_id,attempt.attempt)
@@ -46,7 +47,7 @@ export async function readChatProjection(module: ProductModule, actor: ProductAc
             where not exists (select 1 from bp_artifact_revisions ar join bp_artifacts artifact on (artifact.project_id,artifact.id)=(ar.project_id,ar.artifact_id)
               where ar.project_id=attempt.project_id and ar.id=qa.payload->>dependency.field and artifact.type_key=dependency.type and artifact.status='supplied'
                 and (artifact.allowed_user_ids is null or $4=any(artifact.allowed_user_ids)))))
-    order by a.type_key,r.id limit 100`, [projectId,workItemId,runId,actor.id,JSON.stringify(allowedTypes)]);
+    order by a.type_key,r.id limit 100`, [projectId,workItemId,runId,actor.id,JSON.stringify(allowedTypes),reportRevision ?? null]);
   const records = rows.filter(row => row.payload && typeof row.payload === 'object' && !Array.isArray(row.payload) && contentDigest(row.payload) === row.digest).map(row => ({ type: row.type, revisionId: row.revisionId, stale: row.stale,
     fields: Object.fromEntries(fields.filter(field => Object.prototype.hasOwnProperty.call(row.payload, field)).map(field => [field, row.payload[field]])) }));
   // QA progress is filtered by candidate, brief, plan and report access in readWorkItem.

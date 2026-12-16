@@ -1,17 +1,24 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, writeFile, rm, readFile } from 'node:fs/promises';
+import { mkdtemp, mkdir, copyFile, writeFile, rm, readFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
 
 const directory = await mkdtemp(join(tmpdir(), 'blueprint-canonical-chat-'));
+const source = join(directory,'source');
+await mkdir(join(source,'contract'),{ recursive:true });
+await writeFile(join(source,'package.json'),'{"type":"module"}');
+for (const name of ['canonical-chat.ts','team-lead-threads.ts','thread-specialist-data.ts','access.ts','store.ts']) {
+  await copyFile(resolve('deploy/openbot/product',name),join(source,name));
+}
+await copyFile(resolve('src/schema.ts'),join(source,'contract/schema.ts'));
 execFileSync(resolve('node_modules/.bin/tsc'), [
   '--ignoreConfig', '--strict', '--skipLibCheck', '--types', 'node',
   '--target', 'ES2022', '--module', 'NodeNext', '--moduleResolution', 'NodeNext',
-  '--rootDir', resolve('deploy/openbot/product'), '--outDir', directory,
-  resolve('deploy/openbot/product/canonical-chat.ts'), resolve('deploy/openbot/product/team-lead-threads.ts'),
+  '--rootDir', source, '--outDir', directory,
+  join(source,'canonical-chat.ts'), join(source,'team-lead-threads.ts'),
 ], { stdio: 'pipe' });
 await writeFile(join(directory, 'package.json'), '{"type":"module"}');
 const { ensureCanonicalChat, authorizedTeamLeadChannel, linkVerifiedSource } = await import(pathToFileURL(join(directory, 'canonical-chat.js')).href);

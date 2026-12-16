@@ -7,6 +7,7 @@ import { tryClient } from "@/lib/client";
 import { ProjectFolderPicker } from "./project-folder-picker";
 import { workflowStatusMessage } from "./workflow-status-message";
 import { WorkerReadiness } from "./worker-readiness";
+import { qaReceiptHref } from "./domain-record-card";
 
 type Project = { id: string; name: string; state: string; blueprintVersion: string; permissions?: string[] };
 type Report = { assignmentId: string; roleKey: string; status: string; checkedAt?: string | null; evidence?: { reason?: string; checks?: { id: string; passed: boolean; evidence: string }[] } };
@@ -42,6 +43,7 @@ export function BusinessProjects({ onShowLegacy, onAllProjects, initialProjectId
   const [notice, setNotice] = useState("");
   const [error, setError] = useState("");
   const [pending, setPending] = useState(false);
+  const [checkingProject, setCheckingProject] = useState<string>();
   const [confirmArchive, setConfirmArchive] = useState(false);
   const projects = useQuery({
     queryKey: ["business-projects"],
@@ -140,6 +142,7 @@ export function BusinessProjects({ onShowLegacy, onAllProjects, initialProjectId
   async function recheck() {
     if (pending) return;
     setPending(true);
+    setCheckingProject(selected);
     setError("");
     try {
       const response = await tryClient(`/api/products/${encodeURIComponent(selected)}/readiness`, { method: "POST" });
@@ -148,6 +151,7 @@ export function BusinessProjects({ onShowLegacy, onAllProjects, initialProjectId
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "Could not check team readiness.");
     } finally {
+      setCheckingProject(undefined);
       setPending(false);
     }
   }
@@ -167,7 +171,7 @@ export function BusinessProjects({ onShowLegacy, onAllProjects, initialProjectId
   }
 
   const content = <>
-      {!embedded && <h1 className="text-2xl font-semibold">Projects</h1>}
+      {!embedded && <h1 className="bp-display-title">Projects</h1>}
       {!embedded && onShowLegacy && <Button type="button" variant="outline" onClick={onShowLegacy}>View previous projects</Button>}
       {!embedded && !selected && <p className="text-sm text-muted-foreground">Choose a project from the Projects menu to open its Team Lead conversation. Use Create project there to start a new one.</p>}
       {!embedded && projects.isPending && <p role="status">Loading projects…</p>}
@@ -179,7 +183,7 @@ export function BusinessProjects({ onShowLegacy, onAllProjects, initialProjectId
         {readiness.isError && <p role="alert">{readiness.error.message}</p>}
         {projectBlueprint.isError && <p role="alert">{projectBlueprint.error.message}</p>}
         {readiness.data && <>
-          <h2 className="text-xl font-semibold">{readiness.data.project.name}</h2>
+          <h2 className="bp-display-title">{readiness.data.project.name}</h2>
           <p>Blueprint version {readiness.data.project.blueprintVersion} · {readiness.data.project.state}</p>
           {readiness.data.project.state !== "Archived" && readiness.data.project.permissions?.includes("manage") &&
             (confirmArchive ? <div className="space-x-2"><span>Archive this project?</span>
@@ -229,9 +233,9 @@ export function BusinessProjects({ onShowLegacy, onAllProjects, initialProjectId
           </form>}
           <div className="flex flex-wrap items-center justify-between gap-3">
             <h3 className="font-medium">Team readiness</h3>
-            {readiness.data.project.state !== "Archived" && readiness.data.project.permissions?.includes("manage") && <Button type="button" variant="outline" disabled={pending} onClick={() => void recheck()}>Check readiness</Button>}
+            {readiness.data.project.state !== "Archived" && readiness.data.project.permissions?.includes("manage") && <Button type="button" variant="outline" disabled={pending} onClick={() => void recheck()}>{checkingProject === selected ? "Checking readiness…" : "Check readiness"}</Button>}
           </div>
-          {readiness.data.reports.length > 0 && <p role="status" className="text-sm">
+          {checkingProject !== selected && readiness.data.reports.length > 0 && <p role="status" className="text-sm">
             {readiness.data.reports.filter(report => report.status === "Ready").length} of {readiness.data.reports.length} specialists ready
           </p>}
           <p className="text-sm">Workspace · {readiness.data.workspace?.state ?? "Pending"}</p>
@@ -241,14 +245,14 @@ export function BusinessProjects({ onShowLegacy, onAllProjects, initialProjectId
             <summary className="cursor-pointer">Files and folders excluded from the workspace ({readiness.data.workspace.excludedPaths.length})</summary>
             <ul className="mt-2 list-inside list-disc break-all">{readiness.data.workspace.excludedPaths.map(path => <li key={path}>{path}</li>)}</ul>
           </details>}
-          <WorkerReadiness projectId={selected} />
+          <WorkerReadiness projectId={selected} checking={checkingProject === selected} />
         </>}
       </section>}
       {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
       {notice && <p role="status" className="text-sm">{notice}</p>}
   </>;
   if (embedded) return <div className="space-y-4">{content}</div>;
-  return <div className="min-h-0 flex-1 overflow-y-auto">
+  return <div className="min-h-0 flex-1 overflow-y-auto" data-bp-surface="projects">
     <SidebarToggleBar />
     <main className="mx-auto max-w-3xl space-y-6 px-6 py-8">{content}</main>
   </div>;
@@ -261,7 +265,7 @@ export type WorkDetail = WorkSummary & { runs: { process?: { start: string; edge
   retirement?: OutcomeRetirement;
   attempts: { occurrenceId: string; phase: string; attempt: number; retryNumber: number; state: string; reason: string | null; dispatch: string | null; feedbackClarification: boolean; rejections: { code: string }[] }[];
   qaProgress: { scenarioId: string; status: string; phase: string; occurrenceId: string; attempt: number; total: number; stale: boolean; updatedAt: string;
-    steps: string[]; expected: string; observed: string | null; reason: string | null; evidenceId: string | null; reportVerdict: string | null }[];
+    steps: string[]; expected: string; observed: string | null; reason: string | null; evidenceId: string | null; evidenceAvailable?: boolean; reportVerdict: string | null }[];
   decisions: { id: string; state: string; question: string; kind: 'choice' | 'clarification'; choices: string[] | null; deliveryState: string | null; canAnswer: boolean; approval: boolean }[] }[] };
 
 function ProjectWork({ projectId, canAnswer, embedded }: { projectId: string; canAnswer: boolean; embedded: boolean }) {
@@ -312,7 +316,7 @@ function ProjectWork({ projectId, canAnswer, embedded }: { projectId: string; ca
           {attempt.rejections.map((rejection, index) => <span key={index}> · {rejection.code}</span>)}
           {attempt.feedbackClarification && <span> · Waiting for feedback clarification</span>}
         </p>)}
-        {!!run.qaProgress.length && <QaProgressView scenarios={run.qaProgress} />}
+        {!!run.qaProgress.length && <QaProgressView scenarios={run.qaProgress} projectId={projectId} workItemId={selected} runId={run.id} />}
         {run.retirement && <OutcomeRetirementForm key={JSON.stringify(run.retirement)} projectId={projectId} runId={run.id} retirement={run.retirement} onSaved={() => { void detail.refetch(); }} />}
         {run.decisions.filter(decision => decision.state === 'Pending').map(decision => <fieldset key={decision.id} className="space-y-2" disabled={!(decision.canAnswer ?? canAnswer) || pending}>
           <legend className="font-medium">{decision.question}</legend>
@@ -393,7 +397,9 @@ export function ProjectWorkflowRecovery({ projectId, workItemId, runId }: { proj
   </div>;
 }
 
-export function QaProgressView({ scenarios }: { scenarios: WorkDetail['runs'][number]['qaProgress'] }) {
+export function QaProgressView({ scenarios,projectId,workItemId,runId }: {
+  scenarios: WorkDetail['runs'][number]['qaProgress']; projectId: string; workItemId: string; runId: string;
+}) {
   const groups = new Map<string, typeof scenarios>();
   for (const item of scenarios) {
     const key = `${item.occurrenceId}:${item.attempt}`;
@@ -414,7 +420,8 @@ export function QaProgressView({ scenarios }: { scenarios: WorkDetail['runs'][nu
           <p>Expected: {item.expected}</p>
           {item.observed && <p>Observed: {item.observed}</p>}
           {item.reason && <p>Reason: {item.reason}</p>}
-          {item.evidenceId && <p>Evidence: {item.evidenceId}</p>}
+          {item.evidenceAvailable && item.evidenceId && <p><a className="underline"
+            href={qaReceiptHref(projectId,workItemId,runId,item.evidenceId)} target="_blank" rel="noreferrer">View test-run receipt</a></p>}
         </details></li>)}</ul>
       </div>;
     })}

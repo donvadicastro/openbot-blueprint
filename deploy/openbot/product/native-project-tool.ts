@@ -90,7 +90,8 @@ export async function callNativeProjectTool(module: ProductModule, actor: Produc
       if (input.name === "project_workflows") {
         const business = version.definition.business;
         if (assignment.role !== business.teamLeadRole) throw new ProductError(403, "project_permission_denied", "This action is reserved for the Team Lead.");
-        return { workflows: business.workflows ?? [], roles: business.roles ?? [], actions: business.actions ?? [] };
+        return { workflows: business.workflows ?? [], roles: business.roles ?? [], actions: business.actions ?? [],
+          ...(input.run.leadClaimId ? { artifactTypes: business.artifactTypes ?? [] } : {}) };
       }
       if (input.name === "project_memory") {
         // The same eligibility serves automatic and explicit reads: current revisions from origins this
@@ -116,10 +117,25 @@ export async function callNativeProjectTool(module: ProductModule, actor: Produc
       if (artifactRequest) return resolveAssignedArtifact(transaction, actor, project, assignmentId, input.botId,
         input.args.artifactId as string, input.args.revisionId as string | undefined);
       const business = version.definition.business!;
+      const isTeamLead = assignment.role === business.teamLeadRole;
+      if (input.run.leadClaimId) {
+        if (!isTeamLead || !input.run.runId) throw new ProductError(404, "thread_not_found", "Team Lead thread not found.");
+        await requireTeamLeadTurn(transaction, { projectId: project.id, channelId, authorId: actor.id,
+          botId: input.botId, runId: input.run.runId, claimId: input.run.leadClaimId });
+      }
+      const required = business.initialization?.requiredArtifacts ?? [];
+      const recommended = business.initialization?.recommendedArtifacts ?? [];
+      // Match the readiness report's setup status without exposing artifact contents.
+      const missingRequiredArtifacts = isTeamLead && required.length
+        ? (await transaction.unsafe<{ id: string }>(`select required.id from jsonb_array_elements_text($2::text::jsonb) as required(id)
+            where not exists (select 1 from bp_artifacts a where a.project_id=$1
+              and a.type_key=required.id and a.status='supplied')`, [project.id, JSON.stringify(required)])).map(item => item.id)
+        : [];
       let state = project.state;
       if (state === "Operational") {
         try {
           if (!business.roles || !business.initialization) throw new ProductError(409, "readiness_stale", "Readiness is unavailable.");
+          if (missingRequiredArtifacts.length) throw new ProductError(409, "readiness_stale", "Required setup is incomplete.");
           await requireReadyReports(transaction, project.id, business.roles);
           if (business.initialization.workspace.kind === "vm") {
             const [vm] = await transaction.unsafe<{ state: string; providerId: string | null; sourceRevision: string | null }>(
@@ -133,15 +149,14 @@ export async function callNativeProjectTool(module: ProductModule, actor: Produc
       }
       const visible = await transaction.unsafe<{ typeKey: string }>(`select type_key as "typeKey" from bp_artifacts
         where project_id=$1 and status='supplied' and (allowed_user_ids is null or $2=any(allowed_user_ids)) for share`, [project.id, actor.id]);
-      const required = business.initialization?.requiredArtifacts ?? [];
-      const recommended = business.initialization?.recommendedArtifacts ?? [];
       const artifacts = [...new Set([...required, ...recommended])].filter(id => roleMayReadArtifact(
         business.artifactTypes?.find(type => type.id === id), assignment.role,
       )).map(id => ({ id,
         description: business.artifactTypes?.find(type => type.id === id)?.description ?? id,
         required: required.includes(id), available: visible.some(item => item.typeKey === id) }));
       return { projectId: project.id, projectName: project.name, blueprintKey: project.blueprintKey,
-        blueprintVersion: project.blueprintVersion, state, assignmentId, role: assignment.role, isTeamLead: assignment.role === business.teamLeadRole, artifacts };
+        blueprintVersion: project.blueprintVersion, state, assignmentId, role: assignment.role, isTeamLead, artifacts,
+        ...(isTeamLead ? { setup: { missingRequiredArtifacts } } : {}) };
     });
     if (input.name === "project_work") {
       // Enrich after the read transaction so engine calls never hold database locks
@@ -202,7 +217,7 @@ export async function nativeProjectTools<T, U, M = T>(module: ProductModule, act
   let isTeamLead = false;
   try { isTeamLead = JSON.parse(initial.text).isTeamLead === true; } catch { return []; }
   return [
-    { name: "project_context", ref: "project/project_context", description: "Read the project state, role and setup inputs visible to this role. An empty artifacts list means no inputs are visible to this role. Operational means required setup and readiness checks passed; do not infer that source is missing from an empty list.", parameters,
+    { name: "project_context", ref: "project/project_context", description: "Read the current project state and visible artifacts. Team Leads should use setup.missingRequiredArtifacts to identify missing setup inputs. Artifact visibility and readiness are separate from saved setup status.", parameters,
       execute: async (args: unknown) => (await invoke("project_context", args))!.text },
     { name: "project_memory", ref: "project/project_memory", description: memoryDescription, parameters: options.memoryParameters ?? parameters,
       execute: async (args: unknown) => (await invoke("project_memory", args))!.text },

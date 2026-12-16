@@ -34,7 +34,9 @@ import { requireNativeBotContext } from "/app/server/src/product/native-context.
 import { callNativeProjectTool, nativeProjectTools } from "/app/server/src/product/native-project-tool.ts";
 import { callNativeFeedbackTool } from "/app/server/src/product/native-feedback-tool.ts";
 import { callNativeWorkflowTool } from "/app/server/src/product/native-workflow-tool.ts";
-import { acceptTeamLeadMessage, claimTeamLeadTurn, createTeamLeadTurnDispatch, listTeamLeadThreads, readTeamLeadTurnContext, readTeamLeadThread } from "/app/server/src/product/team-lead-threads.ts";
+import { acceptTeamLeadMessage, askThreadSpecialist, claimTeamLeadTurn, createTeamLeadTurnDispatch, listTeamLeadThreads, readTeamLeadTurnContext, readTeamLeadThread, readThreadReport } from "/app/server/src/product/team-lead-threads.ts";
+import { qaThreadRecord, readThreadArtifactChunk } from "/app/server/src/product/thread-specialist-data.ts";
+import { readConversationNotices } from "/app/server/src/product/project-history.ts";
 import { reserveSharedOperation, startSharedOperation, recordSharedOperationObservation, readCoordinationWait } from "/app/server/src/product/shared-coordination.ts";
 import { checkWorkDependencies, declareWorkDependency, refreshWorkDependencies } from "/app/server/src/product/work-dependencies.ts";
 import { requireNativeWorkspaceAction } from "/app/server/src/product/native-action.ts";
@@ -267,6 +269,75 @@ if (threadList.threads.some(item => item.authorName !== 'Project Owner' || !Numb
 }
 const completedTurn = fixtureTurns.find(turn => turn?.threadId === c.threadId)!;
 await database.unsafe('insert into agents(id,name) values($1,$2)',[completedTurn.botId,'Avery']);
+const supersededTurn = fixtureTurns.find(turn => turn?.threadId === a.threadId)!;
+const delegationTurn = fixtureTurns.find(turn => turn?.threadId === b.threadId)!;
+const pinnedArtifact = { artifactId:phaseOutput.artifactId,revisionId:phaseOutput.revisionId };
+const task = { role:'coordinator',task:'Inspect the proposed check and suggest another method if it is unavailable.',data:{artifacts:[pinnedArtifact]} };
+let specialistCalls = 0;
+const specialist: Parameters<typeof askThreadSpecialist>[4] = async (_recipient,_id,received,authorize,exchange) => {
+  specialistCalls++;
+  await authorize();
+  const visible = await database.begin(tx => readTeamLeadThread(tx,actor,serviceProject.id,rootChannel,b.threadId));
+  if (received !== task.task || visible.specialistMessages[0]?.state !== 'Running') throw Error('specialist started without a visible assignment');
+  if (exchange.input?.artifacts[0]?.payload?.status !== 'ready') throw Error('specialist did not receive the exact request artifact revision');
+  await exchange.validateReply({ summary:'Invalid report',data:{records:[{type:'service-request',payload:{status:'invalid'}}]} }).then(() => {
+    throw Error('invalid data passed the published schema');
+  }, error=>{ if (error?.code!=='invalid_thread_data') throw error; });
+  return { summary:'The automated check is unavailable. Verify the behavior manually.',
+    data:{records:[{type:'service-request',payload:{status:'ready'}}],artifacts:[pinnedArtifact]} };
+};
+await askThreadSpecialist(database,actor,supersededTurn,task,specialist).then(() => {
+  throw Error('an older Lead turn delegated after a person added a newer message');
+}, error => { if (error?.code !== 'thread_message_changed') throw error; });
+const specialistResult = await askThreadSpecialist(database,actor,delegationTurn,task,specialist);
+const replayedSpecialist = await askThreadSpecialist(database,actor,delegationTurn,task,specialist);
+const leadWithReply = await database.begin(tx => readTeamLeadTurnContext(tx,actor,delegationTurn));
+const unrelatedThread = await database.begin(tx => readTeamLeadThread(tx,actor,serviceProject.id,rootChannel,a.threadId));
+if (specialistCalls !== 1 || specialistResult.state !== 'answered' || replayedSpecialist.state !== 'answered' ||
+    specialistResult.data?.records[0]?.payload.status !== 'ready' || replayedSpecialist.data?.artifacts[0]?.revisionId !== pinnedArtifact.revisionId ||
+    leadWithReply.specialistMessages[0]?.replyData?.artifacts[0]?.payload?.status !== 'ready' || unrelatedThread.specialistMessages.length) {
+  throw Error('the specialist reply was replayed or did not return to the originating Lead conversation');
+}
+const exchangeId = leadWithReply.specialistMessages[0].id;
+const openThreadReport = (threadId: string,kind: 'artifact'|'record') => database.begin(tx =>
+  readThreadReport(tx,actor,serviceProject.id,rootChannel,threadId,exchangeId,'reply',kind,0));
+const attachedReport = await openThreadReport(b.threadId,'artifact');
+const inlineReport = await openThreadReport(b.threadId,'record');
+if ((attachedReport.payload as { status?: string }).status !== 'ready' ||
+    attachedReport.revisionId !== pinnedArtifact.revisionId || (inlineReport.payload as { status?: string }).status !== 'ready') {
+  throw Error('project reports lost the saved record or exact attached revision');
+}
+await openThreadReport(a.threadId,'artifact').then(() => {
+  throw Error('a report link exposed an artifact from another thread');
+},error=>{ if (error?.code!=='project_report_not_found') throw error; });
+await database.unsafe("update bp_artifacts set allowed_user_ids=array['restricted'] where project_id=$1 and id=$2",[serviceProject.id,pinnedArtifact.artifactId]);
+await openThreadReport(b.threadId,'artifact').then(() => {
+  throw Error('an artifact report URL survived access revocation');
+},error=>{ if (error?.code!=='project_report_not_found') throw error; });
+const restrictedExchange = (await database.begin(tx => readTeamLeadThread(tx,actor,serviceProject.id,rootChannel,b.threadId))).specialistMessages[0];
+await readThreadArtifactChunk(database,actor,serviceProject.id,pinnedArtifact,0).then(() => {
+  throw Error('a direct read still exposed an attachment after access was revoked');
+}, error=>{ if (error?.code!=='thread_artifact_unavailable') throw error; });
+await database.unsafe('update bp_artifacts set allowed_user_ids=null where project_id=$1 and id=$2',[serviceProject.id,pinnedArtifact.artifactId]);
+if (restrictedExchange?.requestData || restrictedExchange?.replyData || restrictedExchange?.answer === specialistResult.answer) {
+  throw Error('the thread continued to disclose an artifact after access was revoked');
+}
+const exactRevision = await readThreadArtifactChunk(database,actor,serviceProject.id,pinnedArtifact,0);
+if (exactRevision.nextOffset !== null || JSON.parse(exactRevision.json).status !== 'ready') throw Error('the specialist could not read the pinned revision');
+const manualCoverage = qaThreadRecord({ scope:'Sign-in scenarios',checks:[
+  {id:'a',name:'Valid account',method:'manual',status:'passed',observed:'Signed in'},
+  {id:'b',name:'Expired token',method:'manual',status:'blocked',observed:'Test token unavailable'},
+  {id:'c',name:'Invalid account',method:'manual',status:'failed',observed:'No error shown'},
+],gaps:['Password reset'] });
+if (manualCoverage.verdict !== 'failed' || JSON.stringify(manualCoverage.coverage) !== JSON.stringify({planned:3,executed:2,passed:1,failed:1,blocked:1,notRun:0})) {
+  throw Error('QA coverage did not distinguish executed and blocked scenarios');
+}
+const optionalCheck = {id:'animation',name:'Save animation',method:'manual',status:'failed',criticality:'non-critical',observed:'No animation played'};
+for (const [status,criticality,verdict] of [['failed','non-critical','warning'],['failed','critical','failed'],['passed','critical','passed']]) {
+  if (qaThreadRecord({ scope:'Save',checks:[{ ...optionalCheck,status,criticality }] }).verdict !== verdict) {
+    throw Error('QA did not distinguish optional failures, critical failures, and passed checks');
+  }
+}
 await database.unsafe("update bp_team_lead_turn_intents set state='Pending',claim_id=null,lease_until=null where project_id=$1 and run_id=$2",
   [serviceProject.id,completedTurn.runId]);
 const dispatchReply = createTeamLeadTurnDispatch(database,async turn => {
@@ -966,6 +1037,14 @@ const planningCall = { name: 'project_prepare_workflow', actorId: actor.id, botI
 const threadTurn = fixtureTurns.find(turn => turn?.threadId === a.threadId);
 if (!threadTurn) throw Error('expected an active Team Lead turn');
 const inThreadCall = { ...planningCall, run: { ...planningCall.run, runId: threadTurn.runId, leadClaimId: threadTurn.claimId } };
+const inThreadContext = { ...signedCall, run: inThreadCall.run };
+const threadSetup = await callNativeProjectTool(serviceModule, actor, inThreadContext);
+if (threadSetup?.isError || JSON.parse(threadSetup?.text ?? '{}').projectId !== serviceProject.id) {
+  throw Error('the threaded Lead could not read its current project setup');
+}
+if (!(await callNativeProjectTool(serviceModule, actor, {
+  ...inThreadContext, run: { ...inThreadContext.run, leadClaimId: 'wrong-claim' },
+}))?.isError) throw Error('the project context tool accepted an invalid thread claim');
 const inThreadPlan = await callNativeWorkflowTool(serviceModule, actor, inThreadCall);
 if (inThreadPlan?.isError || JSON.parse(inThreadPlan?.text ?? '{}').status !== 'saved') throw Error('authenticated Lead turn could not link its own work');
 const inThreadReplay = await callNativeWorkflowTool(serviceModule, actor, inThreadCall);
@@ -1011,6 +1090,32 @@ await database.begin(tx => refreshWorkDependencies(tx,serviceProject.id));
 const pinnedDependency = await database.begin(async tx => readWorkDependencyInputs(tx,gatedRequest,await resolvePhaseActivity(tx,gatedRequest)));
 if (pinnedDependency.length !== 1 || pinnedDependency[0].revisionId !== phaseOutput.revisionId ||
     await database.begin(tx => readCoordinationWait(tx,gatedRequest))) throw Error('the accepted prerequisite did not resume the dependent step with its exact result');
+const workflowNotice = JSON.parse(inThreadPlan.text).requestId;
+const mainConversation = await readConversationNotices(database,actor,serviceProject.id,rootChannel);
+if (mainConversation.items.some(item => item.messageId === `notice:lead-request:${workflowNotice}`)) {
+  throw Error('a threaded workflow receipt appeared in the main project conversation');
+}
+const governedClaim = await database.begin(tx => claimPhaseActivity(tx,gatedRequest));
+if (governedClaim.status !== 'claimed') throw Error('the threaded workflow could not start its specialist');
+const readGovernedAssignment = async () => (await database.begin(tx =>
+  readTeamLeadThread(tx,actor,serviceProject.id,rootChannel,a.threadId))).specialistMessages.find(message => message.id === `${governedClaim.phase.occurrenceId}:1`);
+const governedAssignment = await readGovernedAssignment();
+if (governedAssignment?.state !== 'Running' || !governedAssignment.recipientName || !governedAssignment.text.includes(planningCall.args.request) ||
+    (await database.begin(tx => readTeamLeadThread(tx,actor,serviceProject.id,rootChannel,b.threadId))).specialistMessages.some(message => message.id === governedAssignment.id)) {
+  throw Error('a dispatched specialist assignment was missing or appeared in another thread');
+}
+const governedOutput = await database.begin(tx => savePhaseOutput(tx,gatedRequest,'service-request',{ status: 'ready' }));
+await database.begin(tx => recordPhaseResult(tx,gatedRequest,{
+  ...typedResult,runId:targetRunId,occurrenceId:governedClaim.phase.occurrenceId,
+  assignmentId:governedClaim.phase.assignmentId,actionId:governedClaim.phase.actionId,runRevision:governedClaim.phase.runRevision,
+  outputs:[{type:'service-request',revisionId:governedOutput.revisionId}],evidence:{confirmed:governedOutput.revisionId},
+  summary:'I confirmed the service request is ready.',
+}));
+const governedReply = await readGovernedAssignment();
+if (!governedReply || governedReply.answer !== 'I confirmed the service request is ready.' ||
+    !('replyData' in governedReply) || governedReply.replyData?.artifacts[0]?.revisionId !== governedOutput.revisionId) {
+  throw Error('the actual specialist reply was missing from its thread');
+}
 await database.unsafe("update bp_dispatch_intents set state='Completed' where project_id=$1 and run_id in ($2,$3)",
   [serviceProject.id,targetRunId,sourceRunId]);
 const planned = await callNativeWorkflowTool(serviceModule, actor, planningCall);
@@ -1528,13 +1633,38 @@ const sweOperations = projectOperations(sweModule, async input => {
   await database.unsafe('insert into bp_conversations(project_id,native_channel_id,team_lead_assignment_id) values($1,$2,$3)', [input.projectId, channel, input.assignmentId]);
 });
 const sweProject = await sweOperations.create(actor, { name: 'SWE readiness fixture' }, 'swe-readiness-fixture');
+const sweLeadBot = sweModule.definition.business.roles.find(role => role.id === sweModule.definition.business!.teamLeadRole)!.agentId;
+const sweSetupThread = 'swe-readiness-setup-thread';
+await database.unsafe('insert into intelligence_channel_mappings values ($1,$2,$3)', [sweProject.teamLeadChannelId, actor.id, sweSetupThread]);
+const readSweSetup = async () => {
+  const result = await callNativeProjectTool(sweModule, actor, { name: 'project_context', args: {}, actorId: actor.id, botId: sweLeadBot,
+    run: { actorId: actor.id, botId: sweLeadBot, threadId: sweSetupThread } });
+  if (!result || result.isError) throw Error('SWE Team Lead cannot read its setup status');
+  return JSON.parse(result.text);
+};
+if (!(await readSweSetup()).setup.missingRequiredArtifacts.includes('source-code')) throw Error('unsaved source was not reported as missing');
 guestRevision = 'source-1';
 await sweOperations.initialize(actor, sweProject.id, { 'source-code': { path: '/projects/source' } });
+const savedSetup = await readSweSetup();
+if (savedSetup.state !== 'Initializing' || savedSetup.setup.missingRequiredArtifacts.includes('source-code') ||
+    savedSetup.artifacts.some((artifact: { id: string }) => artifact.id === 'source-code') ||
+    JSON.stringify(savedSetup).includes('/projects/source')) {
+  throw Error('the Lead must see that source was saved without gaining source access or conflating it with readiness');
+}
 let blockedRole = '';
-const sweReadiness = readinessOperations(sweModule, async input => ({ ready: input.roleKey !== blockedRole,
-  checks: input.checks.map(check => ({ id: check.id, passed: input.roleKey !== blockedRole, evidence: 'fixture check' })) }));
+const readinessProbes: string[] = [];
+const sweReadiness = readinessOperations(sweModule, async input => {
+  readinessProbes.push(input.roleKey);
+  return { ready: input.roleKey !== blockedRole,
+    checks: input.checks.map(check => ({ id: check.id, passed: input.roleKey !== blockedRole, evidence: 'fixture check' })) };
+});
 const sweReady = await sweReadiness.refresh(actor, sweProject.id);
 if (sweReady.project.state !== 'Operational' || sweReady.reports.length !== 5 || sweReady.reports.some(report => report.status !== 'Ready')) throw Error('all SWE specialists did not report readiness');
+readinessProbes.length = 0;
+const reusedReadiness = await sweReadiness.refresh(actor,sweProject.id);
+if (readinessProbes.length || reusedReadiness.reports.some((report,index) => String(report.checkedAt) !== String(sweReady.reports[index]?.checkedAt))) {
+  throw Error('unchanged green checks were run again or received a new timestamp');
+}
 if (process.env.LIVE_WORKFLOW_MODEL && process.env.LIVE_READINESS) {
   const { runLiveWorkflowTurn } = await import('/app/server/live-workflow-turn.ts');
   const { createNativeReadinessProbe } = await import('/app/server/src/product/native-readiness.ts');
@@ -1564,6 +1694,7 @@ if (process.env.LIVE_WORKFLOW_MODEL && process.env.LIVE_READINESS) {
       description: 'Verify access to the assigned project workspace and source.',
       parameters: { type: 'object', properties: {}, additionalProperties: false }, execute: checkWorkspace }] : [] });
   }, () => crypto.randomUUID(), input => verifyReadinessWorkspace(sweModule, input));
+  await database.unsafe("update bp_readiness set input_digest='live-fixture-recheck' where project_id=$1",[sweProject.id]);
   const liveReady = await readinessOperations(sweModule, probe).refresh(actor, sweProject.id);
   if (liveReady.project.state !== 'Operational' || liveReady.reports.length !== 5 || liveReady.reports.some(report => report.status !== 'Ready')) {
     throw Error(`Live specialist readiness did not complete: ${JSON.stringify(liveReady.reports.map(report => ({ role: report.roleKey, status: report.status, evidence: report.evidence })))}`);
@@ -1577,6 +1708,7 @@ if (process.env.LIVE_WORKFLOW_MODEL && process.env.LIVE_READINESS) {
   console.log(`Five live model-backed specialists reported readiness against the ${process.env.LIVE_REAL_READINESS === '1' ? 'real disposable VM' : 'simulated project workspace'}.`);
 }
 for (const role of sweModule.definition.business.roles) {
+  await database.unsafe('update bp_assignments set revision=revision+1 where project_id=$1 and role_key=$2',[sweProject.id,role.id]);
   blockedRole = role.id;
   const blocked = await sweReadiness.refresh(actor, sweProject.id);
   if (blocked.project.state !== 'Initializing' || !blocked.reports.some(report => report.roleKey === role.id && report.status === 'Blocked')) throw Error(`blocked SWE role did not hold initialization: ${role.id}`);
@@ -2279,6 +2411,17 @@ const qaAuth = createRequireUser({ handler: () => new Response(), api: { getSess
   return qaSessionValid ? { user: { id: actor.id, email: 'fixture@example.test' } } : null;
 } } }, { rolesForUser: async () => ['user'] });
 const qaRoutes = createProductRoutes(sweModule, qaAuth, {} as any);
+const pmReportPath = `/${sweProject.id}/report?${new URLSearchParams({ref:JSON.stringify(['work','qa-item','qa-run','pm-view','brief-record-revision'])})}`;
+const availablePmReport = await qaRoutes.request(pmReportPath);
+if (availablePmReport.status!==200 || (await availablePmReport.json() as any).payload?.scenarios?.length!==2) {
+  throw Error('the separate work report did not retain authorized artifact details');
+}
+const qaReceiptPath = `/${sweProject.id}/work-items/qa-item/runs/qa-run/qa-receipts/${qaReceipt}`;
+const openedReceipt = await qaRoutes.request(qaReceiptPath);
+if (openedReceipt.status !== 200 || !openedReceipt.headers.get('content-type')?.startsWith('text/plain') ||
+  !(await openedReceipt.text()).includes('fixture passes')) throw Error('an authorized QA receipt could not be opened as plain text');
+if ((await qaRoutes.request(qaReceiptPath.replace('/runs/qa-run/','/runs/qa-passing/'))).status !== 404 ||
+  (await qaRoutes.request(qaReceiptPath.replace(qaReceipt,'0'.repeat(64)))).status !== 404) throw Error('a receipt link accepted an unrelated reference');
 const qaVisible = await qaRoutes.request(`/${sweProject.id}/work-items/qa-item`);
 if (!(await qaVisible.json() as any).workItem.runs.some((run: any) => run.qaProgress.some((item: any) => item.scenarioId === 'scenario-one' && item.status === 'passed' && item.total === 2))) throw Error('authorized QA scenario progress was not visible');
 const wrongChatRun = await qaRoutes.request(`/${sweProject.id}/work-items/qa-item/runs/qa-passing/views/qa-view/events`);
@@ -2318,6 +2461,8 @@ const pmSnapshot = await readPmEvent();
 const pmBrief = pmSnapshot.snapshot?.records?.find((record: any) => record.type === 'change-brief');
 if (pmSnapshot.type !== 'STATE_SNAPSHOT' || pmBrief?.fields?.scope !== briefPayload.scope || pmBrief?.fields?.scenarios?.length !== 2 || pmSnapshot.snapshot.records.some((record: any) => record.type === 'candidate')) throw Error('PM role view did not project only configured, authorized fields');
 await database.unsafe("update bp_artifacts set allowed_user_ids=array[]::text[] where project_id=$1 and id='candidate-record'", [sweProject.id]);
+if ((await qaRoutes.request(pmReportPath)).status!==404) throw Error('the work report remained accessible with restricted dependencies');
+if ((await qaRoutes.request(qaReceiptPath)).status !== 404) throw Error('a QA receipt stayed available after the candidate was restricted');
 const restrictedPm = await readPmEvent();
 if (restrictedPm.type !== 'STATE_DELTA' || restrictedPm.delta[0]?.value?.records?.length !== 0) throw Error('PM view retained a record whose run inputs became restricted');
 const qaDelta = await readQaEvent();

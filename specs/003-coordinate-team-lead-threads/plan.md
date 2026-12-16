@@ -4,7 +4,13 @@
 
 ## Summary
 
-Keep the canonical Team Lead conversation and organize requests by root message. Scope the Lead's context, work status, and decisions to that root. Keep the existing workflow engine and dispatch independent runs using isolated drafts. Enforce coordination at the shared Git ref and deployment target, with explicit dependencies, durable waits, current-state validation, and recovery by operation ID.
+Keep the canonical Team Lead conversation and organize requests by root message. Scope the Lead's context, specialist exchanges, work status, and decisions to that root. Use the existing workflow engine for governed work that needs isolated drafts or formal approvals. Enforce coordination at the shared Git ref and deployment target, with explicit dependencies, durable waits, current-state validation, and recovery by operation ID.
+
+## Revised team communication
+
+Use the originating thread as the place where ordinary work advances. Give the Team Lead a thread-scoped way to address an assigned project bot and record the task as a visible message. Record the specialist's reply with its own author and timestamp, then use the reply as input to the Lead's next decision. The Lead can ask for clarification, choose a different specialist or method, or report the outcome. Give each specialist access to the tools and resources authorized for the request. QA can use an authorized browser to exercise an available test target when that is the appropriate way to verify a feature.
+
+Keep request isolation and route changes to shared Git and deployment targets through the coordinator's existing checks. For each new actionable message, start from the matching published workflow. The Lead can follow its steps as long as they fit, and revise the sequence or method when the thread supplies new information. Verify this revision with a manual browser scenario in which QA's observed result changes the Lead's next message.
 
 ## Technical Context
 

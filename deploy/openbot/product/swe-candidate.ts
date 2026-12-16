@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { ProductError, type ProductQuery } from './access.js';
 import type { ProductModule } from './module.js';
 import type { JsonValue } from './store.js';
@@ -27,7 +28,8 @@ export async function requireCandidateProvenance(tx: ProductQuery, request: Phas
 }
 
 /** Independently compare the candidate to the clean Git checkout in the isolated VM. */
-export async function verifyCandidateHead(module: ProductModule, tx: ProductQuery, request: PhaseRequest, phase: Context, candidate: Candidate) {
+export async function verifyCandidateHead(module: ProductModule, tx: ProductQuery, request: PhaseRequest, phase: Context, candidate: Candidate,
+  recovery = false) {
   await requireCandidateProvenance(tx, request, phase, candidate);
   const draft = await resolveWorkDraft(tx, request);
   const check = draft ? ['sh', '-c',
@@ -36,7 +38,8 @@ export async function verifyCandidateHead(module: ProductModule, tx: ProductQuer
   const result = await authorizedWorkspaceActionInTransaction(module, tx, {
     actor: { id: phase.actorId, role: 'user' }, projectId: request.projectId, assignmentId: phase.assignmentId,
     nativeBotId: phase.botId, actionId: phase.actionId, channelId: phase.channelId,
-    tool: 'workspace-edit', operationKey: `${request.operationKey}:verify-candidate`,
+    // Recovery must observe the current draft, even after an earlier check failed.
+    tool: 'workspace-edit', operationKey: `${request.operationKey}:verify-candidate${recovery ? `:${randomUUID()}` : ''}`,
     ...(draft ? { draft: draft.binding } : {}),
   }, check);
   if (result.status !== 'completed' || result.exitCode !== 0 || typeof result.stdout !== 'string' ||

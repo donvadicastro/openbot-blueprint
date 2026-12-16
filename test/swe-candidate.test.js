@@ -61,6 +61,15 @@ test('candidate must bind the brief and source and match a clean guest commit', 
     await verifyCandidateHead(module, tx, request, phase, candidate);
     assert.equal(runBody.draft, draft.binding);
     assert.equal(runBody.argv.at(-1), draft.baseCommit);
+    const originalCheck = runBody.operationKey;
+    verificationExit = 1;
+    await assert.rejects(verifyCandidateHead(module, tx, request, phase, candidate, true), error => error.code === 'candidate_unverified');
+    const failedRecoveryCheck = runBody.operationKey;
+    assert.notEqual(failedRecoveryCheck, originalCheck);
+    verificationExit = 0;
+    await verifyCandidateHead(module, tx, request, phase, candidate, true);
+    assert.notEqual(runBody.operationKey, failedRecoveryCheck);
+    assert.equal(runBody.draft, draft.binding);
   } finally {
     globalThis.fetch = oldFetch;
     if (oldUrl === undefined) delete process.env.WORKSPACE_PROVIDER_URL; else process.env.WORKSPACE_PROVIDER_URL = oldUrl;

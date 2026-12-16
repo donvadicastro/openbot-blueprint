@@ -106,7 +106,9 @@ async function readNotices(tx: ProductQuery, projectId: string, actorId: string,
         join bp_work_items work on (work.project_id,work.id)=(request.project_id,request.work_item_id)
         join channels origin on origin.id=work.native_channel_id and origin.deleted_at is null
         join channel_memberships member on member.channel_id=origin.id and member.user_id=$8
-        where (request.project_id,request.id)=(n.project_id,n.request_id))
+        where (request.project_id,request.id)=(n.project_id,n.request_id)
+          and not exists (select 1 from bp_team_lead_thread_work thread
+            where (thread.project_id,thread.work_item_id)=(work.project_id,work.id)))
       and floor(extract(epoch from n.published_at)*1000)::bigint<=$3::bigint
       and ($4::bigint is null or (floor(extract(epoch from n.published_at)*1000)::bigint,n.channel_id collate "C",('notice:'||n.notice_key) collate "C")
         < ($4::bigint,$5::text collate "C",$6::text collate "C"))
@@ -130,7 +132,9 @@ async function readStrategyNotices(tx: ProductQuery, projectId: string, actorId:
       and exists (select 1 from bp_work_items work
         join channels origin on origin.id=work.native_channel_id and origin.deleted_at is null
         join channel_memberships member on member.channel_id=origin.id and member.user_id=$8
-        where (work.project_id,work.id)=(n.project_id,n.work_item_id))
+        where (work.project_id,work.id)=(n.project_id,n.work_item_id)
+          and not exists (select 1 from bp_team_lead_thread_work thread
+            where (thread.project_id,thread.work_item_id)=(work.project_id,work.id)))
       and floor(extract(epoch from n.published_at)*1000)::bigint<=$3::bigint
       and ($4::bigint is null or (floor(extract(epoch from n.published_at)*1000)::bigint,n.channel_id collate "C",('strategy:'||n.work_item_id||':'||n.revision::text) collate "C")
         < ($4::bigint,$5::text collate "C",$6::text collate "C"))
