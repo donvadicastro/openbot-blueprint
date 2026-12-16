@@ -226,6 +226,291 @@
     "executionPolicy"
   ],
   "$defs": {
+    "businessMessageType": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/id"
+        },
+        "description": {
+          "$ref": "#/$defs/text"
+        },
+        "producers": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 60
+          },
+          "minItems": 1,
+          "uniqueItems": true
+        },
+        "consumers": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 60
+          },
+          "minItems": 1,
+          "uniqueItems": true
+        },
+        "gateCritical": {
+          "type": "boolean"
+        },
+        "summaryFields": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "minItems": 0,
+          "uniqueItems": true
+        },
+        "schema": {
+          "type": "object"
+        }
+      },
+      "required": [
+        "id",
+        "description",
+        "producers",
+        "consumers",
+        "gateCritical",
+        "summaryFields",
+        "schema"
+      ]
+    },
+    "reviewStage": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "type": "string",
+          "enum": [
+            "brief",
+            "design",
+            "implementation",
+            "verification",
+            "release"
+          ]
+        },
+        "reviewedRecord": {
+          "$ref": "#/$defs/id"
+        },
+        "sourcePhase": {
+          "$ref": "#/$defs/id"
+        },
+        "unlocks": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/id"
+          },
+          "minItems": 1,
+          "uniqueItems": true
+        },
+        "minimumRoles": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/id"
+          },
+          "minItems": 1,
+          "uniqueItems": true
+        },
+        "nextOwnerRole": {
+          "$ref": "#/$defs/id"
+        }
+      },
+      "required": [
+        "id",
+        "reviewedRecord",
+        "sourcePhase",
+        "unlocks",
+        "minimumRoles"
+      ]
+    },
+    "commandTemplate": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "argv": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          },
+          "minItems": 1,
+          "maxItems": 40
+        },
+        "parameters": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "id": {
+                "$ref": "#/$defs/id"
+              },
+              "pattern": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 200
+              }
+            },
+            "required": [
+              "id",
+              "pattern"
+            ]
+          },
+          "maxItems": 20
+        }
+      },
+      "required": [
+        "argv",
+        "parameters"
+      ]
+    },
+    "methodStep": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/id"
+        },
+        "tool": {
+          "$ref": "#/$defs/id"
+        },
+        "evidence": {
+          "$ref": "#/$defs/id"
+        },
+        "required": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "id",
+        "tool",
+        "evidence",
+        "required"
+      ]
+    },
+    "method": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "role": {
+          "$ref": "#/$defs/id"
+        },
+        "stage": {
+          "type": "string",
+          "enum": [
+            "brief",
+            "design",
+            "implementation",
+            "verification",
+            "release"
+          ]
+        },
+        "steps": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/methodStep"
+          },
+          "minItems": 1,
+          "maxItems": 20
+        }
+      },
+      "required": [
+        "role",
+        "stage",
+        "steps"
+      ]
+    },
+    "messageLimits": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "maxRecords": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 6
+        },
+        "maxPayloadBytes": {
+          "type": "integer",
+          "minimum": 1024,
+          "maximum": 49152
+        },
+        "leaseMinutes": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 240
+        },
+        "maxRetries": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 10
+        },
+        "maxPerDelivery": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 50
+        },
+        "maxBotEntriesPerRound": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 500
+        }
+      },
+      "required": [
+        "maxRecords",
+        "maxPayloadBytes",
+        "leaseMinutes",
+        "maxRetries"
+      ]
+    },
+    "memoryLimits": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "maxChars": {
+          "type": "integer",
+          "minimum": 50,
+          "maximum": 2000
+        },
+        "maxEntries": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 200
+        }
+      },
+      "required": [
+        "maxChars",
+        "maxEntries"
+      ]
+    },
+    "reportingLine": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "role": {
+          "$ref": "#/$defs/id"
+        },
+        "directReports": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/id"
+          },
+          "minItems": 1,
+          "uniqueItems": true
+        }
+      },
+      "required": [
+        "role",
+        "directReports"
+      ]
+    },
     "id": {
       "type": "string",
       "pattern": "^[a-z][a-z0-9-]*$"
@@ -410,7 +695,8 @@
           "enum": [
             "mcp",
             "native",
-            "http"
+            "http",
+            "method"
           ]
         },
         "endpointEnv": {
@@ -459,6 +745,9 @@
         "setup": {
           "type": "string",
           "minLength": 1
+        },
+        "commandTemplate": {
+          "$ref": "#/$defs/commandTemplate"
         }
       },
       "required": [
@@ -1525,6 +1814,50 @@
           },
           "minItems": 1,
           "uniqueItems": true
+        }    ,
+        "messageTypes": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/businessMessageType"
+          },
+          "minItems": 0,
+          "uniqueItems": true
+        },
+        "reviewStages": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/reviewStage"
+          },
+          "minItems": 1,
+          "maxItems": 5
+        },
+        "methods": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/method"
+          },
+          "minItems": 0
+        },
+        "areaTags": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/id"
+          },
+          "minItems": 1,
+          "uniqueItems": true
+        },
+        "messageLimits": {
+          "$ref": "#/$defs/messageLimits"
+        },
+        "memoryLimits": {
+          "$ref": "#/$defs/memoryLimits"
+        },
+        "reportingLines": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/reportingLine"
+          },
+          "minItems": 0
         }
       },
       "required": [

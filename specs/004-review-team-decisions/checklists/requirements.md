@@ -36,4 +36,8 @@
 - Intake, decision review, and handoff are covered by Story 1 and its edge cases (FR-001, FR-002, FR-006, FR-007).
 - Specialist challenge, iterative QA review, and revised scope are covered by Story 2 (FR-003 through FR-005, FR-008).
 - Story 3 verifies the team exchange and implementation boundary in the harness (FR-007 through FR-009). The measurable outcomes cover premature starts, mapped QA coverage, successful progression, thread usability, and evidence in harness verdicts.
+- Stage review, scoring, participants, and user decisions are covered by Story 4 (FR-016 through FR-019, SC-008).
+- Thread-only communication, structured messages, assignments, retries, and failures are covered by Story 5 (FR-020 through FR-024, SC-009 through SC-011).
+- Methods, area-tagged briefs, dependencies, and architecture patterns are covered by Story 6 (FR-025 through FR-028, SC-012).
+- Bot memory, removal, conflicts, limits, loading, and migration are covered by Story 7 (FR-029 through FR-033, SC-013 through SC-015).
 - Readiness is based on review of the specification. The scenario and outcome checks are acceptance targets for implementation.

@@ -67,7 +67,9 @@ export function selectWorkflow(blueprint: Blueprint, schema: unknown, interpreta
   }
   // Blueprint versions published before interests were declared are validated with an explicit empty set.
   const roles = blueprint.business.roles.map(role => role.interests ? role : { ...role, interests: { version: 1, items: [] } });
-  const candidate = { ...blueprint, business: { ...blueprint.business, roles, workflows: [proposal.workflow] } };
+  // Review stages and methods were validated when the blueprint was published and name phases outside this one workflow
+  const { reviewStages: _stages, methods: _methods, ...business } = blueprint.business;
+  const candidate = { ...blueprint, business: { ...business, roles, workflows: [proposal.workflow] } };
   const failures = validateContract(candidate, schema as Parameters<typeof validateContract>[1]);
   if (failures.length) throw new ProductError(422, "invalid_workflow", failures.join("; "));
   const plan = { workflow: proposal.workflow, rationale: proposal.rationale.trim(), guidance: proposal.guidance.map(item => item.trim()) };

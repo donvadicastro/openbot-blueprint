@@ -1,6 +1,7 @@
 import { extname } from 'node:path';
 import { validateSchema, type Schema } from './schema.js';
 import { validateBusiness } from './business.js';
+import { validateReview } from './review-contract.js';
 import type { Blueprint } from './types.js';
 
 /** Shared publication checks. File access stays at the package boundary. */
@@ -103,5 +104,6 @@ export function validateContract(blueprint: unknown, schema: Schema): string[] {
   }
   b.workflow.forEach(step => visit(step.id));
   errors.push(...validateBusiness(b));
+  errors.push(...validateReview(b));
   return errors;
 }

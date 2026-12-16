@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { ProductError, requireOperational, requirePermission, requireProject, type ProductActor, type ProductQuery } from './access.js';
 import { contentDigest, type JsonValue, type ProductDatabase } from './store.js';
+import { readEntryConfig, mirrorUserMessage, readThreadEntries } from './thread-entries.js';
 import { projectThreadData, readSpecialistModels, readThreadRevisions, threadModelsFor, validateThreadData, type ThreadData } from './thread-specialist-data.js';
 
 type ThreadMessageInput = { messageId: string; text: string; threadId?: string };
@@ -11,8 +12,8 @@ const validId = (id: unknown): id is string => typeof id === 'string' && /^[A-Za
 
 async function requireChannel(tx: ProductQuery, actor: ProductActor, projectId: string, channelId: string) {
   const project = await requireProject(tx, actor, projectId);
-  const [channel] = await tx.unsafe<{ channelId: string; botId: string }>(`
-    select pc.native_channel_id as "channelId",a.native_bot_id as "botId" from bp_project_chats pc
+  const [channel] = await tx.unsafe<{ channelId: string; botId: string; leadAssignmentId: string }>(`
+    select pc.native_channel_id as "channelId",a.native_bot_id as "botId",pc.team_lead_assignment_id as "leadAssignmentId" from bp_project_chats pc
     join bp_assignments a on (a.project_id,a.id)=(pc.project_id,pc.team_lead_assignment_id)
     join channel_agents ca on ca.channel_id=pc.native_channel_id and ca.agent_id=a.native_bot_id
     join channel_memberships cm on cm.channel_id=pc.native_channel_id and cm.user_id=$3
@@ -28,7 +29,7 @@ export async function acceptTeamLeadMessage(tx: ProductQuery, actor: ProductActo
       typeof input.text !== 'string' || !input.text.trim() || input.text.length > 20000 || input.text.includes('\0')) {
     throw new ProductError(422, 'invalid_thread_message', 'Enter a message for the Team Lead.');
   }
-  const { project, botId } = await requireChannel(tx, actor, projectId, channelId);
+  const { project, botId, leadAssignmentId } = await requireChannel(tx, actor, projectId, channelId);
   if (project.state === 'Archived') throw new ProductError(409, 'project_archived', 'This project is archived.');
   const text = input.text.trim(), digest = contentDigest([actor.id, channelId, input.threadId ?? null, text]);
   await tx.unsafe('select pg_advisory_xact_lock(hashtextextended($1,0))', [`lead-message:${channelId}:${input.messageId}`]);
@@ -57,6 +58,9 @@ export async function acceptTeamLeadMessage(tx: ProductQuery, actor: ProductActo
   await tx.unsafe(`insert into bp_team_lead_turns(project_id,channel_id,thread_id,message_id,run_id,bot_id,turn_cutoff)
     values($1,$2,$3,$4,$5,$6,clock_timestamp())`, [projectId, channelId, threadId, input.messageId, runId, botId]);
   await tx.unsafe('insert into bp_team_lead_turn_intents(project_id,run_id) values($1,$2)', [projectId, runId]);
+  // Mirror the message into the entry log in the same transaction. The turn queue still runs the Lead's turn until deliveries replace it.
+  const entries = await readEntryConfig(tx, projectId);
+  if (entries) await mirrorUserMessage(tx, entries, { projectId, threadId, userId: actor.id, leadAssignmentId, messageId: input.messageId, text });
   return { threadId, messageId: input.messageId };
 }
 
@@ -489,7 +493,8 @@ export async function readTeamLeadThread(tx: ProductQuery, actor: ProductActor, 
   const references = await authorizedThreadDecisions(tx, actor, projectId, threadId);
   const specialistMessages = await readSpecialistMessages(tx,actor,projectId,threadId,100);
   const workflowMessages = head.workItemId ? await readThreadWorkflowMessages(tx,actor,projectId,threadId,100) : [];
-  return { ...head, archived: project.state === 'Archived', messages, specialistMessages: [...specialistMessages,...workflowMessages], references };
+  const entries = await readThreadEntries(tx, projectId, threadId);
+  return { ...head, archived: project.state === 'Archived', messages, specialistMessages: [...specialistMessages,...workflowMessages], references, entries };
 }
 
 export type TeamLeadTurnHandler = (turn: ThreadTurn) => Promise<string>;

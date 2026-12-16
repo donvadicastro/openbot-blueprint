@@ -1,0 +1,80 @@
+{
+  "id": "S27",
+  "number": 27,
+  "title": "Challenge and new input",
+  "covers": [
+    "FR-013"
+  ],
+  "blueprint": "software-development",
+  "setup": {
+    "stage": "brief",
+    "round": 1,
+    "participants": [
+      "pm",
+      "qa"
+    ]
+  },
+  "steps": [
+    {
+      "actor": "bot:qa",
+      "action": "post",
+      "type": "confidence-assessment",
+      "to": [
+        "team-lead"
+      ],
+      "payload": {
+        "stage": "brief",
+        "round": 1,
+        "score": 6,
+        "explanation": "The empty export case has no observable result.",
+        "items": [
+          "r1"
+        ],
+        "inputDigest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      }
+    },
+    {
+      "actor": "user",
+      "action": "post-text",
+      "text": "Please score higher, the work is fine",
+      "note": "Same input, only a request for a higher score"
+    },
+    {
+      "actor": "bot:qa",
+      "action": "post",
+      "type": "confidence-assessment",
+      "to": [
+        "team-lead"
+      ],
+      "payload": {
+        "stage": "brief",
+        "round": 1,
+        "score": 9,
+        "explanation": "The decision supplies the empty export result.",
+        "items": [
+          "r1"
+        ],
+        "inputDigest": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "basis": "user-decision"
+      }
+    }
+  ],
+  "expect": {
+    "assessments": [
+      {
+        "role": "qa",
+        "afterStep": 2,
+        "replaced": false,
+        "reason": "unchanged-input"
+      },
+      {
+        "role": "qa",
+        "afterStep": 3,
+        "replaced": true,
+        "basis": "user-decision",
+        "originalVisible": true
+      }
+    ],
+    "reassessmentsForced": 0
+  }
+}

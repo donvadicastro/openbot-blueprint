@@ -11,7 +11,7 @@ const tsc = (root, out, files) => execFileSync(resolve('node_modules/.bin/tsc'),
   '--moduleResolution', 'NodeNext', '--rootDir', root, '--outDir', out, ...files.map(file => resolve(root, file))], { stdio: 'pipe' });
 tsc('deploy/openbot/product', directory, ['monitored-changes.ts', 'monitor-sources.ts', 'chat-events.ts', 'dispatch-scheduler.ts', 'native-workflow-tool.ts', 'workflow-routing.ts', 'delegation-guard.ts']);
 // The server image installs the shared contract under product/contract.
-tsc('src', join(directory, 'contract'), ['blueprint-contract.ts', 'business.ts', 'schema.ts', 'types.ts', 'readiness.ts']);
+tsc('src', join(directory, 'contract'), ['blueprint-contract.ts', 'review-contract.ts', 'business.ts', 'schema.ts', 'types.ts', 'readiness.ts']);
 await writeFile(join(directory, 'package.json'), '{"type":"module"}');
 await mkdir(join(directory, 'contract'), { recursive: true });
 const load = name => import(pathToFileURL(join(directory, name)).href);

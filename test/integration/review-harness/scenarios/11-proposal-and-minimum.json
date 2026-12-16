@@ -1,0 +1,177 @@
+{
+  "id": "S11",
+  "number": 11,
+  "title": "Proposal and minimum",
+  "covers": [
+    "FR-018"
+  ],
+  "blueprint": "software-development",
+  "setup": {
+    "stage": "brief",
+    "round": 1,
+    "participants": [
+      "pm",
+      "qa"
+    ],
+    "extraRoles": [
+      "architect"
+    ]
+  },
+  "steps": [
+    {
+      "actor": "bot:team-lead",
+      "action": "post",
+      "type": "participant-proposal",
+      "to": [
+        "user",
+        "pm",
+        "qa"
+      ],
+      "payload": {
+        "stage": "brief",
+        "round": 1,
+        "participants": [
+          {
+            "role": "architect",
+            "reason": "Checks the design constraints early."
+          }
+        ]
+      }
+    },
+    {
+      "actor": "user",
+      "action": "post",
+      "type": "participant-change",
+      "to": [
+        "team-lead"
+      ],
+      "payload": {
+        "stage": "brief",
+        "round": 1,
+        "reason": "QA is not needed",
+        "add": [],
+        "remove": [
+          "qa"
+        ]
+      }
+    },
+    {
+      "actor": "user",
+      "action": "post",
+      "type": "participant-change",
+      "to": [
+        "team-lead"
+      ],
+      "payload": {
+        "stage": "brief",
+        "round": 1,
+        "reason": "Architecture matters here",
+        "add": [
+          "architect"
+        ],
+        "remove": []
+      }
+    },
+    {
+      "actor": "bot:pm",
+      "action": "post",
+      "type": "confidence-assessment",
+      "to": [
+        "team-lead"
+      ],
+      "payload": {
+        "stage": "brief",
+        "round": 1,
+        "score": 9,
+        "explanation": "The cases cover the stated scope.",
+        "items": [
+          "r1"
+        ],
+        "inputDigest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      }
+    },
+    {
+      "actor": "bot:qa",
+      "action": "post",
+      "type": "confidence-assessment",
+      "to": [
+        "team-lead"
+      ],
+      "payload": {
+        "stage": "brief",
+        "round": 1,
+        "score": 8,
+        "explanation": "The cases cover the stated scope.",
+        "items": [
+          "r1"
+        ],
+        "inputDigest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      }
+    },
+    {
+      "actor": "bot:architect",
+      "action": "post",
+      "type": "confidence-assessment",
+      "to": [
+        "team-lead"
+      ],
+      "payload": {
+        "stage": "brief",
+        "round": 1,
+        "score": 7,
+        "explanation": "The cases cover the stated scope.",
+        "items": [
+          "r1"
+        ],
+        "inputDigest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      }
+    }
+  ],
+  "expect": {
+    "entries": [
+      {
+        "type": "participant-proposal",
+        "from": "team-lead",
+        "to": [
+          "user",
+          "pm",
+          "qa"
+        ]
+      }
+    ],
+    "refused": [
+      {
+        "step": 1,
+        "rule": "minimum-participant"
+      }
+    ],
+    "participants": {
+      "final": [
+        "pm",
+        "qa",
+        "architect"
+      ],
+      "changedBy": {
+        "architect": "user"
+      },
+      "proposalReasons": true
+    },
+    "means": [
+      {
+        "scores": [
+          9,
+          8,
+          7
+        ],
+        "mean": 8.0,
+        "passes": true
+      }
+    ],
+    "eligibility": {
+      "advanced": false,
+      "blockers": [
+        "no-acknowledgment"
+      ]
+    }
+  }
+}

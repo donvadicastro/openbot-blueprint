@@ -47,7 +47,7 @@ export interface Connection {
 export interface Tool {
   id: string;
   description: string;
-  transport: 'mcp' | 'native' | 'http';
+  transport: 'mcp' | 'native' | 'http' | 'method';
   endpointEnv?: string;
   credentialEnv?: string;
   /** Exact OpenBot MCP references granted to the bot, in server-id/tool-name form. */
@@ -57,7 +57,71 @@ export interface Tool {
   capabilities: string[];
   access: 'read' | 'write' | 'execute';
   setup: string;
+  /** Method tools only: the fixed command the workspace provider runs. A bot supplies parameter values, never the command line. */
+  commandTemplate?: CommandTemplate;
 }
+
+export interface CommandTemplate {
+  /** The first element is the fixed executable. Later elements are literals or `{parameter}` placeholders. */
+  argv: string[];
+  parameters: { id: string; pattern: string }[];
+}
+
+export const REVIEW_STAGE_IDS = ['brief', 'design', 'implementation', 'verification', 'release'] as const;
+export type ReviewStageId = typeof REVIEW_STAGE_IDS[number];
+
+/** Limits applied when a blueprint declares review stages but omits a limit block or a field. */
+export const DEFAULT_MESSAGE_LIMITS = { maxRecords: 6, maxPayloadBytes: 49152, leaseMinutes: 40, maxRetries: 3, maxPerDelivery: 8, maxBotEntriesPerRound: 40 } as const;
+export const DEFAULT_MEMORY_LIMITS = { maxChars: 500, maxEntries: 50 } as const;
+
+export interface ReviewStage {
+  id: ReviewStageId;
+  /** Artifact type of the record the stage reviews. */
+  reviewedRecord: string;
+  sourcePhase: string;
+  unlocks: string[];
+  /** Business roles that always take part. TEAM_LEAD proposes more on top of these. */
+  minimumRoles: string[];
+  /** Single role that owns the next assignment, when one exists. Otherwise TEAM_LEAD decides. */
+  nextOwnerRole?: string;
+}
+
+export interface MethodStep {
+  id: string;
+  tool: string;
+  /** Evidence kind the workspace provider must record for the step. */
+  evidence: string;
+  required: boolean;
+}
+
+export interface Method {
+  role: string;
+  stage: ReviewStageId;
+  steps: MethodStep[];
+}
+
+export interface MessageType {
+  id: string;
+  description: string;
+  /** Business roles, or `user`, `system`, `any-role`, `previous-owner`. */
+  producers: string[];
+  /** Business roles, or `user`, `participants`, `owner`, `reporter`, `affected-roles`, `previous-owner`, `assignee`, `unanswered-recipient`, `entry-holder`, `sender`. */
+  consumers: string[];
+  /** A gate-critical type must carry the canonical summary line rendered from its declared fields. */
+  gateCritical: boolean;
+  summaryFields: string[];
+  schema: Record<string, unknown>;
+}
+
+export interface MessageLimits {
+  maxRecords: number; maxPayloadBytes: number; leaseMinutes: number; maxRetries: number;
+  /** Entries one bot may send while answering one delivery. Default 8. */
+  maxPerDelivery?: number;
+  /** Entries bots may send to each other in one stage round. Default 40. */
+  maxBotEntriesPerRound?: number;
+}
+export interface MemoryLimits { maxChars: number; maxEntries: number }
+export interface ReportingLine { role: string; directReports: string[] }
 
 export interface Resource {
   id: string;
@@ -280,6 +344,14 @@ export interface BusinessContract {
   actions: BusinessAction[];
   workflows: BusinessWorkflow[];
   views: BusinessView[];
+  /** Optional review configuration, declared with the roles, phases and records it refers to. Without it a blueprint keeps the earlier workflow behavior. */
+  messageTypes?: MessageType[];
+  reviewStages?: ReviewStage[];
+  methods?: Method[];
+  areaTags?: string[];
+  messageLimits?: MessageLimits;
+  memoryLimits?: MemoryLimits;
+  reportingLines?: ReportingLine[];
 }
 
 export type BusinessDefinition = BusinessContract;

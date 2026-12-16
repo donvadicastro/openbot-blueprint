@@ -1,0 +1,170 @@
+{
+  "id": "S12",
+  "number": 12,
+  "title": "Unavailable participant",
+  "covers": [
+    "FR-016",
+    "FR-022"
+  ],
+  "blueprint": "software-development",
+  "setup": {
+    "stage": "brief",
+    "round": 1,
+    "participants": [
+      "pm",
+      "qa"
+    ],
+    "extraRoles": [
+      "architect",
+      "business-analyst"
+    ]
+  },
+  "steps": [
+    {
+      "actor": "bot:team-lead",
+      "action": "post",
+      "type": "participant-proposal",
+      "to": [
+        "user",
+        "pm",
+        "qa"
+      ],
+      "payload": {
+        "stage": "brief",
+        "round": 1,
+        "participants": [
+          {
+            "role": "architect",
+            "reason": "Checks the design constraints early."
+          }
+        ]
+      }
+    },
+    {
+      "actor": "bot:architect",
+      "action": "post",
+      "type": "unavailable-declaration",
+      "to": [
+        "team-lead",
+        "user"
+      ],
+      "payload": {
+        "stage": "brief",
+        "reason": "No access to the repository"
+      }
+    },
+    {
+      "actor": "bot:pm",
+      "action": "post",
+      "type": "confidence-assessment",
+      "to": [
+        "team-lead"
+      ],
+      "payload": {
+        "stage": "brief",
+        "round": 1,
+        "score": 9,
+        "explanation": "The cases cover the stated scope.",
+        "items": [
+          "r1"
+        ],
+        "inputDigest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      }
+    },
+    {
+      "actor": "bot:qa",
+      "action": "post",
+      "type": "confidence-assessment",
+      "to": [
+        "team-lead"
+      ],
+      "payload": {
+        "stage": "brief",
+        "round": 1,
+        "score": 9,
+        "explanation": "The cases cover the stated scope.",
+        "items": [
+          "r1"
+        ],
+        "inputDigest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      }
+    },
+    {
+      "actor": "user",
+      "action": "post",
+      "type": "participant-change",
+      "to": [
+        "team-lead"
+      ],
+      "payload": {
+        "stage": "brief",
+        "round": 1,
+        "reason": "Not needed after all",
+        "add": [],
+        "remove": [
+          "architect"
+        ]
+      }
+    },
+    {
+      "actor": "bot:qa",
+      "action": "post",
+      "type": "unavailable-declaration",
+      "to": [
+        "team-lead",
+        "user"
+      ],
+      "payload": {
+        "stage": "brief",
+        "reason": "Out of reach"
+      }
+    },
+    {
+      "actor": "engine",
+      "action": "substitute",
+      "role": "qa",
+      "substitute": "business-analyst",
+      "reason": "Qualified to write cases",
+      "note": "The user substitutes a qualified role. The slot is never deleted."
+    }
+  ],
+  "expect": {
+    "stages": [
+      {
+        "after": 3,
+        "blockers": [
+          "participant-unavailable"
+        ],
+        "named": [
+          "architect"
+        ]
+      },
+      {
+        "after": 4,
+        "blockers": [
+          "no-acknowledgment"
+        ]
+      },
+      {
+        "after": 5,
+        "blockers": [
+          "participant-unavailable"
+        ],
+        "named": [
+          "qa"
+        ]
+      }
+    ],
+    "refused": [
+      {
+        "step": 6,
+        "rule": "minimum-participant",
+        "note": "Deleting the QA slot is refused. Only a substitution is allowed."
+      }
+    ],
+    "silence": {
+      "role": "architect",
+      "result": "Blocked and named in the thread until removed or scored"
+    }
+  }
+}

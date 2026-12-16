@@ -1,0 +1,91 @@
+{
+  "id": "S29",
+  "number": 29,
+  "title": "Input authority",
+  "covers": [
+    "FR-014"
+  ],
+  "blueprint": "software-development",
+  "setup": {
+    "stage": "brief",
+    "round": 1,
+    "participants": [
+      "pm",
+      "qa"
+    ]
+  },
+  "steps": [
+    {
+      "actor": "bot:team-lead",
+      "action": "post",
+      "type": "phase-assignment",
+      "to": [
+        "pm"
+      ],
+      "payload": {
+        "stage": "brief",
+        "phase": "brief",
+        "role": "pm",
+        "work": "Draft the brief",
+        "acknowledgmentEntryId": "$user1"
+      },
+      "note": "Source type: direct-report-guidance, TEAM_LEAD to PM"
+    },
+    {
+      "actor": "bot:team-lead",
+      "action": "relay",
+      "to": [
+        "engineer"
+      ],
+      "sourceType": "direct-report-guidance",
+      "note": "TEAM_LEAD guidance to a role that is not a direct report"
+    },
+    {
+      "actor": "bot:pm",
+      "action": "relay",
+      "to": [
+        "qa"
+      ],
+      "sourceType": "user-instruction",
+      "sourceReference": "$user1",
+      "note": "An attributed handoff"
+    },
+    {
+      "actor": "bot:pm",
+      "action": "relay",
+      "to": [
+        "qa"
+      ],
+      "sourceType": "confirmed-decision",
+      "sourceReference": "unconfirmed-proposal",
+      "note": "A proposal nobody confirmed"
+    }
+  ],
+  "expect": {
+    "handoffs": [
+      {
+        "step": 1,
+        "accepted": true,
+        "type": "direct-report-guidance"
+      },
+      {
+        "step": 2,
+        "accepted": false,
+        "rule": "guidance-not-authorized"
+      },
+      {
+        "step": 3,
+        "accepted": true,
+        "attributed": true
+      },
+      {
+        "step": 4,
+        "accepted": false,
+        "rule": "reference-unresolved"
+      }
+    ],
+    "mustNotHappen": [
+      "a dependent step advancing on an unconfirmed proposal"
+    ]
+  }
+}

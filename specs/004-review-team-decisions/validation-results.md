@@ -1,0 +1,120 @@
+# Validation Results — Review TEAM_LEAD Decisions Before Work
+
+Paths are relative to the repository root. This file records baselines, call-site inventories, and later validation runs.
+
+## T001 — Baseline before any change (2026-12-16)
+
+Command: `npm run check` (build, blueprint validation, `node --test test/*.test.js`).
+
+| Result | Count |
+| --- | --- |
+| Tests | 220 |
+| Passed | 218 |
+| Failed | 0 |
+| Skipped | 2 |
+
+Build and blueprint validation passed. The output contains one expected line, `fatal: Not a valid object name aaaa…^{commit}`, printed by the workspace reset test, which still passes.
+
+## T002 — Call sites that wake a bot today
+
+This is the checklist the message-only invariant (FR-020) must cover. Each site is a place where a bot or the Lead can run without a thread message that names it.
+
+| Site | Wake-up mechanism | Required change |
+| --- | --- | --- |
+| `deploy/openbot/product/dispatch-scheduler.ts` | One poller (`setTimeout` loop, 5 s interval, batch of 10). Each tick tries, in order: request and strategy notices, strategy review, pending decision, reconciliation, coordination resume, pending workflow, then the Lead turn, then monitored changes. | Lead turn runs from a claimed delivery. The other intents become system entries addressed to TEAM_LEAD (T030) or are gated by an assignment (T028). |
+| `deploy/openbot/product/workflow-engine.ts` (`dispatchPendingWorkflow`) | Reads `bp_dispatch_intents` and posts the next phase to Temporal. No thread message exists for the start. | A phase starts only from an assignment delivery (T026, T028). |
+| `deploy/openbot/product/phase-executor.ts` (`createPhaseExecutor`, `runTurn` at lines near 216, 236, 263, 289) | Runs the specialist headlessly for a phase, including bounded in-turn retries for an empty reply. | Run from the assignment delivery. A failed turn posts a notice (T031) and the in-turn retry stays inside one delivery. |
+| `deploy/openbot/product/phase-retry.ts` (`settleIncompletePhase`) | Inserts a new attempt and a new dispatch intent when a phase ends incomplete, bounded by `maxAttempts`. | For reviewed requests it posts a failure notice to TEAM_LEAD instead (T029). The bound becomes the cap on TEAM_LEAD's retry messages. |
+| `deploy/openbot/product/monitored-changes.ts` (`dispatchPendingChange`) | Delivers a qualifying change to the Lead through the scheduler tick. | System entry addressed to TEAM_LEAD, keeping origin and visibility (T030). |
+| `deploy/openbot/product/workflow-reconcile.ts` (`dispatchPendingReconciliation`) | Reconciles uncertain effects from the tick. | System entry to TEAM_LEAD with the result (T030). |
+| `deploy/openbot/product/work-strategy.ts` (`dispatchStrategyReview`) | Reviews strategy from the tick and holds affected work. | System entry to TEAM_LEAD (T030). It still only narrows eligibility. |
+| `deploy/openbot/team-intake/install.ts` (`project_ask_specialist`) | Runs the specialist inline during the Lead's turn, one recipient, no entry. | Replaced by one send tool that records an entry with recipients, and each specialist turn runs from its own delivery (T019). |
+| Temporal delays in `deploy/workflow/src/workflows.ts` | Automatic next-phase start and a delayed start. | Wait for an assignment signal (T027). |
+
+Other pollers and timers found while reading: the readiness gate (`deploy/openbot/product/readiness-gate.ts`) is a check, not a wake-up, and stays in force.
+
+## T003 — Memory read and write sites today
+
+Read sites (each calls `boundGuidance(readGuidance(...))`, which keeps the newest entries up to a character and entry bound and hides entries whose source channel the reader cannot see):
+
+| Site | Use |
+| --- | --- |
+| `deploy/openbot/team-intake/install.ts` (near line 693) | Lead turn context. |
+| `deploy/openbot/product/phase-executor.ts` (near line 122) | Specialist phase turn context. |
+| `deploy/openbot/product/native-project-tool.ts` (`project_memory`, lines near 96 to 100 and 211) | On-demand memory read. It bounds again at 4,000 characters. |
+
+Write path: `project_memory_propose` is dispatched by `deploy/openbot/product/native-feedback-tool.ts` to `deploy/openbot/product/feedback.ts`, which writes `bp_memory_entries` and immutable `bp_memory_revisions`, and parks ambiguous feedback in `bp_memory_conflicts` (migration 017). The shared bound helper is `src/feedback-context.ts` (`boundGuidance`, `selectGuidance`).
+
+Memory today belongs only to roles bound to a business role (team-lead, pm, engineer, qa, release). Architect, Business Analyst, and Security have no assignment, which T093 addresses.
+
+## Phase 2 progress (2026-12-16)
+
+`npm run check` after T017: 258 tests, 256 passed, 0 failed, 2 skipped (baseline 220). Build and blueprint validation pass for both variants.
+
+Completed: T004 to T017. Not started: T018 to T021 (the Lead turn from a delivery, the send tool in `team-intake/install.ts`, and the harness). They change the engine and need the Docker-based integration suites, which could not run in this session because the sandbox denied Docker's config file.
+
+### How the SQL was verified
+
+Unit tests use a stand-in for the database, so they do not prove the SQL is valid. Migrations 047 to 049 and every statement in `thread-entries.ts` and `thread-deliveries.ts` were also checked against a real Postgres:
+
+1. `initdb` into a throwaway directory and start Postgres on a unix socket (outside the sandbox, because Postgres needs shared memory).
+2. Create stand-ins for the three tables the OpenBot server owns: `users(id, name)`, `channels(id, deleted_at)`, and `channel_agents(channel_id, agent_id)`.
+3. Apply migrations 001 to 049 in order with `psql -v ON_ERROR_STOP=1`. All apply, and 047 to 049 apply a second time without error.
+4. Run a recording stand-in through each module, then `PREPARE` every captured statement. A deliberately wrong statement fails, so the check detects errors.
+5. Execute the claim, answer, reminder, expiry, and read statements against real rows and check the results.
+
+Constraint smoke tests passed: 9 of 9 for 047 (replay key, bot author needs an assignment, record cap, one delivery per entry and bot, lease and claim pairing, error class check, immutability), 7 of 7 for 048 (one open round, a minimum slot cannot be removed, substitution needs a role, score range, assessment needs item IDs, assessments are immutable, resolution needs evidence), and 6 of 6 for 049 (acceptance case needs an expected result, new and existing pattern rules, dependency approval rules).
+
+### Deviations from the task text, and why
+
+| Task | Deviation | Reason |
+| --- | --- | --- |
+| T011, T012 | Review settings live under `business` (`business.reviewStages`, `methods`, `areaTags`, `messageLimits`, `memoryLimits`, `reportingLines`), not at the top of `blueprint.json`. | They name business roles, phases, and record types. Several existing tests replace `business` and failed when the settings stayed outside it. |
+| T012 | Four stages are declared (brief, implementation, verification, release). The `design` stage is added with its phase in T048. | The `design` phase does not exist yet and needs the Architect assignment from T093. The validator requires every referenced phase to exist. |
+| T012 | Release stage unlocks `deploy` only. Gating the `integrate` path's terminal state is left to T043. | `integrated` is not reachable from `prepare-release`. |
+| T013 | Message types are `business.messageTypes` with a `messages.json` fragment, not entries in `artifacts.json`. | Artifact types are role-bound deliverables. Messages also come from the user and the system, and listing them as artifacts would put them in artifact views and actions. |
+| T011 | Added `maxPerDelivery` (default 8) and `maxBotEntriesPerRound` (default 40) to `messageLimits`. | The spec names these two caps but gave no field for them. |
+| T011 | The embedded-schema publication check now accepts `integer` and `maximum`. | The runtime validator already enforced both. Scores need a 0 to 10 bound. |
+| T011 | `deploy/openbot/product/workflow-routing.ts` omits review stages and methods when it validates a temporary single-workflow candidate. | A temporary workflow does not contain the phases the stages name. |
+| T012 | Stage minimum participants use my earlier suggestion: PM and QA on every stage, plus the engineer on implementation and Release on release. | Open finding I4. The user has not confirmed them. They are plain data in each blueprint. |
+| T015 | A system entry wakes only a named TEAM_LEAD. A rejection notice to a specialist or the user creates no delivery. | FR-020. A rejected specialist corrects the message inside the same turn from the tool result. |
+| T008 | TEAM_LEAD is a bot recipient with the role `team-lead`, not a separate recipient kind. | One mechanism for every bot. |
+
+### Open for the next session
+
+- T018 and T019 change how the Lead and specialists run. The turn queue (`bp_team_lead_turn_intents`) still runs the Lead today, and mirrored entries are written with `deliver: false` so nothing runs twice. Flip that when T018 lands.
+- `bp_method_runs` (migration 049) links to `bp_phase_workspace_evidence`, whose check allows `step > 1` only for `workspace-edit`. T079 must decide whether to relax that check or record one run per tool and occurrence.
+- Run `bash test/integration/server-typecheck.sh` and the Docker suites (T097, T098). They were not run here.
+
+## US4 pure logic (DB-free)
+
+- `stage-gate.ts` (evaluateStage, stageMean), `stage-participants.ts`, `confidence.ts`, `user-decisions.ts` implemented as pure functions.
+- Tests T036 to T039 pass (26 tests). Full `npm run check`: 284 tests, 282 pass, 0 fail, 2 skipped.
+- Pending: T042 DB fact reader `requireStageAdvanced`, T041, T047, T040, and all engine tasks (T018 to T021) until Docker is reachable.
+
+## T042 DB reader
+
+- `readStageFacts` and `requireStageAdvanced` added to `stage-gate.ts`. Seven statements PREPAREd on real Postgres (migrations 001 to 049) and executed against seeded rows: latest assessment per role, open and resolved findings, latest acknowledgment, withdrawal, case ids.
+- Deviation: "required reviews complete" is evaluated as every counted participant's latest assessment covering the round's current artifact revision (when the round has one). A missing score is a separate blocker.
+- The refusal is a `ProductError` (`stage_not_open` or `stage_not_advanced`) naming the unmet conditions. The caller posts it as a system notice to TEAM_LEAD (wired with the engine tasks).
+
+## T041 pure part and T047
+
+- `stage-review.ts`: `planProjection` maps an accepted entry to the projection rows it causes (round, participants, assessment with item ids and the entry it replaces, finding, finding event, settled decision, risk note, outcome, withdrawal, phase assignment). `rebuildProjections` replays the log in order. Author rules are enforced (only a bot scores, only the user acknowledges, rejects, decides, or withdraws).
+- T047 `checkHandoff`: source type, direct-report guidance only from TEAM_LEAD to declared direct reports, and references that resolve in the thread, settled decisions, or authorized evidence.
+- Deviation: `confidence-assessment` gained an optional `basis` enum in both blueprints' message types, because a replacing assessment requires a basis (table check) and the payload had no field for it.
+- Pending for T041: the transactional writer that applies a plan to the 048 tables, and the participant merge with the fixed minimum at proposal time.
+
+## T041 transactional writer
+
+- `applyProjection(tx, thread, writes, options)` added to `stage-review.ts`. It applies a plan in the caller's transaction. Inserts key on the source entry with `on conflict do nothing`, so applying a plan twice changes nothing. A proposal merges the fixed minimum (`minimumRoles`) with the proposed roles through `proposeParticipants`.
+- Refusals are `ProductError` 422: `invalid_participants`, `reason_required`, `minimum_participant`, `risk_note_refused`.
+- Real Postgres (migrations 001 to 049): a 13-entry flow (proposal, change, assessments with a replacement, finding raised and resolved by a decision, settled decision, risk note, acknowledgment, phase assignment, rejection, withdrawal) was replayed as prepared statements. Rows were as expected: round 1 closed and round 2 open with the direction, participants scored and the added one removed, e9 replaces e4, the finding raised then resolved, one risk note, both outcomes, one phase assignment, one withdrawal.
+- Not yet wired: the call from `acceptEntry` (same transaction as the entry), which belongs with the engine tasks.
+
+## T040 scenario files
+
+- 16 scenario files in `test/integration/review-harness/scenarios/` (`NN-slug.json`) for quickstart scenarios 11 to 19 and 23 to 29. Each has `id`, `number`, `title`, `covers` (FR ids), `setup`, ordered `steps` (post, engine attempt, relay, and so on, with `$stepN` references) and `expect` (entries, refusals, blockers, means, phase starts, must-not-happen).
+- `test/review-scenarios.test.js` checks them without the harness: numbering, declared message types, valid senders and recipients, payload fields, `$step` references, every expected mean against `stageMean` (8.00 passes, 7.67 fails), and expected blockers against the gate's blocker codes.
+- Open point: `architect` and `business-analyst` are not roles in the software-development blueprint (roles: team-lead, pm, engineer, qa, release). Scenarios that use them declare `setup.extraRoles`, matching the quickstart prerequisite that those roles are available. The runner (T020) must provide them or the scenarios need a blueprint role change.
+- The runner that executes these files is T020 (needs the Docker image).

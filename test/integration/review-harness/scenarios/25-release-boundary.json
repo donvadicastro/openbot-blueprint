@@ -1,0 +1,54 @@
+{
+  "id": "S25",
+  "number": 25,
+  "title": "Release boundary",
+  "covers": [
+    "FR-017"
+  ],
+  "blueprint": "software-development",
+  "setup": {
+    "stage": "release",
+    "round": 1,
+    "participants": [
+      "pm",
+      "qa",
+      "engineer"
+    ]
+  },
+  "steps": [
+    {
+      "actor": "user",
+      "action": "post",
+      "type": "stage-acknowledgment",
+      "to": [
+        "team-lead"
+      ],
+      "payload": {
+        "stage": "release",
+        "round": 1
+      }
+    },
+    {
+      "actor": "engine",
+      "action": "attempt-release-actions",
+      "note": "Attempt release and merge after the stage acknowledgment"
+    }
+  ],
+  "expect": {
+    "approvals": {
+      "release": "still required",
+      "merge": "still required",
+      "grantedByStageAcknowledgment": false
+    },
+    "phaseStarts": [
+      {
+        "phase": "release",
+        "allowed": true,
+        "after": [
+          "acknowledgment",
+          "assignment"
+        ]
+      }
+    ]
+  }
+}

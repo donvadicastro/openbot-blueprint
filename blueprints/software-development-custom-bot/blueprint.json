@@ -2779,6 +2779,1460 @@
         ],
         "renderer": "record-card"
       }
+    ],
+    "messageTypes": [
+      {
+        "id": "participant-proposal",
+        "description": "TEAM_LEAD proposes who reviews a stage, on top of the fixed minimum.",
+        "producers": [
+          "team-lead"
+        ],
+        "consumers": [
+          "user",
+          "participants"
+        ],
+        "gateCritical": true,
+        "summaryFields": [
+          "stage",
+          "round"
+        ],
+        "schema": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "stage",
+            "round",
+            "participants"
+          ],
+          "properties": {
+            "stage": {
+              "enum": [
+                "brief",
+                "design",
+                "implementation",
+                "verification",
+                "release"
+              ]
+            },
+            "round": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "participants": {
+              "type": "array",
+              "minItems": 1,
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "role",
+                  "reason",
+                  "minimum"
+                ],
+                "properties": {
+                  "role": {
+                    "type": "string",
+                    "minLength": 1,
+                    "pattern": "^[a-z][a-z0-9-]*$"
+                  },
+                  "reason": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "minimum": {
+                    "type": "boolean"
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      {
+        "id": "participant-change",
+        "description": "The user adds participants or removes non-minimum ones.",
+        "producers": [
+          "user"
+        ],
+        "consumers": [
+          "team-lead",
+          "participants"
+        ],
+        "gateCritical": true,
+        "summaryFields": [
+          "stage",
+          "round"
+        ],
+        "schema": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "stage",
+            "round",
+            "reason"
+          ],
+          "properties": {
+            "stage": {
+              "enum": [
+                "brief",
+                "design",
+                "implementation",
+                "verification",
+                "release"
+              ]
+            },
+            "round": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "reason": {
+              "type": "string",
+              "minLength": 1
+            },
+            "add": {
+              "type": "array",
+              "minItems": 0,
+              "items": {
+                "type": "string",
+                "minLength": 1,
+                "pattern": "^[a-z][a-z0-9-]*$"
+              }
+            },
+            "remove": {
+              "type": "array",
+              "minItems": 0,
+              "items": {
+                "type": "string",
+                "minLength": 1,
+                "pattern": "^[a-z][a-z0-9-]*$"
+              }
+            }
+          }
+        }
+      },
+      {
+        "id": "review-request",
+        "description": "The stage owner or TEAM_LEAD asks a participant to review named work.",
+        "producers": [
+          "team-lead",
+          "any-role"
+        ],
+        "consumers": [
+          "participants"
+        ],
+        "gateCritical": false,
+        "summaryFields": [],
+        "schema": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "stage",
+            "round",
+            "work"
+          ],
+          "properties": {
+            "stage": {
+              "enum": [
+                "brief",
+                "design",
+                "implementation",
+                "verification",
+                "release"
+              ]
+            },
+            "round": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "work": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "artifactId",
+                "revisionId"
+              ],
+              "properties": {
+                "artifactId": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "revisionId": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              }
+            },
+            "areas": {
+              "type": "array",
+              "minItems": 0,
+              "items": {
+                "type": "string",
+                "minLength": 1
+              }
+            },
+            "items": {
+              "type": "array",
+              "minItems": 0,
+              "items": {
+                "type": "string",
+                "minLength": 1
+              }
+            }
+          }
+        }
+      },
+      {
+        "id": "review-finding",
+        "description": "A participant challenges a named item.",
+        "producers": [
+          "any-role"
+        ],
+        "consumers": [
+          "owner",
+          "team-lead"
+        ],
+        "gateCritical": true,
+        "summaryFields": [
+          "stage",
+          "round",
+          "blocking"
+        ],
+        "schema": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "stage",
+            "round",
+            "item",
+            "reason",
+            "requestedChange",
+            "owner",
+            "blocking"
+          ],
+          "properties": {
+            "stage": {
+              "enum": [
+                "brief",
+                "design",
+                "implementation",
+                "verification",
+                "release"
+              ]
+            },
+            "round": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "item": {
+              "type": "string",
+              "minLength": 1
+            },
+            "reason": {
+              "type": "string",
+              "minLength": 1
+            },
+            "requestedChange": {
+              "type": "string",
+              "minLength": 1
+            },
+            "owner": {
+              "type": "string",
+              "minLength": 1,
+              "pattern": "^[a-z][a-z0-9-]*$"
+            },
+            "blocking": {
+              "type": "boolean"
+            },
+            "againstStage": {
+              "enum": [
+                "brief",
+                "design",
+                "implementation",
+                "verification",
+                "release"
+              ]
+            }
+          }
+        }
+      },
+      {
+        "id": "finding-answer",
+        "description": "The owner or a participant answers a finding.",
+        "producers": [
+          "any-role"
+        ],
+        "consumers": [
+          "reporter",
+          "team-lead"
+        ],
+        "gateCritical": false,
+        "summaryFields": [],
+        "schema": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "findingEntryId",
+            "answer"
+          ],
+          "properties": {
+            "findingEntryId": {
+              "type": "string",
+              "minLength": 1
+            },
+            "answer": {
+              "type": "string",
+              "minLength": 1
+            },
+            "evidence": {
+              "type": "array",
+              "minItems": 0,
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "artifactId",
+                  "revisionId"
+                ],
+                "properties": {
+                  "artifactId": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "revisionId": {
+                    "type": "string",
+                    "minLength": 1
+                  }
+                }
+              }
+            },
+            "decisionEntryId": {
+              "type": "string",
+              "minLength": 1
+            },
+            "revision": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "artifactId",
+                "revisionId"
+              ],
+              "properties": {
+                "artifactId": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "revisionId": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              }
+            }
+          }
+        }
+      },
+      {
+        "id": "confidence-assessment",
+        "description": "A participant scores the work from 0 to 10 and explains the score.",
+        "producers": [
+          "any-role"
+        ],
+        "consumers": [
+          "team-lead",
+          "participants"
+        ],
+        "gateCritical": true,
+        "summaryFields": [
+          "stage",
+          "round",
+          "score"
+        ],
+        "schema": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "stage",
+            "round",
+            "score",
+            "explanation",
+            "items",
+            "inputDigest"
+          ],
+          "properties": {
+            "stage": {
+              "enum": [
+                "brief",
+                "design",
+                "implementation",
+                "verification",
+                "release"
+              ]
+            },
+            "round": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "score": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 10
+            },
+            "explanation": {
+              "type": "string",
+              "minLength": 1
+            },
+            "items": {
+              "type": "array",
+              "minItems": 1,
+              "items": {
+                "type": "string",
+                "minLength": 1
+              }
+            },
+            "inputDigest": {
+              "type": "string",
+              "minLength": 1,
+              "pattern": "^[0-9a-f]{64}$"
+            },
+            "basis": {
+              "enum": [
+                "clarified-request",
+                "new-evidence",
+                "revised-work",
+                "feedback",
+                "user-decision"
+              ]
+            }
+          }
+        }
+      },
+      {
+        "id": "stage-result",
+        "description": "TEAM_LEAD presents the stage to the user for acknowledgment.",
+        "producers": [
+          "team-lead"
+        ],
+        "consumers": [
+          "user"
+        ],
+        "gateCritical": true,
+        "summaryFields": [
+          "stage",
+          "round",
+          "mean"
+        ],
+        "schema": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "stage",
+            "round",
+            "mean",
+            "participants",
+            "work"
+          ],
+          "properties": {
+            "stage": {
+              "enum": [
+                "brief",
+                "design",
+                "implementation",
+                "verification",
+                "release"
+              ]
+            },
+            "round": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "mean": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 10
+            },
+            "work": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "artifactId",
+                "revisionId"
+              ],
+              "properties": {
+                "artifactId": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "revisionId": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              }
+            },
+            "participants": {
+              "type": "array",
+              "minItems": 1,
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "role",
+                  "score"
+                ],
+                "properties": {
+                  "role": {
+                    "type": "string",
+                    "minLength": 1,
+                    "pattern": "^[a-z][a-z0-9-]*$"
+                  },
+                  "score": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 10
+                  }
+                }
+              }
+            },
+            "decisions": {
+              "type": "array",
+              "minItems": 0,
+              "items": {
+                "type": "string",
+                "minLength": 1
+              }
+            },
+            "assumptions": {
+              "type": "array",
+              "minItems": 0,
+              "items": {
+                "type": "string",
+                "minLength": 1
+              }
+            }
+          }
+        }
+      },
+      {
+        "id": "user-decision",
+        "description": "A settled user decision. Roles incorporate it without arguing.",
+        "producers": [
+          "user"
+        ],
+        "consumers": [
+          "affected-roles",
+          "team-lead"
+        ],
+        "gateCritical": true,
+        "summaryFields": [
+          "scope"
+        ],
+        "schema": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "scope",
+            "decision"
+          ],
+          "properties": {
+            "scope": {
+              "type": "string",
+              "minLength": 1
+            },
+            "decision": {
+              "type": "string",
+              "minLength": 1
+            },
+            "affectedRoles": {
+              "type": "array",
+              "minItems": 0,
+              "items": {
+                "type": "string",
+                "minLength": 1,
+                "pattern": "^[a-z][a-z0-9-]*$"
+              }
+            },
+            "stage": {
+              "enum": [
+                "brief",
+                "design",
+                "implementation",
+                "verification",
+                "release"
+              ]
+            }
+          }
+        }
+      },
+      {
+        "id": "stage-acknowledgment",
+        "description": "The user acknowledges a stage for one round.",
+        "producers": [
+          "user"
+        ],
+        "consumers": [
+          "previous-owner",
+          "team-lead"
+        ],
+        "gateCritical": true,
+        "summaryFields": [
+          "stage",
+          "round"
+        ],
+        "schema": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "stage",
+            "round"
+          ],
+          "properties": {
+            "stage": {
+              "enum": [
+                "brief",
+                "design",
+                "implementation",
+                "verification",
+                "release"
+              ]
+            },
+            "round": {
+              "type": "integer",
+              "minimum": 1
+            }
+          }
+        }
+      },
+      {
+        "id": "stage-rejection",
+        "description": "The user rejects a stage with direction and opens the next round.",
+        "producers": [
+          "user"
+        ],
+        "consumers": [
+          "participants",
+          "team-lead"
+        ],
+        "gateCritical": true,
+        "summaryFields": [
+          "stage",
+          "round"
+        ],
+        "schema": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "stage",
+            "round",
+            "direction"
+          ],
+          "properties": {
+            "stage": {
+              "enum": [
+                "brief",
+                "design",
+                "implementation",
+                "verification",
+                "release"
+              ]
+            },
+            "round": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "direction": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        }
+      },
+      {
+        "id": "risk-note",
+        "description": "A role records one risk about a settled decision.",
+        "producers": [
+          "any-role"
+        ],
+        "consumers": [
+          "team-lead",
+          "user"
+        ],
+        "gateCritical": false,
+        "summaryFields": [],
+        "schema": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "decisionEntryId",
+            "note"
+          ],
+          "properties": {
+            "decisionEntryId": {
+              "type": "string",
+              "minLength": 1
+            },
+            "note": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        }
+      },
+      {
+        "id": "phase-assignment",
+        "description": "Starts the next phase for one responsible role.",
+        "producers": [
+          "previous-owner",
+          "team-lead"
+        ],
+        "consumers": [
+          "assignee"
+        ],
+        "gateCritical": true,
+        "summaryFields": [
+          "stage",
+          "phase",
+          "role"
+        ],
+        "schema": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "stage",
+            "phase",
+            "role",
+            "work"
+          ],
+          "properties": {
+            "stage": {
+              "enum": [
+                "brief",
+                "design",
+                "implementation",
+                "verification",
+                "release"
+              ]
+            },
+            "phase": {
+              "type": "string",
+              "minLength": 1
+            },
+            "role": {
+              "type": "string",
+              "minLength": 1,
+              "pattern": "^[a-z][a-z0-9-]*$"
+            },
+            "work": {
+              "type": "string",
+              "minLength": 1
+            },
+            "acknowledgmentEntryId": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        }
+      },
+      {
+        "id": "assignment-redirect",
+        "description": "The previous owner asks TEAM_LEAD to assign because who or what is unclear.",
+        "producers": [
+          "previous-owner"
+        ],
+        "consumers": [
+          "team-lead"
+        ],
+        "gateCritical": false,
+        "summaryFields": [],
+        "schema": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "stage",
+            "reason"
+          ],
+          "properties": {
+            "stage": {
+              "enum": [
+                "brief",
+                "design",
+                "implementation",
+                "verification",
+                "release"
+              ]
+            },
+            "reason": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        }
+      },
+      {
+        "id": "retry-request",
+        "description": "TEAM_LEAD asks an unanswered recipient again.",
+        "producers": [
+          "team-lead"
+        ],
+        "consumers": [
+          "unanswered-recipient"
+        ],
+        "gateCritical": false,
+        "summaryFields": [],
+        "schema": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "requestEntryId"
+          ],
+          "properties": {
+            "requestEntryId": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        }
+      },
+      {
+        "id": "awaiting-reply",
+        "description": "TEAM_LEAD lists participants whose requests have no reply.",
+        "producers": [
+          "team-lead"
+        ],
+        "consumers": [
+          "user",
+          "team-lead"
+        ],
+        "gateCritical": false,
+        "summaryFields": [],
+        "schema": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "requests"
+          ],
+          "properties": {
+            "requests": {
+              "type": "array",
+              "minItems": 1,
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "entryId",
+                  "recipient",
+                  "ageMinutes"
+                ],
+                "properties": {
+                  "entryId": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "recipient": {
+                    "type": "string",
+                    "minLength": 1,
+                    "pattern": "^[a-z][a-z0-9-]*$"
+                  },
+                  "ageMinutes": {
+                    "type": "integer",
+                    "minimum": 0
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      {
+        "id": "unavailable-declaration",
+        "description": "A role says it cannot take part, with a reason.",
+        "producers": [
+          "any-role"
+        ],
+        "consumers": [
+          "team-lead",
+          "user"
+        ],
+        "gateCritical": false,
+        "summaryFields": [],
+        "schema": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "stage",
+            "reason"
+          ],
+          "properties": {
+            "stage": {
+              "enum": [
+                "brief",
+                "design",
+                "implementation",
+                "verification",
+                "release"
+              ]
+            },
+            "reason": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        }
+      },
+      {
+        "id": "withdrawal",
+        "description": "The user withdraws the request.",
+        "producers": [
+          "user"
+        ],
+        "consumers": [
+          "team-lead"
+        ],
+        "gateCritical": true,
+        "summaryFields": [],
+        "schema": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [],
+          "properties": {
+            "reason": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        }
+      },
+      {
+        "id": "brief-structure",
+        "description": "PM structures the brief into typed, area-tagged items.",
+        "producers": [
+          "pm"
+        ],
+        "consumers": [
+          "team-lead",
+          "participants"
+        ],
+        "gateCritical": true,
+        "summaryFields": [
+          "briefRevision"
+        ],
+        "schema": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "briefRevision",
+            "items"
+          ],
+          "properties": {
+            "briefRevision": {
+              "type": "string",
+              "minLength": 1
+            },
+            "items": {
+              "type": "array",
+              "minItems": 1,
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "id",
+                  "kind",
+                  "text",
+                  "areas"
+                ],
+                "properties": {
+                  "id": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "kind": {
+                    "enum": [
+                      "requirement",
+                      "decision",
+                      "constraint",
+                      "assumption",
+                      "open-question",
+                      "acceptance-case"
+                    ]
+                  },
+                  "text": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "areas": {
+                    "type": "array",
+                    "minItems": 1,
+                    "items": {
+                      "type": "string",
+                      "minLength": 1
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      {
+        "id": "reuse-decision",
+        "description": "The engineer records reuse versus build before writing code.",
+        "producers": [
+          "engineer"
+        ],
+        "consumers": [
+          "participants",
+          "team-lead"
+        ],
+        "gateCritical": true,
+        "summaryFields": [
+          "capability",
+          "choice"
+        ],
+        "schema": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "capability",
+            "candidates",
+            "choice",
+            "reason"
+          ],
+          "properties": {
+            "capability": {
+              "type": "string",
+              "minLength": 1
+            },
+            "choice": {
+              "enum": [
+                "reuse",
+                "build"
+              ]
+            },
+            "reason": {
+              "type": "string",
+              "minLength": 1
+            },
+            "candidates": {
+              "type": "array",
+              "minItems": 0,
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "name",
+                  "license",
+                  "maintenance",
+                  "audit"
+                ],
+                "properties": {
+                  "name": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "license": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "maintenance": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "audit": {
+                    "type": "string",
+                    "minLength": 1
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      {
+        "id": "dependency-approval",
+        "description": "Architect or Security scores a proposed new dependency.",
+        "producers": [
+          "any-role"
+        ],
+        "consumers": [
+          "engineer",
+          "team-lead"
+        ],
+        "gateCritical": true,
+        "summaryFields": [
+          "dependency",
+          "score"
+        ],
+        "schema": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "dependency",
+            "score",
+            "explanation"
+          ],
+          "properties": {
+            "dependency": {
+              "type": "string",
+              "minLength": 1
+            },
+            "score": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 10
+            },
+            "explanation": {
+              "type": "string",
+              "minLength": 1
+            },
+            "blocking": {
+              "type": "boolean"
+            }
+          }
+        }
+      },
+      {
+        "id": "pattern-decision",
+        "description": "The Architect records an existing, new, or deviating pattern.",
+        "producers": [
+          "any-role"
+        ],
+        "consumers": [
+          "user",
+          "team-lead",
+          "participants"
+        ],
+        "gateCritical": true,
+        "summaryFields": [
+          "concern",
+          "kind"
+        ],
+        "schema": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "concern",
+            "kind",
+            "reason"
+          ],
+          "properties": {
+            "concern": {
+              "type": "string",
+              "minLength": 1
+            },
+            "kind": {
+              "enum": [
+                "existing",
+                "new",
+                "deviation",
+                "none-found"
+              ]
+            },
+            "reason": {
+              "type": "string",
+              "minLength": 1
+            },
+            "references": {
+              "type": "array",
+              "minItems": 0,
+              "items": {
+                "type": "string",
+                "minLength": 1
+              }
+            }
+          }
+        }
+      },
+      {
+        "id": "method-declaration",
+        "description": "A role with no declared method says it relies on its own judgment.",
+        "producers": [
+          "any-role"
+        ],
+        "consumers": [
+          "participants"
+        ],
+        "gateCritical": false,
+        "summaryFields": [],
+        "schema": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "role",
+            "stage"
+          ],
+          "properties": {
+            "role": {
+              "type": "string",
+              "minLength": 1,
+              "pattern": "^[a-z][a-z0-9-]*$"
+            },
+            "stage": {
+              "enum": [
+                "brief",
+                "design",
+                "implementation",
+                "verification",
+                "release"
+              ]
+            },
+            "statement": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        }
+      },
+      {
+        "id": "memory-statement",
+        "description": "A bot states what it remembered.",
+        "producers": [
+          "any-role"
+        ],
+        "consumers": [
+          "user"
+        ],
+        "gateCritical": false,
+        "summaryFields": [],
+        "schema": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "entryId",
+            "problem",
+            "resolution",
+            "appliesWhen",
+            "sourceEntryId"
+          ],
+          "properties": {
+            "entryId": {
+              "type": "string",
+              "minLength": 1
+            },
+            "problem": {
+              "type": "string",
+              "minLength": 1
+            },
+            "resolution": {
+              "type": "string",
+              "minLength": 1
+            },
+            "appliesWhen": {
+              "type": "string",
+              "minLength": 1
+            },
+            "sourceEntryId": {
+              "type": "string",
+              "minLength": 1
+            },
+            "replacedEntryId": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        }
+      },
+      {
+        "id": "memory-removal-request",
+        "description": "The user asks a bot to remove a memory entry.",
+        "producers": [
+          "user"
+        ],
+        "consumers": [
+          "entry-holder"
+        ],
+        "gateCritical": true,
+        "summaryFields": [
+          "entryId"
+        ],
+        "schema": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "entryId"
+          ],
+          "properties": {
+            "entryId": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        }
+      },
+      {
+        "id": "memory-removal-confirmation",
+        "description": "A bot confirms it removed a memory entry.",
+        "producers": [
+          "any-role"
+        ],
+        "consumers": [
+          "user"
+        ],
+        "gateCritical": false,
+        "summaryFields": [],
+        "schema": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "entryId"
+          ],
+          "properties": {
+            "entryId": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        }
+      },
+      {
+        "id": "failure-notice",
+        "description": "The system reports a failed delivery. It carries an error class only.",
+        "producers": [
+          "system"
+        ],
+        "consumers": [
+          "team-lead",
+          "user"
+        ],
+        "gateCritical": false,
+        "summaryFields": [],
+        "schema": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "bot",
+            "requestEntryId",
+            "errorClass"
+          ],
+          "properties": {
+            "bot": {
+              "type": "string",
+              "minLength": 1,
+              "pattern": "^[a-z][a-z0-9-]*$"
+            },
+            "requestEntryId": {
+              "type": "string",
+              "minLength": 1
+            },
+            "errorClass": {
+              "enum": [
+                "lease-expired",
+                "invalid-reply",
+                "turn-failed",
+                "memory-unavailable"
+              ]
+            }
+          }
+        }
+      },
+      {
+        "id": "message-rejection",
+        "description": "The system tells a sender which rule rejected a message.",
+        "producers": [
+          "system"
+        ],
+        "consumers": [
+          "sender"
+        ],
+        "gateCritical": false,
+        "summaryFields": [],
+        "schema": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "rule"
+          ],
+          "properties": {
+            "rule": {
+              "type": "string",
+              "minLength": 1
+            },
+            "messageType": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        }
+      }
+    ],
+    "reviewStages": [
+      {
+        "id": "brief",
+        "reviewedRecord": "change-brief",
+        "sourcePhase": "discover",
+        "unlocks": [
+          "implement"
+        ],
+        "minimumRoles": [
+          "pm",
+          "qa"
+        ],
+        "nextOwnerRole": "engineer"
+      },
+      {
+        "id": "implementation",
+        "reviewedRecord": "candidate",
+        "sourcePhase": "implement",
+        "unlocks": [
+          "verify"
+        ],
+        "minimumRoles": [
+          "pm",
+          "qa",
+          "engineer"
+        ],
+        "nextOwnerRole": "qa"
+      },
+      {
+        "id": "verification",
+        "reviewedRecord": "qa-evidence",
+        "sourcePhase": "verify",
+        "unlocks": [
+          "prepare-release"
+        ],
+        "minimumRoles": [
+          "pm",
+          "qa"
+        ]
+      },
+      {
+        "id": "release",
+        "reviewedRecord": "release-runbook",
+        "sourcePhase": "prepare-release",
+        "unlocks": [
+          "deploy"
+        ],
+        "minimumRoles": [
+          "pm",
+          "qa",
+          "release"
+        ],
+        "nextOwnerRole": "release"
+      }
+    ],
+    "areaTags": [
+      "functional",
+      "quality",
+      "security",
+      "architecture",
+      "operations",
+      "usability"
+    ],
+    "messageLimits": {
+      "maxRecords": 6,
+      "maxPayloadBytes": 49152,
+      "leaseMinutes": 40,
+      "maxRetries": 3,
+      "maxPerDelivery": 8,
+      "maxBotEntriesPerRound": 40
+    },
+    "memoryLimits": {
+      "maxChars": 500,
+      "maxEntries": 50
+    },
+    "reportingLines": [
+      {
+        "role": "team-lead",
+        "directReports": [
+          "pm"
+        ]
+      }
     ]
   }
 }
