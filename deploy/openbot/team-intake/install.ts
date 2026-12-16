@@ -370,7 +370,7 @@ const handoffDesk = createHandoffDesk({
     ["          ...channelDto(channel),\n          work:",
      `          ...channelDto(channel),
           ...(setup?.answers.project ? { project: { ...projectFromSource(setup.answers.project), source: setup.answers.project } } : {}),
-          ...(businessProject ? { businessProject, ...(businessProject.isTeamLead ? { welcomeMessage: "I’m your Team Lead. I’ll help you prepare this project and coordinate the specialists. Open this project to provide its required artifacts and check the team’s readiness. You can ask me questions here." } : {}) } : {}),
+          ...(businessProject ? { businessProject: { ...businessProject, threadsEnabled: Boolean(store.productLeadThreads && businessProject.isCanonical && businessProject.isTeamLead) }, ...(businessProject.isTeamLead ? { welcomeMessage: "I’m your Team Lead. I’ll help you prepare this project and coordinate the specialists. Open this project to provide its required artifacts and check the team’s readiness. You can ask me questions here." } : {}) } : {}),
           ...(!businessProject && teamIntake && isTeamIntake(channel)
             ? {
                 welcomeMessage: teamIntake.welcomeMessage,
@@ -456,11 +456,11 @@ import "@/components/channels/project-theme.css";`],
   ]);
   edit("app/src/lib/channels/queries.ts", [
     ["  lastMessageAt: string | null;",
-     "  lastMessageAt: string | null;\n  welcomeMessage?: string;\n  project?: { id: string; name: string; source: string };\n  businessProject?: { id: string; name: string; isTeamLead: boolean };\n  teamSetup?: { form: import(\"@/lib/team-setup/setup-form\").SetupForm; complete: boolean };"],
+     "  lastMessageAt: string | null;\n  welcomeMessage?: string;\n  project?: { id: string; name: string; source: string };\n  businessProject?: { id: string; name: string; isTeamLead: boolean; threadsEnabled?: boolean };\n  teamSetup?: { form: import(\"@/lib/team-setup/setup-form\").SetupForm; complete: boolean };"],
   ]);
   edit(`${routes}/channel/$channelId.tsx`, [
     ['import { ChannelChat } from "@/components/channels/channel-chat";',
-     'import { ChannelChat } from "@/components/channels/channel-chat";\nimport { TeamSetupGate } from "@/components/channels/team-setup-form";\nimport { ProjectChatHeader, ProjectChatWork, ProjectScrollback } from "@/components/channels/project-chat-work";'],
+     'import { ChannelChat } from "@/components/channels/channel-chat";\nimport { TeamSetupGate } from "@/components/channels/team-setup-form";\nimport { ProjectChatHeader, ProjectChatWork, ProjectLeadThreads, ProjectScrollback } from "@/components/channels/project-chat-work";'],
     ["            <SidebarToggle />",
      `            <SidebarToggle />
             {channel.data?.businessProject && (
@@ -477,14 +477,16 @@ import "@/components/channels/project-theme.css";`],
       runtimeAgentId={runtimeAgentId}
     />`,
      `    <TeamSetupGate key={channel.id} channel={channel}>
-      {channel.businessProject && <ProjectScrollback key={\`history:\${channel.id}\`} projectId={channel.businessProject.id} conversationId={channel.id} />}
-      {channel.businessProject && <ProjectChatWork key={channel.id} projectId={channel.businessProject.id} conversationId={channel.id} />}
-      <ChannelChat channel={channel} runtimeAgentId={runtimeAgentId} />
+      {channel.businessProject && <ProjectScrollback key={\`history:\${channel.id}\`} projectId={channel.businessProject.id} conversationId={channel.id} threaded={channel.businessProject.threadsEnabled} />}
+      {channel.businessProject?.threadsEnabled ? <ProjectLeadThreads projectId={channel.businessProject.id} conversationId={channel.id} /> : <>
+        {channel.businessProject && <ProjectChatWork key={channel.id} projectId={channel.businessProject.id} conversationId={channel.id} />}
+        <ChannelChat channel={channel} runtimeAgentId={runtimeAgentId} />
+      </>}
     </TeamSetupGate>`],
   ]);
   edit(`${routes}/group/$channelId.tsx`, [
     ['import { GroupChat } from "@/components/channels/group-chat";',
-     'import { GroupChat } from "@/components/channels/group-chat";\nimport { ProjectChatHeader, ProjectChatWork, ProjectScrollback } from "@/components/channels/project-chat-work";'],
+     'import { GroupChat } from "@/components/channels/group-chat";\nimport { ProjectChatHeader, ProjectChatWork, ProjectLeadThreads, ProjectScrollback } from "@/components/channels/project-chat-work";'],
     ["        <SidebarToggle />",
      `        <SidebarToggle />
         {channel.data?.businessProject && (
@@ -496,9 +498,11 @@ import "@/components/channels/project-theme.css";`],
           </a>
         )}`],
     ["<GroupChat channelId={channelId} key={channelId} />",
-     `{channel.data?.businessProject && <ProjectScrollback key={\`history:\${channelId}\`} projectId={channel.data.businessProject.id} conversationId={channelId} />}
-      {channel.data?.businessProject && <ProjectChatWork key={channelId} projectId={channel.data.businessProject.id} conversationId={channelId} />}
-      <GroupChat channelId={channelId} key={channelId} projectSource={channel.data?.project?.source} />`],
+     `{channel.data?.businessProject && <ProjectScrollback key={\`history:\${channelId}\`} projectId={channel.data.businessProject.id} conversationId={channelId} threaded={channel.data.businessProject.threadsEnabled} />}
+      {channel.data?.businessProject?.threadsEnabled ? <ProjectLeadThreads key={channelId} projectId={channel.data.businessProject.id} conversationId={channelId} /> : <>
+        {channel.data?.businessProject && <ProjectChatWork key={channelId} projectId={channel.data.businessProject.id} conversationId={channelId} />}
+        <GroupChat channelId={channelId} key={channelId} projectSource={channel.data?.project?.source} />
+      </>}`],
   ]);
   edit("app/src/components/channels/group-chat.tsx", [
     ['export function GroupChat({ channelId }: { channelId: string }) {',
@@ -667,8 +671,161 @@ if (workflowEnabled && products) {
     loadAgents: loadAgentsForActor, model: runtimeModel, resolveModelApiKey: resolveRuntimeModelApiKey,
     stallGuard, agentFetch, loadToolsForActor: () => async () => [], handoffForActor: () => async () => [],
   });
+  const { askThreadSpecialist, createTeamLeadTurnDispatch, readTeamLeadTurnContext, requireLatestTeamLeadMessage } = await import("./product/team-lead-threads");
+  const { qaThreadModel, readThreadArtifactChunk } = await import("./product/thread-specialist-data");
+  const activeSpecialistComputers = new Set<string>();
+  channelStore.productLeadThreads = true;
+  const dispatchLeadTurn = createTeamLeadTurnDispatch(products.database, async turn => {
+    const actor = await actorFor(turn.authorId);
+    const channel = await channelStore.get(actor, turn.channelId);
+    if (!channel) throw new Error("The Team Lead conversation is unavailable.");
+    const { messages, references, specialistMessages } = await products.database.begin(tx => readTeamLeadTurnContext(tx, actor, turn));
+    const run = { actorId: actor.id, botId: turn.botId, runId: turn.runId,
+      threadId: channel.threadId, leadClaimId: turn.claimId, initiator: { kind: "person" as const } };
+    const readProjectContext = (currentActor: typeof actor) => callNativeProjectTool(products, currentActor,
+      { name: "project_context", args: {}, botId: turn.botId, actorId: actor.id, run });
+    const contextReply = await readProjectContext(actor);
+    if (!contextReply || contextReply.isError) throw new Error("The Team Lead project context is unavailable.");
+    const projectContext = JSON.parse(contextReply.text) as { projectId: string; assignmentId: string };
+    if (projectContext.projectId !== turn.projectId || !messages.some(message => message.id === turn.messageId)) {
+      throw new Error("The Team Lead message binding changed.");
+    }
+    const { readGuidance } = await import("./product/feedback");
+    const { boundGuidance } = await import("./product/feedback-context");
+    const guidance = await products.database.begin(async tx =>
+      boundGuidance(await readGuidance(tx, actor, turn.projectId, projectContext.assignmentId)).entries.map(entry => entry.guidance));
+    const prepare = z.strictObject({ request: z.string().min(1).max(20000), interpretation: z.strictObject({
+      workflowId: z.string().optional(), needsClarification: z.string().optional(), temporary: z.unknown().optional(),
+    }), reason: z.string().max(2000).optional(), strategy: z.unknown().optional() });
+    const threadData = z.strictObject({
+      records:z.array(z.strictObject({ type:z.string().min(1).max(200),payload:z.record(z.string(),z.json()) })).max(6).optional(),
+      artifacts:z.array(z.strictObject({ artifactId:z.string().min(1).max(200),revisionId:z.string().min(1).max(200) })).max(6).optional(),
+    });
+    const exactArtifact = z.strictObject({ artifactId:z.string().min(1).max(200),revisionId:z.string().min(1).max(200) });
+    const attachedArtifact = exactArtifact.extend({ offset:z.number().int().min(0).max(2147470000).optional() });
+    const specialistReply = z.strictObject({ summary:z.string().trim().min(1).max(16000), data:threadData.optional() });
+    const askSpecialist = z.strictObject({ role: z.string().min(1).max(200), task: z.string().min(1).max(8000), browserUrl: z.string().max(2000).optional(),data:threadData.optional() });
+    let workAccepted = false;
+    const reply = await createTurnRunner({
+      admission: serverTurnAdmission, intelligence: routineIntelligence, runner: routineAgentRunner,
+      ...(turnTimeoutMs !== undefined ? { turnTimeoutMs } : {}),
+      buildAgentFor: async ({ ownerUserId, agentId, initiator, depth }) =>
+        monitorAgentResolver.resolveAgentForActor(await actorFor(ownerUserId), agentId, { initiator, depth }),
+      toolsForTurn: async () => [
+        { definition: { name: "project_context", description: "Refresh the current project state and missing required setup inputs.", parameters: z.toJSONSchema(z.strictObject({})) },
+          execute: async () => (await readProjectContext(await actorFor(actor.id)))?.text ?? "Refused." },
+        { definition: { name: "project_workflows", description: "Read the published workflows available in this project.", parameters: z.toJSONSchema(z.strictObject({})) },
+          execute: async () => (await callNativeProjectTool(products, await actorFor(actor.id),
+            { name: "project_workflows", args: {}, botId: turn.botId, actorId: actor.id, run }))?.text ?? "Refused." },
+        { definition: { name: "project_work", description: "Read the workflow status and authorized results for this thread.", parameters: z.toJSONSchema(z.strictObject({})) },
+          execute: async () => (await callNativeProjectTool(products, await actorFor(actor.id),
+            { name: "project_work", args: {}, botId: turn.botId, actorId: actor.id, run }))?.text ?? "Refused." },
+        { definition: { name: "project_artifact_read", description: "Read the exact authorized project artifact revision referenced in a thread message.",parameters:z.toJSONSchema(exactArtifact) },
+          execute:async args=>(await callNativeProjectTool(products,await actorFor(actor.id),
+            { name:"project_artifact_read",args:exactArtifact.parse(args),botId:turn.botId,actorId:actor.id,run }))?.text ?? "Refused." },
+        { definition: { name: "project_ask_specialist", description: "Post a task summary and optional typed records or exact artifact revision references to a project role. The reply contains a chat summary and structured data. Use those records when choosing the next step. Use browserUrl for manual QA on a test URL explicitly posted by a person in this thread. Use project_workflows for the role roster, starting guide and data models.", parameters: z.toJSONSchema(askSpecialist) },
+          execute: async args => {
+            const request = askSpecialist.parse(args);
+            let target: URL | undefined;
+            if (request.browserUrl) {
+              try { target = new URL(request.browserUrl); } catch { return "Ask the person for a valid test URL."; }
+              const explicit = messages.some(message => message.text.match(/https?:[^\\s<>{}()[\\]"']+/g)?.includes(request.browserUrl!));
+              if (request.role !== "qa" || !explicit || !["https:","http:"].includes(target.protocol) || target.username || target.password) return "Manual browser verification needs a QA assignment and a test URL posted by a person in this thread.";
+            }
+            try {
+              return JSON.stringify(await askThreadSpecialist(products.database,await actorFor(actor.id),turn,request,async (recipient,id,task,authorize,exchange) => {
+                await authorize();
+                const currentActor = await actorFor(actor.id);
+                const profile = await agentProfileStore.get(currentActor,recipient.botId);
+                if (!profile) return "This specialist is unavailable to the requesting project member.";
+                const initiator = { kind: "routine", id } as const;
+                const seat = target && computerGateway && canUseComputer(profile,currentActor) ? await computerGateway.seatFor(recipient.botId,actor.id) : undefined;
+                if (target && !seat) return "I do not have an authorized browser for this check.";
+                const key = seat ? JSON.stringify(seat.key) : undefined;
+                if (key && activeSpecialistComputers.has(key)) return "My browser is in use. This manual check is blocked until the browser is available.";
+                if (key) activeSpecialistComputers.add(key);
+                try {
+                  const tools = seat && computerGateway ? createHeadlessComputerTools({ gateway:computerGateway,seat,
+                    actor:{ id:actor.id,userId:actor.id,initiator },auditStore:bootAuditStore }) : [];
+                  const browserTools = tools.filter(tool => ["computer_navigate","computer_read","computer_snapshot","computer_screenshot","computer_click","computer_type"].includes(tool.definition.name));
+                  let navigated = false;
+                  let usedBrowser = false;
+                  let submitted: z.output<typeof specialistReply> | undefined;
+                  const result = await createTurnRunner({
+                    admission:serverTurnAdmission,intelligence:routineIntelligence,runner:routineAgentRunner,
+                    ...(turnTimeoutMs !== undefined ? { turnTimeoutMs } : {}),
+                    buildAgentFor:async ({ ownerUserId,agentId,initiator,depth }) => monitorAgentResolver.resolveAgentForActor(await actorFor(ownerUserId),agentId,{ initiator,depth }),
+                    toolsForTurn:async () => [{
+                      definition:{ name:"project_reply_to_lead",description:"Send your short chat summary and structured records or exact artifact revision references to the Team Lead. For QA use a qa-verification record to report scenario results, observations and gaps. Coverage counts are calculated from the scenarios.",parameters:z.toJSONSchema(specialistReply) },
+                      execute:async args=>{
+                        const reply = specialistReply.parse(args);
+                        try { await exchange.validateReply(reply); }
+                        catch (error) { if (error instanceof Error && error.name === "ProductError") return error.message; throw error; }
+                        submitted=reply;
+                        return "The reply is ready to send. Finish the turn to deliver it to the Team Lead.";
+                      },
+                    }, {
+                      definition:{ name:"project_read_attached_artifact",description:"Read the JSON for an exact artifact revision that the Team Lead attached to your assignment. Start with offset zero and use nextOffset to continue.",parameters:z.toJSONSchema(attachedArtifact) },
+                      execute:async args=>{
+                        const { artifactId,revisionId,offset=0 } = attachedArtifact.parse(args);
+                        if (!exchange.input?.artifacts.some(artifact=>artifact.artifactId===artifactId && artifact.revisionId===revisionId)) return "This revision is outside your assignment attachments.";
+                        await authorize();
+                        return readThreadArtifactChunk(products.database,await actorFor(actor.id),turn.projectId,{ artifactId,revisionId },offset);
+                      },
+                    }, ...browserTools.map(tool => ({ ...tool, execute:async (...[input,toolContext]:Parameters<typeof tool.execute>) => {
+                      await authorize();
+                      if (!target || !computerGateway || !seat) return "This browser is unavailable.";
+                      if (tool.definition.name === "computer_navigate") {
+                        const url = typeof input === "object" && input && "url" in input && typeof input.url === "string" ? new URL(input.url) : undefined;
+                        if (!url || url.username || url.password || url.origin !== target.origin || (!navigated && url.href !== target.href)) return "Open the authorized test URL first and stay on its origin.";
+                      } else {
+                        const page = navigated ? await computerGateway.read(seat) : undefined;
+                        if (!page?.url || new URL(page.url).origin !== target.origin) return "Open the authorized test URL before using the browser.";
+                      }
+                      const result = await tool.execute(input,toolContext);
+                      const page = await computerGateway.read(seat);
+                      navigated = Boolean(page.url && new URL(page.url).origin === target.origin);
+                      usedBrowser ||= navigated;
+                      return navigated ? result : "The browser left the authorized test origin. Return to the test URL before continuing.";
+                    } }))],
+                  })({ ownerUserId:actor.id,agentId:recipient.botId,routineId:"project-thread-specialist",threadId:threadIdentity.mint(),
+                    instruction:"The Team Lead sent you a task summary and may have attached structured inputs. Use project_reply_to_lead to send your human-readable summary and typed results. Describe what you actually observed, including any blocker. QA should provide a qa-verification record with each scenario, method, status, expected and observed result, and coverage gaps. Mark a scenario non-critical only when the task or acceptance criteria establishes that explicitly. The server derives coverage counts and the overall verdict. Use only authorized tools. Do not perform a merge, release, or deployment. " +
+                      JSON.stringify({ task,input:exchange.input,replyModels:exchange.replyModels,
+                        ...(request.role === "qa" ? { qaVerificationModel:qaThreadModel } : {}),...(target ? { browserUrl:target.href } : {}) }) });
+                  if (usedBrowser && !submitted?.data?.records?.some(record=>record.type==="qa-verification")) return "The manual browser check has no structured QA observations, so its outcome is unverified.";
+                  return submitted ?? result.replyText;
+                } finally { if (key) activeSpecialistComputers.delete(key); }
+              }));
+            } catch (error) {
+              if (error instanceof Error && error.name === "ProductError") return error.message;
+              throw error;
+            }
+          } },
+        { definition: { name: "project_prepare_workflow", description: "Start governed work for an explicit request that needs a managed workspace change, shared Git integration or deployment. Its specialist assignments and replies appear in this thread. For other tasks, directly message specialists with project_ask_specialist.", parameters: z.toJSONSchema(prepare) },
+          execute: async args => {
+            try { await products.database.begin(tx => requireLatestTeamLeadMessage(tx,turn)); }
+            catch (error) { if (error instanceof Error && error.name === "ProductError") return error.message; throw error; }
+            const result = await callNativeWorkflowTool(products, await actorFor(actor.id),
+              { name: "project_prepare_workflow", args: prepare.parse(args), botId: turn.botId, actorId: actor.id, run });
+            if (!result || result.isError) return result?.text ?? "Refused.";
+            const { status, notice, question } = JSON.parse(result.text) as { status: string; notice?: string; question?: string };
+            if (status === "saved" && notice === "visible") {
+              workAccepted = true;
+              return "The request was handed off. The thread will show specialist messages as they happen.";
+            }
+            if (status === "needs-input") return question ?? "Ask the person what outcome they want.";
+            if (status === "existing-work") return "Work is already attached to this thread. Read the current results before deciding what to do next.";
+            return "The specialists could not be reached yet.";
+          } },
+      ],
+    })({ ownerUserId: actor.id, agentId: turn.botId, routineId: "project-lead-thread", threadId: threadIdentity.mint(),
+      instruction: "Continue this Team Lead thread. The current request is identified by its message ID. Reply as a collaborator. Ask one direct question when the request lacks an outcome, for example, 'What would you like to build?' Keep setup, readiness checks, workflow routes and internal IDs out of the conversation unless asked or needed to explain a blocker. Use the current projectContext to identify real blockers, including a source folder only when setup.missingRequiredArtifacts includes source-code. For actionable work, inspect project_workflows for the role roster and use the matching published workflow as the starting guide. Send a concrete message with project_ask_specialist when seeking specialist input, then use the reply to decide what to do next. For example, ask QA to exercise the feature in an authorized browser if automation is missing and the person supplied the test URL. Use governed work for actual workspace changes, shared Git integration, or deployment. Specialist assignments and replies appear in this thread as the work happens. " +
+        JSON.stringify({ rootMessageId: turn.rootMessageId, currentMessageId: turn.messageId, projectContext, messages, references, specialistMessages, guidance }) });
+    return workAccepted ? "I’ll get started." : reply.replyText;
+  });
   workflowScheduler = createDispatchScheduler(products, {
     onError: error => console.error("Workflow dispatch held", error instanceof Error ? error.name : "unknown"),
+    dispatchLeadTurn,
     async deliverChange(change) {
       const actor = await actorFor(change.principalId);
       const [chat] = await products.database.unsafe<{ channelId: string }>(
@@ -720,7 +877,7 @@ const app = createApp(`],
     ['      channelActivityListener.stop(),', '      workflowScheduler?.stop() ?? Promise.resolve(),\n      channelActivityListener.stop(),'],
   ]);
   edit("server/src/channels/routes.ts", [
-    ['  teamSetup?: SetupStore;', '  teamSetup?: SetupStore;\n  products?: import("../product/module").ProductModule;\n  productReadiness?: import("../product/readiness").ReadinessProbe;\n  productFeedbackTranscript?: import("../product/feedback").FeedbackTranscript;\n  workflowActivities?: import("../product/workflow-activity-routes").WorkflowActivityHandler;'],
+    ['  teamSetup?: SetupStore;', '  teamSetup?: SetupStore;\n  products?: import("../product/module").ProductModule;\n  productReadiness?: import("../product/readiness").ReadinessProbe;\n  productFeedbackTranscript?: import("../product/feedback").FeedbackTranscript;\n  workflowActivities?: import("../product/workflow-activity-routes").WorkflowActivityHandler;\n  productLeadThreads?: boolean;'],
   ]);
   edit("server/src/app.ts", [
     ['import { readTeamIntake } from "./channels/team-intake";',

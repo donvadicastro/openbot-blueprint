@@ -1,0 +1,20 @@
+create table if not exists bp_thread_specialist_messages (
+  project_id text not null,
+  lead_run_id text not null,
+  id text not null,
+  claim_id text not null,
+  recipient_assignment_id text not null,
+  recipient_bot_id text not null,
+  recipient_revision integer not null,
+  task text not null check (length(trim(task)) between 1 and 8000),
+  task_digest text not null,
+  created_at timestamptz not null default clock_timestamp(),
+  state text not null default 'Running' check (state in ('Running','Answered','Uncertain')),
+  answer text check (length(trim(answer)) between 1 and 16000),
+  answered_at timestamptz,
+  primary key(project_id,id),
+  unique(project_id,lead_run_id,recipient_assignment_id,task_digest),
+  check ((state='Answered') = (answer is not null and answered_at is not null)),
+  foreign key(project_id,lead_run_id) references bp_team_lead_turns(project_id,run_id),
+  foreign key(project_id,recipient_assignment_id) references bp_assignments(project_id,id)
+);

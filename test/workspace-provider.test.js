@@ -302,3 +302,24 @@ test('workspace reset returns the project to its baseline once per key', async t
   assert.deepEqual(await provider.resetWorkspace(id, 'op-3'), { status: 'uncertain' });
   await assert.rejects(provider.resetWorkspace(id, 'bad key!'));
 });
+
+test('draft preparation uses one immutable binding per work item and rejects malformed keys', async t => {
+  const { mkdtemp, rm } = await import('node:fs/promises');
+  const { tmpdir } = await import('node:os');
+  const { join } = await import('node:path');
+  const { LimaWorkspaceProvider } = await import('../dist/deploy/workspace-provider/lima.js');
+  const root = await mkdtemp(join(tmpdir(), 'openbot-drafts-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const provider = new LimaWorkspaceProvider('ignored', join(root,'instances'));
+  const id = provider.id('install','project'), calls = [];
+  provider.command = async args => {
+    calls.push(args);
+    return { stdout: 'ready ' + 'e'.repeat(40) + '\n', stderr: '' };
+  };
+  const a = 'a'.repeat(64), b = 'b'.repeat(64), src = 'c'.repeat(40);
+  assert.deepEqual(await provider.prepareDraft(id,a,src), { status: 'ready', baseCommit: 'e'.repeat(40) });
+  assert.deepEqual(await provider.prepareDraft(id,b,src), { status: 'ready', baseCommit: 'e'.repeat(40) });
+  assert.deepEqual(calls.map(args => args.slice(-2)), [[a,src],[b,src]]);
+  await assert.rejects(provider.prepareDraft(id,'../project',src), /draft binding/);
+  assert.equal(calls.length,2);
+});

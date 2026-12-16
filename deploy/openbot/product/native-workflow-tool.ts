@@ -5,6 +5,7 @@ import { requireNativeBotContext, type VerifiedNativeRun } from "./native-contex
 import { reviseWorkStrategy, saveWorkflowSelection } from "./workflow-routing.js";
 import { inspectStrategy } from "./work-strategy.js";
 import { decideChange } from "./monitored-changes.js";
+import { requireTeamLeadTurn } from "./team-lead-threads.js";
 
 type Callback = { name: string; args: Record<string, unknown>; botId: string; actorId: string; run: VerifiedNativeRun };
 const refusal = "Refused. The Team Lead cannot prepare this workflow in the current conversation.";
@@ -124,21 +125,27 @@ export async function callNativeWorkflowTool(module: ProductModule, actor: Produ
         where a.project_id=$1 and a.id=$2 and a.native_bot_id=$3 for share of a,p,b`,
       [context.project.id, context.assignmentId, run.botId]);
       if (!binding || binding.role !== binding.leadRole) throw new ProductError(403, "project_permission_denied", refusal);
-      return context;
+      const thread = !eventTurn && run.leadClaimId && run.runId
+        ? await requireTeamLeadTurn(tx, { projectId: context.project.id, channelId: context.channelId,
+          authorId: actor.id, botId: run.botId, runId: run.runId, claimId: run.leadClaimId })
+        : undefined;
+      return { ...context, thread };
     }
     const context = await module.database.begin(resolve);
     const key = "native-workflow:" + createHash("sha256").update(JSON.stringify(eventTurn ? [run.actorId, run.botId, run.runId, changeId] : [run.actorId, run.botId, run.runId])).digest("hex");
     const result = await saveWorkflowSelection(module, actor, context.project.id, {
       channelId: context.channelId, request: input.args.request, ...(eventTurn ? { change: { id: changeId as string } } : {}),
+      ...(context.thread ? { thread: context.thread } : {}),
       ...(input.args.strategy !== undefined ? { strategy: input.args.strategy } : {}),
       interpretation: input.args.interpretation as Parameters<typeof saveWorkflowSelection>[3]["interpretation"],
       // Identities come from the signed run; the message and reason are descriptive references only.
       lead: { assignmentId: context.assignmentId, botId: run.botId, runId: run.runId,
-        ...(input.args.messageId !== undefined ? { messageId: input.args.messageId } : {}),
+        ...(context.thread ? { messageId: context.thread.rootMessageId } : input.args.messageId !== undefined ? { messageId: input.args.messageId } : {}),
         ...(input.args.reason !== undefined ? { reason: input.args.reason } : {}) },
     }, key, module.schema, async tx => {
       const current = await resolve(tx);
-      if (current.project.id !== context.project.id || current.channelId !== context.channelId || current.assignmentId !== context.assignmentId) {
+      if (current.project.id !== context.project.id || current.channelId !== context.channelId || current.assignmentId !== context.assignmentId ||
+          current.thread?.threadId !== context.thread?.threadId) {
         throw new ProductError(409, "project_binding_changed", refusal);
       }
     });

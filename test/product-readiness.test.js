@@ -40,9 +40,10 @@ function fixture() {
       if (sql.includes('from bp_assignments where')) return [assignment];
       if (sql.includes('from bp_artifacts')) return [];
       if (sql.includes('from bp_project_vms')) return [];
-      if (sql.includes('left join bp_readiness r')) return saved.length ? saved : [{ assignmentId: assignment.id, roleKey: assignment.roleKey, status: 'Pending', evidence: { reason: 'Waiting for the assigned bot to report readiness.', checks: [] } }];
+      if (sql.includes("status='Ready' and issues='[]'::jsonb")) return saved.at(-1)?.status === 'Ready' && !saved.at(-1).issues.length ? [saved.at(-1)] : [];
+      if (sql.includes('left join bp_readiness r')) return saved.length ? [saved.at(-1)] : [{ assignmentId: assignment.id, roleKey: assignment.roleKey, status: 'Pending', evidence: { reason: 'Waiting for the assigned bot to report readiness.', checks: [] } }];
       if (sql.includes('insert into bp_readiness')) {
-        saved.push({ assignmentId: args[1], status: args[4], evidence: JSON.parse(args[5]),
+        saved.push({ assignmentId: args[1], inputDigest: args[3], status: args[4], evidence: JSON.parse(args[5]),
           capabilities: JSON.parse(args[6]), issues: JSON.parse(args[7]) });
       }
       if (sql.includes('update bp_projects set state=')) {
@@ -53,7 +54,7 @@ function fixture() {
     },
     async begin(callback) { return callback(this); },
   };
-  return { project, saved, module: { database, async definitionFor() { return { business }; } } };
+  return { project, assignment, saved, module: { database, async definitionFor() { return { business }; } } };
 }
 
 test('a missing bot response keeps the project blocked', async () => {
@@ -156,6 +157,36 @@ test('a bot must report every declared check with evidence', async () => {
     return { ready: true, checks: [{ id: 'role-ready', passed: true, evidence: 'checked by qa-bot' }] };
   }).refresh({ id: 'owner', role: 'user' }, 'project-a');
   assert.equal(g.project.state, 'Operational');
+});
+
+test('readiness preserves a green report for the same probe scope and retries changed or warning results', async () => {
+  const f = fixture();
+  const actor = { id: 'owner', role: 'user' };
+  const projectId = 'project-a';
+  let warnings = [];
+  let attempts = 0;
+  const readiness = readinessOperations(f.module, async () => {
+    attempts++;
+    return { ready: true, checks: [{ id: 'role-ready', passed: true, evidence: 'verified' }], issues: warnings };
+  });
+  await readiness.refresh(actor, projectId);
+  const original = f.saved[0];
+  await readiness.refresh(actor, projectId);
+  assert.equal(attempts, 1);
+  assert.deepEqual(f.saved, [original]);
+  assert.equal(f.project.state, 'Operational');
+
+  await readiness.refresh({ ...actor, id: 'second-manager' }, projectId);
+  assert.equal(attempts, 2);
+  f.assignment.revision++;
+  warnings = [{ severity: 'warning', message: 'Optional service unavailable' }];
+  await readiness.refresh({ ...actor, id: 'second-manager' }, projectId);
+  assert.equal(attempts, 3);
+  assert.notEqual(f.saved[2].inputDigest, f.saved[1].inputDigest);
+  warnings = [];
+  await readiness.refresh({ ...actor, id: 'second-manager' }, projectId);
+  assert.equal(attempts, 4);
+  assert.deepEqual(f.saved.at(-1).issues, []);
 });
 
 test('malformed bot readiness output is blocked without crashing or being persisted as evidence', async () => {

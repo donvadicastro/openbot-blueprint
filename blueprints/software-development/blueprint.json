@@ -3,7 +3,7 @@
   "schemaVersion": "1.0",
   "id": "software-development",
   "name": "Software Development",
-  "version": "1.0.9",
+  "version": "1.0.10",
   "projectType": "software-development",
   "description": "An extensible team for taking a software request from scoped intent to independently reviewed, verified delivery.",
   "entrypoint": "team-lead",
@@ -1321,8 +1321,9 @@
       {
         "id": "release",
         "agentId": "operations",
-        "responsibility": "Prepare approved releases and verify deployment.",
+        "responsibility": "Integrate verified changes and prepare approved releases.",
         "actions": [
+          "integrate",
           "prepare-release",
           "deploy"
         ],
@@ -2390,6 +2391,37 @@
         "approvalRequired": false
       },
       {
+        "id": "integrate",
+        "role": "release",
+        "inputTypes": [
+          "candidate",
+          "qa-evidence"
+        ],
+        "outputTypes": [],
+        "prerequisites": [],
+        "results": [
+          {
+            "status": "succeeded",
+            "requiredOutputTypes": [],
+            "requiredEvidence": [
+              "result"
+            ]
+          },
+          {
+            "status": "failed",
+            "requiredOutputTypes": [],
+            "requiredEvidence": [
+              "result"
+            ]
+          }
+        ],
+        "retry": {
+          "maxAttempts": 1,
+          "delaySeconds": 5
+        },
+        "approvalRequired": false
+      },
+      {
         "id": "prepare-release",
         "role": "release",
         "inputTypes": [
@@ -2533,6 +2565,7 @@
         "startPhase": "clarify",
         "terminalPhases": [
           "verified",
+          "integrated",
           "released"
         ],
         "phases": [
@@ -2565,7 +2598,15 @@
             "action": "deploy"
           },
           {
+            "id": "integrate",
+            "action": "integrate"
+          },
+          {
             "id": "verified",
+            "terminal": true
+          },
+          {
+            "id": "integrated",
             "terminal": true
           },
           {
@@ -2657,6 +2698,24 @@
             }
           },
           {
+            "from": "verify",
+            "to": "integrate",
+            "when": {
+              "status": "succeeded",
+              "recordType": "qa-evidence",
+              "field": "verdict",
+              "equals": "passed",
+              "decision": "integrate"
+            }
+          },
+          {
+            "from": "integrate",
+            "to": "integrated",
+            "when": {
+              "status": "succeeded"
+            }
+          },
+          {
             "from": "prepare-release",
             "to": "deploy",
             "when": {
@@ -2668,6 +2727,30 @@
             "to": "released",
             "when": {
               "status": "succeeded"
+            }
+          },
+          {
+            "from": "integrate",
+            "to": "implement",
+            "when": {
+              "status": "failed",
+              "decision": "rework-integration"
+            }
+          },
+          {
+            "from": "deploy",
+            "to": "implement",
+            "when": {
+              "status": "failed",
+              "decision": "rework-release"
+            }
+          },
+          {
+            "from": "integrate",
+            "to": "integrate",
+            "when": {
+              "status": "failed",
+              "decision": "recheck-integration"
             }
           }
         ]

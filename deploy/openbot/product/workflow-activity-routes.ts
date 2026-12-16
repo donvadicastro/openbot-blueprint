@@ -3,6 +3,7 @@ import { Hono } from "hono";
 import type { PhaseRequest } from "./phase-activity.js";
 
 export type PhaseOutcome = { kind: "advance"; nextPhase: string; delaySeconds?: number } | { kind: "wait"; decisionId: string; question: string }
+  | { kind: "coordination-wait"; holdId: string; reason: string }
   | { kind: "complete"; result: string } | { kind: "blocked" | "uncertain"; reason: string };
 export type WorkflowActivityHandler = {
   execute(request: PhaseRequest & { decision?: { id: string; value: unknown } }): Promise<PhaseOutcome>;

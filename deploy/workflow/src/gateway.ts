@@ -65,6 +65,18 @@ export function workflowGateway(client: WorkflowClient, token: string, taskQueue
       if (binding.installationId !== run.installationId || binding.projectId !== run.projectId || binding.runId !== run.runId) return reply(response, 404, { error: 'Run not found.' });
       const snapshot = await handle.query<WorkflowSnapshot>('snapshot');
       if (request.url === '/status') return reply(response, 200, { snapshot });
+      if (request.url === '/coordination-resume') {
+        const holdId = payload.holdId;
+        if (run.planDigest !== binding.planDigest || typeof holdId !== 'string' || !/^[a-f0-9-]{36}$/.test(holdId)) {
+          return reply(response, 409, { error: 'Invalid coordination binding.' });
+        }
+        if (await handle.query<boolean, [string]>('coordinationResumed', holdId)) return reply(response, 202, { accepted: true });
+        if (snapshot.state !== 'waiting' || snapshot.holdId !== holdId) {
+          return reply(response, 409, { error: 'This run is not waiting for that coordination hold.' });
+        }
+        await handle.signal('resumeCoordination', holdId);
+        return reply(response, 202, { accepted: true });
+      }
       if (request.url === '/decision') {
         if (typeof payload.decisionId !== 'string' || !('value' in payload)) return reply(response, 409, { error: 'This run is not waiting for that decision.' });
         const previous = await handle.query<{ found: boolean; value?: unknown }, [string]>('decision', payload.decisionId);

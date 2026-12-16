@@ -6,7 +6,7 @@ import { requireReadyReports } from "./readiness-gate.js";
 
 export type WorkspaceActionContext = {
   actor: ProductActor; projectId: string; assignmentId: string; nativeBotId: string;
-  actionId: string; tool: string; operationKey: string; channelId?: string; qaRevision?: string;
+  actionId: string; tool: string; operationKey: string; channelId?: string; qaRevision?: string; draft?: string;
 };
 
 /** Only call from a native authenticated bot turn; do not accept its identity or tool from user input. */
@@ -88,6 +88,7 @@ export async function authorizedWorkspaceActionInTransaction(module: ProductModu
     project.id, context.assignmentId, context.actionId, context.tool, context.operationKey,
   ])).digest("hex");
   return workspaceCall(argv ? "run" : "reconcile", { ...binding, operationKey,
+    ...(context.draft ? { draft: context.draft } : {}),
     ...(argv ? { argv, ...(context.qaRevision ? { qa: { revision: context.qaRevision } } : {}) } : {}) });
 }
 

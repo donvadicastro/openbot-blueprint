@@ -1,20 +1,28 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, writeFile, rm, readFile } from 'node:fs/promises';
+import { mkdtemp, mkdir, copyFile, writeFile, rm, readFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
 
 const directory = await mkdtemp(join(tmpdir(), 'blueprint-canonical-chat-'));
+const source = join(directory,'source');
+await mkdir(join(source,'contract'),{ recursive:true });
+await writeFile(join(source,'package.json'),'{"type":"module"}');
+for (const name of ['canonical-chat.ts','team-lead-threads.ts','thread-specialist-data.ts','access.ts','store.ts']) {
+  await copyFile(resolve('deploy/openbot/product',name),join(source,name));
+}
+await copyFile(resolve('src/schema.ts'),join(source,'contract/schema.ts'));
 execFileSync(resolve('node_modules/.bin/tsc'), [
   '--ignoreConfig', '--strict', '--skipLibCheck', '--types', 'node',
   '--target', 'ES2022', '--module', 'NodeNext', '--moduleResolution', 'NodeNext',
-  '--rootDir', resolve('deploy/openbot/product'), '--outDir', directory,
-  resolve('deploy/openbot/product/canonical-chat.ts'),
+  '--rootDir', source, '--outDir', directory,
+  join(source,'canonical-chat.ts'), join(source,'team-lead-threads.ts'),
 ], { stdio: 'pipe' });
 await writeFile(join(directory, 'package.json'), '{"type":"module"}');
 const { ensureCanonicalChat, authorizedTeamLeadChannel, linkVerifiedSource } = await import(pathToFileURL(join(directory, 'canonical-chat.js')).href);
+const { acceptTeamLeadMessage } = await import(pathToFileURL(join(directory, 'team-lead-threads.js')).href);
 test.after(() => rm(directory, { recursive: true, force: true }));
 
 // In-memory stand-in for the product tables with a per-key advisory lock released at transaction end.
@@ -133,4 +141,43 @@ test('a source channel cannot be linked to a second project', async () => {
     await linkVerifiedSource(tx, 'project', 'channel');
     await assert.rejects(linkVerifiedSource(tx, 'other', 'channel'), error => error.code === 'legacy_project_conflict');
   });
+});
+
+test('thread intake reuses only the same message, never matches separate messages by text', async () => {
+  const roots = new Map(), messages = new Map(), turns = new Map();
+  let allowed = true;
+  const tx = { async unsafe(sql, args = []) {
+    if (sql.includes('from bp_projects p join bp_memberships')) return allowed ? [{ id: 'project', state: 'Operational', permissions: ['read', 'work'] }] : [];
+    if (sql.includes('from bp_project_chats')) return args[1] === 'channel' ? [{ channelId: 'channel', botId: 'lead' }] : [];
+    if (sql.includes('pg_advisory_xact_lock')) return [];
+    if (sql.includes('join bp_team_lead_turns')) return messages.has(args[2]) ? [messages.get(args[2])] : [];
+    if (sql.includes('from bp_team_lead_threads')) return roots.has(args[2]) ? [roots.get(args[2])] : [];
+    if (sql.includes('insert into bp_team_lead_threads')) {
+      roots.set(args[1], { id: args[1], rootMessageId: args[3] }); return [];
+    }
+    if (sql.includes('insert into bp_team_lead_thread_messages')) {
+      messages.set(args[3], { id: args[2], rootMessageId: roots.get(args[2]).rootMessageId, authorId: args[4], digest: args[5] });
+      return [];
+    }
+    if (sql.includes('insert into bp_team_lead_turns')) { turns.set(args[3], args[4]); return []; }
+    if (sql.includes('insert into bp_team_lead_turn_intents')) return [];
+    throw new Error(sql);
+  } };
+  const actor = { id: 'u', role: 'user' };
+  const intake = (input, channel = 'channel') => acceptTeamLeadMessage(tx, actor, 'project', channel, input);
+  const root = { messageId: 'm1', text: 'Same text' };
+  const a = await intake(root);
+  assert.deepEqual(await intake(root), a);
+  await assert.rejects(intake({ ...root, text: 'Changed' }), error => error.code === 'thread_message_conflict');
+  const b = await intake({ ...root, messageId: 'm2' });
+  assert.notEqual(a.threadId, b.threadId);
+  const reply = { ...root, messageId: 'm3', threadId: a.threadId };
+  assert.equal((await intake(reply)).threadId, a.threadId);
+  await assert.rejects(intake({ ...reply, threadId: b.threadId }), error => error.code === 'thread_message_conflict');
+  await assert.rejects(intake({ messageId: 'm4', text: 'Another reply', threadId: 'unknown' }), error => error.status === 404);
+  await assert.rejects(intake(root, 'noncanonical'), error => error.status === 404);
+  allowed = false;
+  await assert.rejects(intake(root), error => error.status === 404);
+  assert.equal(roots.size, 2);
+  assert.equal(turns.size, 3);
 });

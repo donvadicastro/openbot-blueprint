@@ -48,6 +48,7 @@ services:
         condition: service_started
 EOF
 compose() { docker compose -p "$COMPOSE_PROJECT_NAME" -f "$root/docker-compose.yml" -f "$scratch/override.yml" "$@"; }
+start_workflow_worker() { docker start "$(compose ps -a -q workflow-worker)" >/dev/null; }
 cleanup() {
   result=$?
   if [ "$result" -ne 0 ]; then
@@ -215,7 +216,7 @@ fi
 
 compose stop workflow-worker >/dev/null
 compose exec -T workflow-fixture bun -e 'const r=await fetch("http://127.0.0.1:4320/fixture-answer",{method:"POST"}); if(!r.ok) process.exit(1)'
-compose start workflow-worker >/dev/null
+start_workflow_worker
 compose exec -T workflow-fixture bun -e 'await fetch("http://127.0.0.1:4320/fixture-retry",{method:"POST"})'
 attempt=0
 while :; do
@@ -232,7 +233,7 @@ while :; do
 done
 compose stop workflow-worker >/dev/null
 compose exec -T workflow-fixture bun -e 'const r=await fetch("http://127.0.0.1:4320/fixture-answer",{method:"POST"}); if(!r.ok) process.exit(1)'
-compose start workflow-worker >/dev/null
+start_workflow_worker
 attempt=0
 while :; do
   compose exec -T workflow-fixture bun -e 'await fetch("http://127.0.0.1:4320/fixture-retry",{method:"POST"})' >/dev/null 2>&1 || true
@@ -257,7 +258,7 @@ while :; do
 done
 compose stop workflow-worker >/dev/null
 compose exec -T workflow-fixture bun -e 'const v=await (await fetch("http://127.0.0.1:4320/fixture-safe-retry-status")).json(); if(v.turns!==1 || v.retries!==1) process.exit(1)'
-compose start workflow-worker >/dev/null
+start_workflow_worker
 for decision_kind in clarification choice; do
   attempt=0
   while :; do
@@ -268,7 +269,7 @@ for decision_kind in clarification choice; do
 done
   compose stop workflow-worker >/dev/null
   compose exec -T workflow-fixture bun -e 'const r=await fetch("http://127.0.0.1:4320/fixture-safe-retry-answer",{method:"POST"}); if(!r.ok) process.exit(1)'
-  compose start workflow-worker >/dev/null
+  start_workflow_worker
 done
 attempt=0
 while :; do

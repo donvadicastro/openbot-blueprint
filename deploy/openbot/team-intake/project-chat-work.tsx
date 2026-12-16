@@ -2,8 +2,11 @@ import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 're
 import { createPortal } from 'react-dom';
 import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
 import { IconX } from '@tabler/icons-react';
+import { Streamdown, defaultRehypePlugins } from 'streamdown';
 import { tryClient } from '@/lib/client';
-import { BusinessProjects, QaProgressView, type WorkDetail } from './business-projects';
+import { markdownComponents } from '@/lib/markdown';
+import { BusinessProjects, OutcomeRetirementForm, QaProgressView, type WorkDetail } from './business-projects';
+import { DomainRecordCard, projectReportHref } from './domain-record-card';
 import { workflowStatusMessage } from './workflow-status-message';
 
 type WorkSummary = { id: string; request: string; conversationId: string; runState?: string | null; runPhase?: string | null };
@@ -12,17 +15,30 @@ type QaState = { projectId: string; conversationId: string; workItemId: string; 
   records: { type: string; revisionId: string; stale: boolean; fields: Record<string, unknown> }[];
   qaProgress: WorkDetail['runs'][number]['qaProgress'] };
 
+function useChatWorkDetail(projectId: string, workItemId: string, enabled: boolean) {
+  return useQuery({ queryKey: ['chat-work-detail', projectId, workItemId], enabled, refetchInterval: 5000,
+    queryFn: async ({ signal }): Promise<WorkDetail> => {
+      const response = await tryClient(`/api/products/${encodeURIComponent(projectId)}/work-items/${encodeURIComponent(workItemId)}`, { signal });
+      if (!response.ok) throw new Error('Work details are unavailable.');
+      return ((await response.json()) as { workItem: WorkDetail }).workItem;
+    } });
+}
+
 /** Show only work originating in this conversation and use the blueprint's QA view. */
-export function ProjectChatWork({ projectId, conversationId }: { projectId: string; conversationId: string }) {
+export function ProjectChatWork({ projectId, conversationId, workItemId, threadId }: {
+  projectId: string; conversationId: string; workItemId?: string; threadId?: string;
+}) {
   const [picked, setSelected] = useState('');
   const [selectedView, setSelectedView] = useState('');
   // Work records and evidence stay behind this on-demand control until opened
   const [open, setOpen] = useState(false);
-  const items = useQuery({ queryKey: ['chat-work', projectId, conversationId], refetchInterval: 10000,
+  const items = useQuery({ queryKey: ['chat-work', projectId, conversationId, workItemId], refetchInterval: 10000,
     queryFn: async ({ signal }): Promise<WorkSummary[]> => {
-      const response = await tryClient(`/api/products/${encodeURIComponent(projectId)}/work-items`, { signal });
+      const filter = workItemId ? `?workItemId=${encodeURIComponent(workItemId)}` : '';
+      const response = await tryClient(`/api/products/${encodeURIComponent(projectId)}/work-items${filter}`, { signal });
       if (!response.ok) throw new Error('Project work is unavailable.');
-      return ((await response.json()) as { workItems: WorkSummary[] }).workItems.filter(item => item.conversationId === conversationId);
+      return ((await response.json()) as { workItems: WorkSummary[] }).workItems.filter(item =>
+        item.conversationId === conversationId && (!workItemId || item.id === workItemId));
     } });
   const blueprint = useQuery({ queryKey: ['chat-blueprint', projectId],
     queryFn: async ({ signal }): Promise<RoleView[]> => {
@@ -38,52 +54,67 @@ export function ProjectChatWork({ projectId, conversationId }: { projectId: stri
   // Select the newest work item so its outcome is shown without a click
   const selected = items.data?.find(item => item.id === picked)?.id ?? items.data?.[0]?.id ?? '';
   const visible = !items.isError && items.data?.some(item => item.id === selected);
-  const detail = useQuery({ queryKey: ['chat-work-detail', projectId, selected], enabled: Boolean(visible), refetchInterval: 5000,
-    queryFn: async ({ signal }): Promise<WorkDetail> => {
-      const response = await tryClient(`/api/products/${encodeURIComponent(projectId)}/work-items/${encodeURIComponent(selected)}`, { signal });
-      if (!response.ok) throw new Error('Work details are unavailable.');
-      return ((await response.json()) as { workItem: WorkDetail }).workItem;
-    } });
-  const preferredRole = detail.data?.runs.some(run => run.qaProgress.length > 0) ? 'qa' : 'team-lead';
+  const detail = useChatWorkDetail(projectId,selected,Boolean(visible));
+  const work = !detail.isError && detail.data?.conversationId === conversationId && detail.data.id === selected ? detail.data : undefined;
+  const runs = work?.runs ?? [];
+  const preferredRole = runs.some(run => run.qaProgress.length > 0) ? 'qa' : 'team-lead';
   const activeView = blueprint.data?.find(view => view.id === selectedView) ?? blueprint.data?.find(view => view.role === preferredRole) ?? blueprint.data?.[0];
   const approvalView = blueprint.data?.find(view => view.recordTypes.includes('release-target') && view.recordTypes.includes('qa-evidence'));
-  if (items.isError || !items.data?.length) return null;
+  if (!workItemId && (items.isError || !items.data?.length)) return null;
+  const workItems = items.isError ? [] : items.data ?? [];
   // Finished runs are announced outside the collapsible panel so nobody has to open it to learn the outcome
-  const finished = items.data.filter(item => item.runState === 'Completed' || item.runState === 'Blocked').slice(0, 3);
+  const finished = workItems.filter(item => item.runState === 'Completed' || item.runState === 'Blocked').slice(0, 3);
   return <>
-  {visible && !detail.isError && detail.data?.conversationId === conversationId && detail.data.runs.filter(run => run.canRecover).map(run =>
+  {runs.filter(run => run.canRecover).map(run =>
     <WorkflowStatus key={run.id} projectId={projectId} workItemId={selected} runId={run.id} phase={run.currentPhase}
-      request={items.data?.find(item => item.id === selected)?.request ?? ''} attempt={run.attempts.at(-1)} />)}
-  {finished.length > 0 && <div className="max-h-24 space-y-1 overflow-y-auto border-b px-3 py-2 text-sm" role="status" aria-label="Finished work">
+      request={work?.request ?? ''} attempt={run.attempts.at(-1)} />)}
+  {!threadId && finished.length > 0 && <div className="max-h-24 space-y-1 overflow-y-auto border-b px-3 py-2 text-sm" role="status" aria-label="Finished work">
     {finished.map(item => <p key={item.id}>
       <span className="font-medium">{item.runState === 'Completed' ? `Run finished (${item.runPhase ?? 'complete'})` : 'Run blocked'}</span>{': '}{item.request}{' '}
       <button type="button" className="underline" onClick={() => { setSelected(item.id); setOpen(true); }}>Show outcome</button>
     </p>)}
   </div>}
+  {threadId && runs.flatMap(run =>
+    run.decisions.filter(decision => decision.state === 'Pending').map(decision =>
+      <ChatDecision key={`${run.id}:${decision.id}`} projectId={projectId} workItemId={selected} runId={run.id}
+        decision={decision} threadId={threadId} onSaved={() => { void detail.refetch(); }} />))}
   <details className="border-b px-3 py-2 text-sm" open={open} onToggle={event => setOpen(event.currentTarget.open)}>
-    <summary className="cursor-pointer font-medium">Project work in this conversation</summary>
+    <summary className="cursor-pointer font-medium">{threadId ? 'Work details' : 'Project work in this conversation'}</summary>
     <div className="max-h-[35vh] space-y-2 overflow-y-auto py-2">
-      {visible && !detail.isError && detail.data?.conversationId === conversationId && detail.data.runs.map(run =>
-        <ProcessTree key={run.id} projectId={projectId} workItemId={selected} run={run} />)}
-      <ul>{items.data.map(item => <li key={item.id}><button type="button" className="text-left underline" aria-pressed={selected === item.id} onClick={() => setSelected(item.id)}>{item.request}</button></li>)}</ul>
-      {visible && !!blueprint.data?.length && <label className="block">Specialist view{' '}
+      {workItems.length === 1 && <p className="whitespace-pre-wrap break-words">{workItems[0].request}</p>}
+      {workItems.length > 1 && <ul>{workItems.map(item => <li key={item.id}>
+        <button type="button" className="text-left underline" aria-pressed={selected === item.id} onClick={() => setSelected(item.id)}>{item.request}</button>
+      </li>)}</ul>}
+      {(items.isPending || (visible && detail.isPending)) && <p role="status">Loading work details…</p>}
+      {(items.isError || (visible && (detail.isError || (detail.isSuccess && !work)))) &&
+        <p role="status">Work details are unavailable.{' '}
+          <button type="button" className="underline" onClick={() => { void (items.isError ? items.refetch() : detail.refetch()); }}>Retry</button>
+        </p>}
+      {items.isSuccess && !workItems.length && <p role="status">This work item is unavailable.</p>}
+      {work && !runs.length && <p role="status">No workflow runs yet.</p>}
+      {runs.length > 0 && blueprint.isError && <p role="status">Specialist views are unavailable.{' '}
+        <button type="button" className="underline" onClick={() => { void blueprint.refetch(); }}>Retry</button>
+      </p>}
+      {runs.length > 0 && (blueprint.data?.length ?? 0) > 1 && <label className="block">Specialist view{' '}
         <select className="rounded border bg-background px-2 py-1" value={activeView?.id ?? ''} onChange={event => setSelectedView(event.target.value)}>
-          {blueprint.data.map(view => <option key={view.id} value={view.id}>{view.label}</option>)}
+          {blueprint.data?.map(view => <option key={view.id} value={view.id}>{view.label}</option>)}
         </select>
       </label>}
-      {visible && !detail.isError && detail.data?.conversationId === conversationId && detail.data.runs.map(run => <div key={run.id} className="space-y-2 rounded border p-2">
+      {runs.map(run => <div key={run.id} className="space-y-2 rounded border p-2">
+        {!blueprint.isError && activeView && <LiveDomainView key={activeView.id} projectId={projectId} conversationId={conversationId} workItemId={selected} runId={run.id} view={activeView} releaseSummary={activeView.id === approvalView?.id} />}
         <p>Phase {run.currentPhase}{run.canRecover ? null : ` · ${run.state}`}</p>
         {run.attempts.at(-1) && !run.canRecover && <p>Attempt {run.attempts.at(-1)?.retryNumber ?? 1} · {run.attempts.at(-1)?.state}</p>}
         {run.attempts.at(-1)?.reason && <p>{run.attempts.at(-1)?.reason}</p>}
+        {run.coordination && <div role="status"><p>{run.coordination.reason}</p><p>{run.coordination.nextAction}</p></div>}
         {run.state === 'Running' && run.attempts.at(-1)?.feedbackClarification && <p role="status">Waiting for feedback clarification. Clarify the conflicting feedback with the specialist to continue.</p>}
         {run.state === 'Running' && run.attempts.at(-1)?.state === 'Running' && !!run.attempts.at(-1)?.rejections?.length && <p role="status">The specialist result was rejected and needs attention.</p>}
-
-        {!blueprint.isError && activeView && <LiveDomainView key={activeView.id} projectId={projectId} conversationId={conversationId} workItemId={selected} runId={run.id} viewId={activeView.id} releaseSummary={activeView.id === approvalView?.id} />}
         {!blueprint.isError && approvalView && approvalView.id !== activeView?.id && (run.decisions.some(decision => decision.state === 'Pending' && decision.approval) || (run.state === 'Completed' && run.currentPhase === 'released')) && <div className="space-y-1">
           <p className="font-medium">Release evidence</p>
-          <LiveDomainView key={approvalView.id} projectId={projectId} conversationId={conversationId} workItemId={selected} runId={run.id} viewId={approvalView.id} releaseSummary />
+          <LiveDomainView key={approvalView.id} projectId={projectId} conversationId={conversationId} workItemId={selected} runId={run.id} view={approvalView} releaseSummary showHeading={false} />
         </div>}
-        {run.decisions.filter(decision => decision.state === 'Pending').map(decision => <ChatDecision key={decision.id} projectId={projectId} workItemId={selected} runId={run.id} decision={decision} onSaved={() => { void detail.refetch(); }} />)}
+        {run.retirement && <OutcomeRetirementForm key={JSON.stringify(run.retirement)} projectId={projectId} runId={run.id} retirement={run.retirement} onSaved={() => { void detail.refetch(); }} />}
+        {!threadId && run.decisions.filter(decision => decision.state === 'Pending').map(decision => <ChatDecision key={decision.id} projectId={projectId} workItemId={selected} runId={run.id} decision={decision} onSaved={() => { void detail.refetch(); }} />)}
+        <ProcessTree projectId={projectId} workItemId={selected} run={run} />
       </div>)}
     </div>
   </details>
@@ -172,8 +203,8 @@ function RecoveryButton({ projectId, workItemId, runId }: { projectId: string; w
   return <div><button className="mt-2 rounded border border-current px-3 py-1 font-medium" type="button" disabled={pending} onClick={() => void recover()}>Check for a recoverable result</button>{message && <p role="status">{message}</p>}</div>;
 }
 
-function ChatDecision({ projectId, workItemId, runId, decision, onSaved }: { projectId: string; workItemId: string; runId: string;
-  decision: WorkDetail['runs'][number]['decisions'][number]; onSaved: () => void }) {
+function ChatDecision({ projectId, workItemId, runId, decision, threadId, onSaved }: { projectId: string; workItemId: string; runId: string;
+  decision: WorkDetail['runs'][number]['decisions'][number]; threadId?: string; onSaved: () => void }) {
   const [answer, setAnswer] = useState('');
   const [pending, setPending] = useState(false);
   const [error, setError] = useState('');
@@ -182,7 +213,7 @@ function ChatDecision({ projectId, workItemId, runId, decision, onSaved }: { pro
     setPending(true); setError('');
     try {
       const response = await tryClient(`/api/products/${encodeURIComponent(projectId)}/work-items/${encodeURIComponent(workItemId)}/runs/${encodeURIComponent(runId)}/decisions/${encodeURIComponent(decision.id)}`,
-        { method: 'POST', body: { value } });
+        { method: 'POST', body: { value, ...(threadId ? { threadId } : {}) } });
       if (!response.ok) {
         const body = await response.json().catch(() => null) as { error?: string } | null;
         throw new Error(body?.error || 'The decision could not be saved.');
@@ -202,19 +233,24 @@ function ChatDecision({ projectId, workItemId, runId, decision, onSaved }: { pro
   </fieldset>;
 }
 
-function LiveDomainView({ projectId, conversationId, workItemId, runId, viewId, releaseSummary = false }: { projectId: string; conversationId: string; workItemId: string; runId: string; viewId: string; releaseSummary?: boolean }) {
+function LiveDomainView({ projectId, conversationId, workItemId, runId, view, releaseSummary = false, showHeading = true }: {
+  projectId: string; conversationId: string; workItemId: string; runId: string; view: RoleView;
+  releaseSummary?: boolean; showHeading?: boolean;
+}) {
+  const viewId = view.id;
   const [state, setState] = useState<QaState | null>(null);
-  // True while the stream is down, so the shown state is marked as the last known one
-  const [interrupted, setInterrupted] = useState(false);
+  const [connection, setConnection] = useState<'loading' | 'live' | 'interrupted' | 'unavailable'>('loading');
   useEffect(() => {
     const controller = new AbortController();
     setState(null);
+    setConnection('loading');
     async function connect() {
       while (!controller.signal.aborted) {
         try {
           const path = `/api/products/${encodeURIComponent(projectId)}/work-items/${encodeURIComponent(workItemId)}/runs/${encodeURIComponent(runId)}/views/${encodeURIComponent(viewId)}/events`;
           const response = await tryClient(path, { signal: controller.signal });
-          if ([401, 403, 404].includes(response.status)) { setState(null); return; }
+          if (controller.signal.aborted) return;
+          if ([401, 403, 404].includes(response.status)) { setState(null); setConnection('unavailable'); return; }
           if (!response.ok || !response.body) throw new Error('Stream unavailable');
           const reader = response.body.getReader();
           const decoder = new TextDecoder();
@@ -222,6 +258,7 @@ function LiveDomainView({ projectId, conversationId, workItemId, runId, viewId, 
           let snapshotReceived = false;
           while (!controller.signal.aborted) {
             const next = await reader.read();
+            if (controller.signal.aborted) return;
             if (next.done) break;
             buffer += decoder.decode(next.value, { stream: true });
             buffer = buffer.replace(/\r\n/g, '\n');
@@ -236,38 +273,33 @@ function LiveDomainView({ projectId, conversationId, workItemId, runId, viewId, 
               if (event.type === 'STATE_SNAPSHOT') { snapshotReceived = true; value = event.snapshot; }
               else if (event.type === 'STATE_DELTA' && snapshotReceived && event.delta?.length === 1 && event.delta[0].op === 'replace' && event.delta[0].path === '') value = event.delta[0].value;
               else throw new Error('Invalid state sequence');
-              if (value === null) { setState(null); await reader.cancel(); break; }
+              if (value === null) { setState(null); setConnection('unavailable'); await reader.cancel(); break; }
               if (!value || value.projectId !== projectId || value.conversationId !== conversationId || value.workItemId !== workItemId || value.runId !== runId || value.viewId !== viewId || !Array.isArray(value.qaProgress) || !Array.isArray(value.records)) throw new Error('Invalid state binding');
-              setState(value); setInterrupted(false);
+              setState(value); setConnection('live');
             }
           }
-        } catch { /* Retain the last state during a transient disconnect, marked as last known. */ if (!controller.signal.aborted) setInterrupted(true); }
+          if (!snapshotReceived && !controller.signal.aborted) setConnection('interrupted');
+        } catch { /* Keep the last snapshot while retrying a transient disconnect. */ if (!controller.signal.aborted) setConnection('interrupted'); }
         if (!controller.signal.aborted) await new Promise(resolve => setTimeout(resolve, 1000));
       }
     }
     void connect();
     return () => { controller.abort(); };
   }, [projectId, conversationId, workItemId, runId, viewId]);
-  if (!state || (!state.qaProgress.length && !state.records.length)) return null;
-  const deployment = releaseSummary ? state.records.find(record => record.type === 'deployment-evidence' && record.fields.verified === true && typeof record.fields.target === 'string' && !record.stale) : undefined;
-  return <div className="space-y-2">
-    {interrupted && <p role="status">Live updates were interrupted. Showing the last known state; it refreshes when the connection returns.</p>}
+  const deployment = releaseSummary ? state?.records.find(record => record.type === 'deployment-evidence' && record.fields.verified === true && typeof record.fields.target === 'string' && !record.stale) : undefined;
+  return <section className="space-y-2" aria-label={`${view.label} work records`}>
+    {showHeading && <h3 className="font-medium">{view.label} work records</h3>}
+    {connection === 'loading' && <p role="status">Loading records…</p>}
+    {connection === 'unavailable' && <p role="status">Work records are unavailable for {view.label}.</p>}
+    {connection === 'interrupted' && <p role="status">{state ? 'Live updates were interrupted. Showing the last known records.' : 'Couldn’t load records. Retrying…'}</p>}
+    {connection === 'live' && !state?.qaProgress.length && !state?.records.length &&
+      <p role="status">No work records for {view.label} yet.</p>}
     {deployment && <p role="status" className="font-medium">Verified release to {String(deployment.fields.target)}.</p>}
-    {!!state.qaProgress.length && <QaProgressView scenarios={state.qaProgress} />}
-    {state.records.map(record => <details key={`${record.type}:${record.revisionId}`} className="rounded border p-2">
-      <summary>{record.type}{record.stale ? ' · Out of date' : ''}</summary>
-      <DomainValue value={record.fields} />
-    </details>)}
-  </div>;
-}
-
-function DomainValue({ value, depth = 0 }: { value: unknown; depth?: number }) {
-  if (value === null || value === undefined) return <span>—</span>;
-  if (typeof value !== 'object') return <span>{String(value)}</span>;
-  if (depth >= 6) return <span>Further details omitted.</span>;
-  if (Array.isArray(value)) return <ul className="list-disc space-y-1 pl-5">{value.slice(0, 50).map((item, index) => <li key={index}><DomainValue value={item} depth={depth + 1} /></li>)}{value.length > 50 && <li>Additional items omitted.</li>}</ul>;
-  const entries = Object.entries(value);
-  return <dl className="space-y-1 pl-2">{entries.slice(0, 50).map(([field, item]) => <div key={field}><dt className="font-medium">{field}</dt><dd><DomainValue value={item} depth={depth + 1} /></dd></div>)}{entries.length > 50 && <div>Additional fields omitted.</div>}</dl>;
+    {!!state?.qaProgress.length && <QaProgressView scenarios={state.qaProgress} projectId={projectId} workItemId={workItemId} runId={runId} />}
+    {state?.records.map(record => <DomainRecordCard key={`${record.type}:${record.revisionId}`}
+      type={record.type} payload={record.fields} revisionId={record.revisionId} stale={record.stale}
+      reportHref={projectReportHref(projectId,['work',workItemId,runId,viewId,record.revisionId])} />)}
+  </section>;
 }
 
 /** One history item as rendered. Identity is the original conversation plus its native message ID. */
@@ -306,19 +338,21 @@ export async function fetchProjectHistory(projectId: string, cursor: string | un
 }
 
 /** Older project messages, shown chronologically with their original author and time. Reading never starts a model run. */
-export function ProjectScrollback({ projectId, conversationId }: { projectId: string; conversationId: string }) {
+export function ProjectScrollback({ projectId, conversationId, threaded = false }: {
+  projectId: string; conversationId: string; threaded?: boolean;
+}) {
   const [open, setOpen] = useState(false);
   const listId = `bp-scrollback-${projectId}`;
   const list = useRef<HTMLUListElement>(null);
   const anchor = useRef<{ height: number; top: number } | null>(null);
-  const notices = useQuery({ queryKey: ['project-chat-notices', projectId, conversationId], refetchInterval: 3000, retry: false,
+  const notices = useQuery({ queryKey: ['project-chat-notices', projectId, conversationId], enabled: !threaded, refetchInterval: 3000, retry: false,
     queryFn: async ({ signal }) => {
       const response = await tryClient(`/api/products/${encodeURIComponent(projectId)}/chat-notices/${encodeURIComponent(conversationId)}`, { signal });
       if (!response.ok) throw new Error('Project notices are unavailable.');
       return normalizeHistoryPage(await response.json()).items;
     },
   });
-  const latest = notices.isSuccess ? notices.data : [];
+  const latest = !threaded && notices.isSuccess ? notices.data : [];
   const history = useInfiniteQuery({
     queryKey: ['project-history', projectId], enabled: open, retry: false,
     initialPageParam: undefined as string | undefined,
@@ -328,7 +362,7 @@ export function ProjectScrollback({ projectId, conversationId }: { projectId: st
   // Pages arrive newest first; each page is chronological. The current conversation is already shown by the chat itself.
   const seen = new Set(latest.map(item => item.id));
   const items = [...(history.data?.pages ?? [])].reverse().flatMap(page => page.items).filter(item => {
-    if ((item.conversationId === conversationId && item.kind === 'message') || seen.has(item.id)) return false;
+    if ((threaded ? item.kind === 'notice' : item.conversationId === conversationId && item.kind === 'message') || seen.has(item.id)) return false;
     seen.add(item.id);
     return true;
   });
@@ -417,7 +451,7 @@ export function ProjectChatHeader({ projectId, name }: { projectId: string; name
     });
   }
   return <div className="bp-chat-header" data-bp-surface="project-header">
-    <span className="bp-chat-title">{name}</span>
+    <span className="bp-chat-title bp-display-title">{name}</span>
     {status && <span className="bp-status" data-state={status.state} role="status"><span aria-hidden="true">{status.cue}</span>{status.label}</span>}
     {readiness.isError && <span className="bp-status" data-state="neutral" role="status">Status unavailable</span>}
     <button type="button" ref={trigger} className="bp-button" aria-haspopup="dialog" aria-expanded={open} aria-controls={panelId}
@@ -438,4 +472,241 @@ export function ProjectChatHeader({ projectId, name }: { projectId: string; name
       <div className="bp-details-body"><BusinessProjects embedded initialProjectId={projectId} /></div>
     </dialog>, document.body)}
   </div>;
+}
+
+type ThreadRow = { id: string; text: string; authorName: string; createdAt: string; state: string };
+type ThreadPage = { threads: ThreadRow[]; archived: boolean; cursor: string | null };
+type ThreadData = { records: { type:string; payload:Record<string,unknown> }[];
+  artifacts: { artifactId:string; revisionId:string; type:string; payload:Record<string,unknown> | null }[] };
+type ThreadMessage = { id: string; authorName: string; text: string; createdAt: string; answer: string | null;
+  responderName: string; answeredAt: string | null; state: string; recipientName?: string;
+  requestData?: ThreadData | null; replyData?: ThreadData | null };
+type ThreadDetail = { id: string; workItemId: string | null; archived: boolean;
+  messages: ThreadMessage[]; specialistMessages?: ThreadMessage[];
+  references: { threadId: string; decisionId: string; question: string }[] };
+const threadReplyPlugins = Object.entries(defaultRehypePlugins)
+  .filter(([name]) => name !== 'raw').map(([, plugin]) => plugin);
+const threadDateTime = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' });
+
+function ThreadMessageMeta({ name, sentAt }: { name: string; sentAt?: string | null }) {
+  const time = sentAt ? new Date(sentAt) : undefined;
+  return <span className="bp-thread-meta"><strong>{name}</strong>
+    {time && !Number.isNaN(time.getTime()) && <time dateTime={time.toISOString()}>{threadDateTime.format(time)}</time>}
+  </span>;
+}
+
+type ThreadLocation = { projectId: string; channelId: string; threadId: string };
+
+function ThreadMessageData({ data,location,messageId,direction }: {
+  data?: ThreadData | null; location: ThreadLocation; messageId: string; direction: 'request'|'reply';
+}) {
+  if (!data) return null;
+  const href = (kind: 'record'|'artifact',index: number) => projectReportHref(location.projectId,
+    ['thread',location.channelId,location.threadId,messageId,direction,kind,index]);
+  return <>
+    {data.records.map((record,index)=><DomainRecordCard key={`${record.type}-${index}`} {...record} reportHref={href('record',index)} />)}
+    {data.artifacts.map((artifact,index)=><DomainRecordCard key={`${artifact.artifactId}/${artifact.revisionId}`} {...artifact} reportHref={href('artifact',index)} />)}
+  </>;
+}
+
+function ThreadTimeline({ messages,location }: { messages: ThreadMessage[]; location: ThreadLocation }) {
+  const entries = messages.flatMap(message => {
+    const request = { message, reply: false, at: message.createdAt };
+    return message.answer ? [request, { message, reply: true, at: message.answeredAt ?? message.createdAt }] : [request];
+  }).sort((left, right) => Date.parse(left.at) - Date.parse(right.at));
+  const pending = messages.find(message => message.recipientName && message.state === 'Running') ??
+    messages.find(message => message.state === 'Running' || message.state === 'Pending');
+  return <ol className="bp-thread-timeline" aria-label="Thread messages">
+    {entries.map(({ message, reply }) => {
+      const name = reply ? message.responderName || 'Team Lead' : message.authorName || 'Project member';
+      const direction = reply ? 'reply' : 'request';
+      return <li key={`${message.id}-${direction}`} className="bp-thread-entry" data-sender={reply || message.recipientName ? 'bot' : 'member'}>
+        <ThreadAvatar name={name} />
+        <div className="bp-thread-content">
+          <ThreadMessageMeta name={name} sentAt={reply ? message.answeredAt : message.createdAt} />
+          <div className="bp-thread-message">
+            {reply ? <Streamdown mode="static" skipHtml components={markdownComponents} rehypePlugins={threadReplyPlugins}>
+              {message.answer ?? ''}
+            </Streamdown> : <p className="whitespace-pre-wrap">
+              {message.recipientName && <strong className="bp-thread-mention">@{message.recipientName} </strong>}{message.text}
+            </p>}
+          </div>
+          <ThreadMessageData data={reply ? message.replyData : message.requestData} location={location} messageId={message.id} direction={direction} />
+          {!reply && message.state === 'Failed' && <p className="bp-thread-status" role="status">The Team Lead could not answer this message.</p>}
+          {!reply && message.state === 'Uncertain' && <p className="bp-thread-status" role="status">{message.recipientName} has no confirmed reply.</p>}
+        </div>
+      </li>;
+    })}
+    {pending && <li className="bp-thread-entry" data-sender="bot">
+      <ThreadAvatar name={pending.responderName || 'Team Lead'} />
+      <div className="bp-thread-content" role="status" aria-label={`${pending.responderName || 'Team Lead'} is typing`}>
+        <ThreadMessageMeta name={pending.responderName || 'Team Lead'} />
+        <span className="bp-thread-typing" aria-hidden="true"><span /><span /><span /></span>
+      </div>
+    </li>}
+  </ol>;
+}
+
+function ThreadAvatar({ name }: { name: string }) {
+  const initials = name.trim().split(/\s+/u).slice(0,2).map(word=>Array.from(word)[0]).join('');
+  return <span className="bp-thread-avatar" aria-hidden="true">{initials}</span>;
+}
+
+function LeadComposer({ endpoint, threadId, onSent }: {
+  endpoint: string; threadId?: string; onSent: (threadId: string) => void;
+}) {
+  const [text, setText] = useState('');
+  const [error, setError] = useState('');
+  const [sending, setSending] = useState(false);
+  const receipt = useRef<{ id: string; text: string } | null>(null);
+  const inFlight = useRef(false);
+  const label = threadId ? 'Reply to thread' : 'Message the Team Lead';
+  return <form className="bp-thread-composer space-y-2 border-t p-3" onSubmit={event => {
+    event.preventDefault();
+    if (!text.trim() || inFlight.current) return;
+    const pending = receipt.current?.text === text ? receipt.current : { id: crypto.randomUUID(), text };
+    receipt.current = pending;
+    inFlight.current = true;
+    setSending(true);
+    setError('');
+    void (async () => {
+      try {
+        const response = await tryClient(endpoint, {
+          method: 'POST', body: { messageId: pending.id, text: pending.text, ...(threadId ? { threadId } : {}) },
+        });
+        if (!response.ok) {
+          const body = await response.json().catch(() => null) as { error?: string } | null;
+          throw new Error(body?.error ?? 'The message could not be sent.');
+        }
+        const result = await response.json() as { threadId: string };
+        setText('');
+        receipt.current = null;
+        onSent(result.threadId);
+      } catch (failure) {
+        setError(failure instanceof Error ? failure.message : 'The message could not be sent.');
+      } finally {
+        inFlight.current = false;
+        setSending(false);
+      }
+    })();
+  }}>
+    <label className="block text-sm font-medium">{label}
+      <textarea className="mt-1 block w-full rounded-md border bg-background p-2 font-normal" rows={2} maxLength={20000}
+        value={text} disabled={sending} onChange={event => setText(event.target.value)}
+        onKeyDown={event => {
+          if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
+            event.preventDefault();
+            event.currentTarget.form?.requestSubmit();
+          }
+        }} />
+    </label>
+    {error && <p role="alert" className="text-sm">{error}</p>}
+    <div className="flex items-center justify-between gap-2">
+      <span className="text-xs text-muted-foreground">Enter sends · Shift+Enter adds a line</span>
+      <button className="bp-button" data-primary disabled={sending || !text.trim()} type="submit">
+        {sending ? 'Sending…' : threadId ? 'Send reply' : 'Send message'}
+      </button>
+    </div>
+  </form>;
+}
+
+export function ProjectLeadThreads({ projectId, conversationId }: { projectId: string; conversationId: string }) {
+  const [selected, select] = useState<string>();
+  const openedBy = useRef<HTMLButtonElement | null>(null);
+  const drawer = useRef<HTMLDialogElement>(null);
+  const heading = useRef<HTMLHeadingElement>(null);
+  const listHeading = useRef<HTMLHeadingElement>(null);
+  const panelId = `bp-team-lead-thread-${conversationId}`;
+  const base = `/api/products/${encodeURIComponent(projectId)}/team-lead/${encodeURIComponent(conversationId)}`;
+  const list = useInfiniteQuery({
+    queryKey: ['lead-threads', projectId, conversationId], initialPageParam: '', refetchInterval: 2500, retry: false,
+    getNextPageParam: (last: ThreadPage) => last.cursor ?? undefined,
+    queryFn: async ({ signal, pageParam }): Promise<ThreadPage> => {
+      const cursor = pageParam ? `?cursor=${encodeURIComponent(pageParam)}` : '';
+      const response = await tryClient(`${base}/threads${cursor}`, { signal });
+      if (!response.ok) throw new Error('Team Lead threads are unavailable.');
+      return response.json();
+    },
+  });
+  const detail = useQuery({
+    queryKey: ['lead-thread', projectId, conversationId, selected], enabled: !!selected && !list.isError,
+    refetchInterval: 2000, retry: false,
+    queryFn: async ({ signal }): Promise<ThreadDetail> => {
+      const response = await tryClient(`${base}/threads/${encodeURIComponent(selected ?? '')}`, { signal });
+      if (!response.ok) throw new Error('This thread is unavailable.');
+      return response.json();
+    },
+  });
+  function showDrawer() {
+    if (drawer.current && !drawer.current.open) drawer.current.showModal();
+    heading.current?.focus({ preventScroll: true });
+  }
+  useLayoutEffect(() => { if (selected && !list.isError) showDrawer(); }, [selected, list.isError]);
+  function closeDrawer() {
+    const element = drawer.current;
+    if (!element?.open) return;
+    element.close();
+    (openedBy.current?.isConnected ? openedBy.current : listHeading.current)?.focus({ preventScroll: true });
+    void Promise.allSettled(element.getAnimations().map(animation => animation.finished)).then(() => {
+      if (!element.open && drawer.current === element) select(undefined);
+    });
+  }
+  if (list.isError) return <p role="alert" className="p-3 text-sm">Team Lead threads are unavailable.</p>;
+  const pages = list.data?.pages ?? [];
+  const visible = new Map(pages.flatMap(page => page.threads).map(row => [row.id, row]));
+  return <section className="min-h-0 flex-1 overflow-auto" data-bp-surface="team-lead-threads" aria-label="Team Lead threads">
+    <div>
+      <h2 ref={listHeading} tabIndex={-1} className="px-3 py-2 text-sm font-medium">Threads</h2>
+      {list.isPending && <p role="status" className="px-3 text-sm">Loading threads…</p>}
+      {pages.length > 0 && !visible.size && <p className="px-3 text-sm">No threads yet.</p>}
+      <ul className="divide-y">
+        {[...visible.values()].map(thread => <li key={thread.id}>
+          <button className="bp-thread-opener w-full cursor-pointer px-3 py-2 text-left text-sm" type="button"
+            aria-haspopup="dialog" aria-expanded={selected === thread.id} aria-controls={selected === thread.id ? panelId : undefined}
+            onClick={event => {
+              openedBy.current = event.currentTarget;
+              if (selected === thread.id) showDrawer();
+              select(thread.id);
+            }}>
+            <ThreadMessageMeta name={thread.authorName || 'Project member'} sentAt={thread.createdAt} />
+            <span className="min-w-0 break-words">{thread.text.slice(0, 180)}</span>
+            <span className="shrink-0 text-primary underline underline-offset-2">Open thread</span>
+          </button>
+        </li>)}
+      </ul>
+      {list.hasNextPage && <button className="px-3 py-2 text-sm underline" type="button" disabled={list.isFetchingNextPage}
+        onClick={() => { void list.fetchNextPage(); }}>Load earlier threads</button>}
+      {pages.length > 0 && !pages[0].archived && <LeadComposer endpoint={`${base}/messages`} onSent={id => {
+        openedBy.current = null;
+        select(id);
+        void list.refetch();
+      }} />}
+    </div>
+    {selected && createPortal(<dialog ref={drawer} id={panelId} className="bp-details-panel" data-bp-surface="team-lead-thread" aria-labelledby={`${panelId}-title`}
+      onCancel={event => { event.preventDefault(); closeDrawer(); }}
+      onClick={event => {
+        if (event.target === event.currentTarget && event.clientX < event.currentTarget.getBoundingClientRect().left) closeDrawer();
+      }}>
+      <header className="bp-details-header">
+        <h2 id={`${panelId}-title`} ref={heading} tabIndex={-1}>Thread</h2>
+        <button type="button" className="bp-icon-button" aria-label="Close thread" onClick={closeDrawer}>
+          <IconX size={18} aria-hidden />
+        </button>
+      </header>
+      <div key={selected} className="bp-details-body">{detail.isError ? <p role="alert" className="p-3 text-sm">This thread is unavailable.</p> :
+        detail.data?.id === selected ? <>
+          <ThreadTimeline messages={[...detail.data.messages, ...(detail.data.specialistMessages ?? [])]}
+            location={{ projectId,channelId:conversationId,threadId:selected }} />
+          {detail.data.references.length > 0 && <ul className="space-y-1 px-3 text-sm" aria-label="Referenced decisions">
+            {detail.data.references.map(reference => <li key={reference.decisionId}>
+              <button type="button" className="underline" onClick={() => select(reference.threadId)}>{reference.question}</button>
+            </li>)}
+          </ul>}
+          {detail.data.workItemId && <ProjectChatWork key={detail.data.workItemId} projectId={projectId}
+            conversationId={conversationId} workItemId={detail.data.workItemId} threadId={selected} />}
+        </> : <p role="status" className="p-3 text-sm">Loading thread…</p>}</div>
+      {!detail.isError && detail.data?.id === selected && !detail.data.archived && <LeadComposer key={selected}
+        endpoint={`${base}/messages`} threadId={selected} onSent={() => { void detail.refetch(); }} />}
+    </dialog>, document.body)}
+  </section>;
 }

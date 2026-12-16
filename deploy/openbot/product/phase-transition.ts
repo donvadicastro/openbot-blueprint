@@ -5,9 +5,10 @@ import { contentDigest, type JsonValue } from "./store.js";
 import { reconcilePhaseActivity, resolvePhaseActivity, type PhaseRequest } from "./phase-activity.js";
 import { resolveWorkflowInputs } from "./workflow-inputs.js";
 import { settleIncompletePhase } from "./phase-retry.js";
-import { prepareReleaseDecision } from "./release-proposal.js";
+import { currentStagingCandidate, prepareReleaseDecision } from "./release-proposal.js";
 import { requireReleaseInputs } from "./release-preflight.js";
 import { closeLeadRequests, requireLeadAdmission } from "./lead-requests.js";
+import { refreshWorkDraft } from "./work-drafts.js";
 
 /** Apply an already validated result under the workflow lock; no external effect is dispatched here. */
 export async function applyPhaseResult(tx: ProductQuery, request: PhaseRequest, result: ActionResult, decision?: { id: string; value: unknown }) {
@@ -122,7 +123,13 @@ export async function applyPhaseResult(tx: ProductQuery, request: PhaseRequest, 
         join bp_workflow_decisions d on (d.project_id,d.run_id,d.id)=(b.project_id,b.run_id,b.decision_id)
         where b.project_id=$1 and b.run_id=$2 and b.occurrence_id=$3 and b.attempt=$4 for share of b,d`, [request.projectId, request.runId, phase.occurrenceId, phase.attempt]);
       if (existing) return { kind: 'wait' as const, decisionId: existing.id, question: existing.question };
-      const id = randomUUID(), question = `Choose how to continue: ${choices.join(', ')}.`;
+      const questions: Record<string,string> = {
+        'rework-integration':'The accepted code changed. Prepare a combined draft, resolve any conflicts, and verify it again?',
+        'rework-release':'Staging changed after approval. Prepare and verify a new candidate against the current release?',
+      };
+      const id = randomUUID(), question = choices.includes('rework-integration')
+        ? 'The accepted code changed. Prepare and verify a combined draft, or recheck this candidate after authorizing a specific replacement.'
+        : choices.length === 1 && questions[choices[0]] ? questions[choices[0]] : `Choose how to continue: ${choices.join(', ')}.`;
       await tx.unsafe(`insert into bp_workflow_decisions(project_id,run_id,id,question,state) values($1,$2,$3,$4,'Pending')`, [request.projectId, request.runId, id, question]);
       await tx.unsafe(`insert into bp_phase_decision_bindings(project_id,run_id,occurrence_id,attempt,decision_id,result_digest,choices)
         values($1,$2,$3,$4,$5,$6,$7::text::jsonb)`, [request.projectId, request.runId, phase.occurrenceId, phase.attempt, id, saved.digest, JSON.stringify(choices)]);
@@ -146,6 +153,15 @@ export async function applyPhaseResult(tx: ProductQuery, request: PhaseRequest, 
     if (!assignment) throw new ProductError(409, 'assignment_unavailable', 'The next specialist is not available.');
     // A continuing phase must be covered by the verified Lead plan; otherwise it needs a new request.
     await requireLeadAdmission(tx, { projectId: request.projectId, runId: request.runId, phaseKey: next, assignmentId: assignment.id, actionKey: action.id });
+    if (action.id === 'implement' && (phase.actionId === 'integrate' && decisionValue === 'rework-integration' ||
+        phase.actionId === 'deploy' && decisionValue === 'rework-release')) {
+      const candidate = phase.inputRevisions.find(input => input.type === 'candidate');
+      const [revision] = await tx.unsafe<{ commit: string }>("select payload->>'revision' as commit from bp_artifact_revisions where project_id=$1 and id=$2 for share",
+        [request.projectId,candidate?.revisionId ?? null]);
+      if (!revision) throw new ProductError(409,'candidate_unverified','The prior draft candidate could not be verified.');
+      const deployed = decisionValue === 'rework-release' ? await currentStagingCandidate((await requireReleaseInputs(tx,request)).target) : undefined;
+      await refreshWorkDraft(tx,request,revision.commit,deployed);
+    }
     const inputs = await resolveWorkflowInputs(tx, request.projectId, request.runId, phase.actorId, business, role.id, action);
     const occurrenceId = randomUUID(), occurrence = request.occurrence + 1, operationKey = `${request.runId}:${occurrence}`;
     await tx.unsafe(`insert into bp_phase_occurrences(project_id,run_id,id,phase_key,occurrence,action_key,assignment_id,operation_key)

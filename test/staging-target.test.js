@@ -40,3 +40,18 @@ test('staging lookup reconciles a lost response and refuses mismatched receipts'
   } finally { globalThis.fetch = originalFetch; }
 });
 
+test('a guarded staging response must match the bound resource and generation', async () => {
+  const originalFetch = globalThis.fetch;
+  const operation = { operationId:'one',projectId:'project',candidateDigest:'commit',target:'staging',resourceId:'physical',expectedGeneration:2 };
+  const target = createStagingTarget('http://staging.internal','x'.repeat(32));
+  try {
+    globalThis.fetch = async () => Response.json({ status:'stale',...operation,expectedGeneration:1 });
+    assert.deepEqual(await target.deploy(operation),{ status:'uncertain' });
+    globalThis.fetch = async () => Response.json({ status:'stale',...operation });
+    assert.deepEqual(await target.deploy(operation),{ status:'stale' });
+    globalThis.fetch = async () => Response.json({ status:'confirmed',receipt:{ ...operation,resourceId:'another-environment',receiptId:'receipt' } });
+    assert.deepEqual(await target.lookup(operation),{ status:'uncertain' });
+    await assert.rejects(target.deploy({...operation,expectedGeneration:-1}),/Invalid staging operation binding/);
+  } finally { globalThis.fetch = originalFetch; }
+});
+

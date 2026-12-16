@@ -203,31 +203,44 @@ export function readinessOperations(module: ProductModule, probe?: ReadinessProb
       const missingArtifacts = business.initialization.requiredArtifacts.filter(
         type => !artifacts.some(artifact => artifact.typeKey === type && artifact.status === "supplied"),
       );
+      const reusableReports = probe && workspaceReady && !missingArtifacts.length
+        ? await module.database.unsafe<{ assignmentId: string; inputDigest: string }>(`
+          select assignment_id as "assignmentId",input_digest as "inputDigest" from bp_readiness
+          where project_id=$1 and status='Ready' and issues='[]'::jsonb`, [projectId])
+        : [];
+      const reusableDigests = new Map(reusableReports.map(report => [report.assignmentId, report.inputDigest]));
+      const sourceScoped = business.artifactTypes?.some(item => item.id === "source-code") ?? false;
+      let reused = 0;
       const reports: ReadinessReport[] = [];
       for (const role of business.roles) {
         const assignment = assignments.find(item => item.roleKey === role.id);
         if (!assignment) continue;
+        const required = role.startupChecks;
+        const roleArtifacts = visibleArtifacts.filter(artifact => {
+          const type = business.artifactTypes?.find(item => item.id === artifact.typeKey);
+          return type && (type.owner === role.id || (Array.isArray(type.producers) && type.producers.includes(role.id)) || (Array.isArray(type.consumers) && type.consumers.includes(role.id)));
+        });
+        const probeInput = {
+          projectId, assignmentId: assignment.id, nativeBotId: assignment.nativeBotId,
+          roleKey: role.id, actorId: actor.id, checks: required, artifacts: roleArtifacts,
+          workspace: sourceScoped && !roleArtifacts.some(artifact => artifact.typeKey === "source-code") ? null : workspace ?? null,
+        };
+        // Reuse a green report only under the same authenticated probe inputs and project snapshot.
         const inputDigest = contentDigest({
-          assignmentId: assignment.id,
+          probeInput: probeInput as unknown as JsonValue,
+          blueprintVersion: project.blueprintVersion,
           assignmentRevision: assignment.revision,
           artifacts: artifacts as unknown as JsonValue,
           workspace: (workspace ?? null) as unknown as JsonValue,
         });
-        const required = role.startupChecks;
+        if (reusableDigests.get(assignment.id) === inputDigest) {
+          reused++;
+          continue;
+        }
         let probeFailed = false;
         let result: Awaited<ReturnType<ReadinessProbe>> | undefined;
         if (probe && workspaceReady && !missingArtifacts.length) {
           try {
-            const roleArtifacts = visibleArtifacts.filter(artifact => {
-              const type = business.artifactTypes?.find(item => item.id === artifact.typeKey);
-              return type && (type.owner === role.id || (Array.isArray(type.producers) && type.producers.includes(role.id)) || (Array.isArray(type.consumers) && type.consumers.includes(role.id)));
-            });
-            const sourceScoped = business.artifactTypes?.some(type => type.id === "source-code") ?? false;
-            const probeInput = {
-              projectId, assignmentId: assignment.id, nativeBotId: assignment.nativeBotId,
-              roleKey: role.id, actorId: actor.id, checks: required, artifacts: roleArtifacts,
-              workspace: sourceScoped && !roleArtifacts.some(artifact => artifact.typeKey === "source-code") ? null : workspace ?? null,
-            };
             // One fresh retry: a small local model occasionally returns malformed readiness JSON
             try { result = await probe(probeInput); } catch { result = await probe(probeInput); }
           } catch (error) {
@@ -298,7 +311,7 @@ export function readinessOperations(module: ProductModule, probe?: ReadinessProb
         await seedDefaultInterests(transaction, projectId, business, actor.id, currentAssignments);
         const allReady = workspaceReady && !missingArtifacts.length
           && assignments.length === business.roles.length
-          && reports.length === business.roles.length
+          && reports.length + reused === business.roles.length
           && reports.every(report => report.status === "Ready");
         await transaction.unsafe(
           "update bp_projects set state=$2,revision=revision+1 where id=$1",

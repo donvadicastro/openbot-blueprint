@@ -12,9 +12,11 @@ const activities = proxyActivities<WorkflowActivities>({
 
 export const answerDecision = defineSignal<[string, unknown]>('answerDecision');
 export const reconcileUncertain = defineSignal('reconcileUncertain');
+export const resumeCoordination = defineSignal<[string]>('resumeCoordination');
 export const snapshotQuery = defineQuery<WorkflowSnapshot>('snapshot');
 export const bindingQuery = defineQuery<RunInput>('binding');
 export const decisionQuery = defineQuery<{ found: boolean; value?: unknown }, [string]>('decision');
+export const coordinationQuery = defineQuery<boolean, [string]>('coordinationResumed');
 
 /** The activity boundary must enforce OpenBot project policy and validate all outcomes. */
 export async function businessWorkflow(input: RunInput): Promise<WorkflowSnapshot> {
@@ -23,10 +25,12 @@ export async function businessWorkflow(input: RunInput): Promise<WorkflowSnapsho
   let answer: { id: string; value: unknown } | undefined;
   const answered = new Set<string>();
   const answerValues = new Map<string, unknown>();
+  const resumed = new Set<string>();
   let reconcileRequested = false;
   setHandler(snapshotQuery, () => ({ ...state }));
   setHandler(bindingQuery, () => input);
   setHandler(decisionQuery, id => answerValues.has(id) ? { found: true, value: answerValues.get(id) } : { found: false });
+  setHandler(coordinationQuery, id => resumed.has(id));
   setHandler(answerDecision, (id, value) => {
     if (state.state === 'waiting' && state.decisionId === id && !answer && !answered.has(id)) {
       answer = { id, value };
@@ -35,6 +39,14 @@ export async function businessWorkflow(input: RunInput): Promise<WorkflowSnapsho
     }
   });
   setHandler(reconcileUncertain, () => { if (state.state === 'uncertain') reconcileRequested = true; });
+  setHandler(resumeCoordination, id => {
+    if (state.state === 'waiting' && state.holdId === id) resumed.add(id);
+  });
+
+  const execute = async (request: PhaseRequest): Promise<PhaseOutcome> => {
+    try { return await activities.executePhase(request); }
+    catch { return { kind: 'uncertain', reason: 'The phase result was not confirmed.' }; }
+  };
 
   while (state.occurrence <= 10000) {
     const request: PhaseRequest = { installationId: input.installationId, projectId: input.projectId,
@@ -42,19 +54,26 @@ export async function businessWorkflow(input: RunInput): Promise<WorkflowSnapsho
       operationKey: `${input.runId}:${state.occurrence}`, ...(answer ? { decision: answer } : {}) };
     answer = undefined;
     state = { phase: state.phase, occurrence: state.occurrence, state: 'running' };
-    let outcome: PhaseOutcome;
-    try { outcome = await activities.executePhase(request); }
-    catch { outcome = { kind: 'uncertain', reason: 'The phase result was not confirmed.' }; }
-    while (outcome.kind === 'uncertain') {
+    let outcome = await execute(request);
+    while (outcome.kind === 'uncertain' || outcome.kind === 'coordination-wait') {
+      if (outcome.kind === 'coordination-wait') {
+        const holdId = outcome.holdId;
+        if (resumed.has(holdId)) {
+          return state = { phase: request.phase, occurrence: request.occurrence, state: 'blocked',
+            reason: 'The phase returned an already resolved coordination hold.' };
+        }
+        state = { phase: request.phase, occurrence: request.occurrence, state: 'waiting', holdId, reason: outcome.reason };
+        await condition(() => resumed.has(holdId));
+        state = { phase: request.phase, occurrence: request.occurrence, state: 'running' };
+        outcome = await execute(request);
+        continue;
+      }
       state = { phase: request.phase, occurrence: request.occurrence, state: 'uncertain', reason: outcome.reason };
       await condition(() => reconcileRequested);
       reconcileRequested = false;
       try {
         const reconciled = await activities.reconcilePhase(request);
-        if (reconciled.kind === 'not-started') {
-          try { outcome = await activities.executePhase(request); }
-          catch { outcome = { kind: 'uncertain', reason: 'The phase result was not confirmed.' }; }
-        } else outcome = reconciled;
+        outcome = reconciled.kind === 'not-started' ? await execute(request) : reconciled;
       } catch { outcome = { kind: 'uncertain', reason: 'The phase could not be reconciled.' }; }
     }
     if (outcome.kind === 'wait') {
