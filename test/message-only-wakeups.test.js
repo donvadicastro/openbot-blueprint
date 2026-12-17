@@ -261,7 +261,36 @@ test('a scheduler tick runs a bot only through the claimed-delivery callbacks an
   await scheduler.stop();
 });
 
-// Sites that are converted by other tasks. Each becomes a real assertion when its task lands.
-test.todo('a workflow transition starts a phase only from an assignment delivery (T026, workflow-engine.ts and phase-executor.ts)');
-test.todo('the specialist runs from its own delivery and not inline in the Lead turn (T019, team-intake/install.ts)');
-test.todo('a Temporal delay waits for an assignment signal (T027, deploy/workflow/src/workflows.ts)');
+// Sites whose code runs inside the workflow engine, the Lead's turn or Temporal, where a unit test cannot call them without the
+// service around them. These read the source and assert that the guard is present and comes before the wake-up.
+const source = async path => readFile(path, 'utf8');
+
+test('a reviewed phase starts only from an assignment delivery (workflow-engine.ts and phase-activity.ts)', async () => {
+  const activity = await source('deploy/openbot/product/phase-activity.ts');
+  // Every reviewed phase start resolves its delivery first, and an unreviewed plan keeps the old path
+  assert.match(activity, /row\.plan\.reviewed \? await requirePhaseDelivery\(tx, request, row\.assignmentId, business\) : undefined/);
+  const action = await source('deploy/openbot/product/native-action.ts');
+  assert.match(action, /await requirePhaseDelivery\(transaction,/);
+  // The engine only posts an intent for Temporal; it never runs a specialist itself
+  const engine = await source('deploy/openbot/product/workflow-engine.ts');
+  assert.doesNotMatch(engine, /runTurn|createPhaseExecutor|agent\.runAgent/);
+});
+
+test('the specialist is reached by a message while the Lead has a delivery (team-intake/install.ts)', async () => {
+  const install = await source('deploy/openbot/team-intake/install.ts');
+  const withDelivery = install.indexOf('...(delivery ? [sendMessageTool(');
+  const inline = install.indexOf('{ definition: { name: "project_ask_specialist"');
+  assert.ok(withDelivery > 0 && inline > withDelivery, 'the send tool is offered for a delivery and the inline ask only in the other branch');
+  assert.equal(install.split('name: "project_ask_specialist"').length - 1, 1, 'one definition of the inline tool');
+  // Every send goes through the claimed-delivery path
+  assert.match(install.slice(withDelivery, withDelivery + 900), /sendThreadBotMessage\(tx, currentActor, delivery,/);
+});
+
+test('a reviewed Temporal run waits for an assignment signal before every phase (workflows.ts)', async () => {
+  const workflow = await source('deploy/workflow/src/workflows.ts');
+  const guard = workflow.indexOf('if (input.reviewed && !assignments.has(state.occurrence))');
+  const wait = workflow.indexOf('await condition(() => assignments.has(state.occurrence))');
+  const request = workflow.indexOf('const request: PhaseRequest');
+  assert.ok(guard > 0 && wait > guard && request > wait, 'the wait precedes the phase request');
+  assert.match(workflow, /export const assignPhase = defineSignal/);
+});

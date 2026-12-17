@@ -74,7 +74,7 @@
 
 ### Tests for User Story 5
 
-- [ ] T022 (partial: retry, monitored change, strategy review, reconciliation and scheduler are asserted; the workflow-transition, inline-specialist and Temporal-delay call sites are still `test.todo`) [P] [US5] Add `test/message-only-wakeups.test.js` asserting that no bot runs from an engine retry, a workflow transition, a monitored change, a reconciliation, a strategy review, or a timer without a delivery. Cover each call site recorded in T002.
+- [X] T022 [P] [US5] Add `test/message-only-wakeups.test.js` asserting that no bot runs from an engine retry, a workflow transition, a monitored change, a reconciliation, a strategy review, or a timer without a delivery. Cover each call site recorded in T002.
 - [X] T023 [P] [US5] Add `test/phase-assignment.test.js` covering an owner assignment when the role and work are clear, a redirect to TEAM_LEAD when not, a repeated assignment starting the work once, a refused assignment while the preceding stage has not advanced, and the awaiting-assignment state.
 - [X] T024 [P] [US5] Add scenario files in `test/integration/review-harness/scenarios/` for quickstart scenarios 1 through 6 (named recipients, addressing limits, typed message, contradiction rejected, failed delivery, awaiting and retry) and 20 through 22 (owner assignment, redirect, no automatic advance).
 - [X] T025 [P] [US5] Extend `test/integration/chat-ui/harness.tsx` and `test/integration/chat-ui.sh` with entries that show recipients and payloads, a system rejection notice, a failure notice, and an awaiting-reply marker.
