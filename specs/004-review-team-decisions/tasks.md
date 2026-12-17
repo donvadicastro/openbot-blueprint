@@ -166,7 +166,7 @@
 
 ### Implementation for User Story 2
 
-- [ ] T063 [US2] Implement finding recording, resolution, and the escalation path in `deploy/openbot/product/stage-review.ts`, reusing the workflow decision record for blocking questions via `deploy/openbot/product/workflow-decision.ts` and `deploy/openbot/product/phase-clarification.ts`.
+- [X] T063 [US2] Implement finding recording, resolution, and the escalation path in `deploy/openbot/product/stage-review.ts`, reusing the workflow decision record for blocking questions via `deploy/openbot/product/workflow-decision.ts` and `deploy/openbot/product/phase-clarification.ts`.
 - [X] T064 [US2] Implement the QA coverage mapping check in `deploy/openbot/product/swe-qa.ts` and `deploy/openbot/product/qa.ts`: each in-scope requirement has at least one case with an observable result, and gaps are returned as findings.
 - [X] T065 [US2] Implement the material-change rule in `deploy/openbot/product/stage-review.ts`: a material finding or revision pauses affected work, returns the changed stage and all later stages to review with a new round, and leaves independent eligible work running.
 - [X] T066 [US2] Show the outstanding review, its owner, and the next action in the stage card when a reviewer is unavailable, in `deploy/openbot/team-intake/project-chat-work.tsx` and `deploy/openbot/product/team-lead-threads.ts`.

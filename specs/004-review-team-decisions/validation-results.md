@@ -255,3 +255,9 @@ Against the throwaway cluster (migrations 001 to 049, stand-in `channel_membersh
 - The clarification question already travels as the `needs-input` result of the clarify phase (and the `blocking-question` message for findings only the user can settle); the user's answer is a `user-decision`, which is captured as role memory and loaded into later rounds (`phase-clarification.ts`, `captureDecisionGuidance`).
 - Change: the Team Lead prompt (both blueprints) and the phase instruction now require one question at a time that states the practical difference between the options, names the waiting work, and treats the answer as settled in later rounds.
 - Limit: the question is free text, so the rules are guidance to the model and are not enforced structurally. A test asserts the guidance is present in both prompts; no model-driven scenario checks the behavior.
+
+## T063 findings and escalation (audit)
+
+- Finding recording and resolution live in `stage-review.ts` (`planProjection` for `review-finding` and `finding-answer`) and in `thread-review-entries.ts`. The escalation path is also in `thread-review-entries.ts`: `recordBlockingQuestion` accepts a TEAM_LEAD `blocking-question` only for an open blocking finding in the current round, and a user `user-decision` that names the question settles it (`settleBlockingQuestion`, which records a `resolved` finding event). A blocking finding against an earlier stage returns the stages to review.
+- Deviation: the task asked to reuse the workflow decision record (`workflow-decision.ts`, `phase-clarification.ts`). The blocking question is stored in `bp_blocking_questions`, keyed by the question entry, and not as a workflow decision, because a reviewed thread has no workflow decision awaiting. The user's answer still reaches memory through the same `captureDecisionGuidance`.
+- Evidence: harness scenario S10 (blocking user question) passes against the Docker image. No new code was needed.
