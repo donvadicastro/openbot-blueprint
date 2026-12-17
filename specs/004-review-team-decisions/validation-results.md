@@ -335,3 +335,9 @@ Expectations the scenarios dropped, because the server has no mechanism for them
 - A role with no declared method is not required to say so, and a bot scoring when it is not a participant is accepted (S33).
 - S09 `coverage`, S24 paused work, S08 clarity, S07 practical difference and workspace changes, S27 forced reassessments, S25 merge approval, and S22 real scheduler timing are not checked or have no server model.
 - S12, S22 and S44 use harness stand-ins: S22 backdates deliveries and does not run the scheduler, S44 renames a table to make memory unavailable, and the provider receipts of S30 to S32 are written by the harness instead of a Lima guest.
+
+## T070 to T072 harness checks
+
+- T070: the stage runner now applies `reviewFailures` to every run. A phase start is judged against the review state read independently of the gate, and every refused message is checked for a change in review state. Each result carries the scores, participants, deliveries, acknowledgments, decisions and phase starts it observed. All 46 scenarios pass with these rules on.
+- T071: the live mode (`LIVE_REVIEW_MODEL=1`, `LIVE_MODEL`, `OPENAI_BASE_URL`, `live-bots.ts`) was already in place and applies to the delivery-runner scenarios only. It refuses to start without the model settings. It has not run against a real model here, so its replies are unverified.
+- T072: the confidence and escalation checks are the scenarios named in `required.ts` (`escalationCoverage`), and a full run fails if one has no executor. New S46 covers an answer from authorized evidence, an answer with unreadable evidence, and an answer that waits for the user. Thresholds 7 and 8 are S13 and S14, and the unchanged-input challenge and the follow-up with new input are S10 and S27.

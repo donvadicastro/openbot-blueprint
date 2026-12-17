@@ -1,0 +1,141 @@
+{
+  "id": "S46",
+  "number": 46,
+  "runner": "stage",
+  "title": "Answers to findings",
+  "covers": [
+    "FR-014",
+    "FR-015"
+  ],
+  "blueprint": "software-development",
+  "setup": {
+    "stage": "brief",
+    "round": 1,
+    "participants": [
+      "pm",
+      "qa"
+    ]
+  },
+  "steps": [
+    {
+      "actor": "bot:qa",
+      "action": "post",
+      "type": "review-finding",
+      "to": [
+        "team-lead"
+      ],
+      "payload": {
+        "stage": "brief",
+        "round": 1,
+        "item": "r1",
+        "reason": "The empty export result is not stated",
+        "requestedChange": "State it",
+        "owner": "pm",
+        "blocking": false
+      }
+    },
+    {
+      "actor": "bot:pm",
+      "action": "post",
+      "type": "finding-answer",
+      "to": [
+        "team-lead"
+      ],
+      "payload": {
+        "findingEntryId": "$step1",
+        "answer": "The brief states the empty export result.",
+        "evidence": [
+          {
+            "artifactId": "unknown",
+            "revisionId": "unknown-draft"
+          }
+        ]
+      },
+      "note": "Evidence nobody can read"
+    },
+    {
+      "actor": "bot:pm",
+      "action": "post",
+      "type": "finding-answer",
+      "to": [
+        "team-lead"
+      ],
+      "payload": {
+        "findingEntryId": "$step1",
+        "answer": "The brief states the empty export result.",
+        "evidence": "$work"
+      },
+      "note": "Authorized evidence answers the finding"
+    },
+    {
+      "actor": "bot:qa",
+      "action": "post",
+      "type": "review-finding",
+      "to": [
+        "team-lead"
+      ],
+      "payload": {
+        "stage": "brief",
+        "round": 1,
+        "item": "r2",
+        "reason": "The export limit is not stated",
+        "requestedChange": "State it",
+        "owner": "pm",
+        "blocking": true
+      }
+    },
+    {
+      "actor": "bot:team-lead",
+      "action": "post",
+      "type": "blocking-question",
+      "to": [
+        "user"
+      ],
+      "payload": {
+        "stage": "brief",
+        "round": 1,
+        "findingEntryId": "$step4",
+        "question": "What is the export row limit?",
+        "why": "The limit is not in the request",
+        "dependentWork": "The export limit"
+      }
+    },
+    {
+      "actor": "bot:pm",
+      "action": "post",
+      "type": "finding-answer",
+      "to": [
+        "team-lead"
+      ],
+      "payload": {
+        "findingEntryId": "$step4",
+        "answer": "The brief states the empty export result.",
+        "evidence": "$work"
+      },
+      "note": "A blocking question waits for the user, whatever the evidence"
+    }
+  ],
+  "expect": {
+    "refused": [
+      {
+        "step": 2,
+        "rule": "finding_evidence_unavailable"
+      },
+      {
+        "step": 6,
+        "rule": "user_decision_required"
+      }
+    ],
+    "findings": [
+      {
+        "id": "$step1",
+        "resolved": true
+      },
+      {
+        "id": "$step4",
+        "blocking": true,
+        "resolved": false
+      }
+    ]
+  }
+}

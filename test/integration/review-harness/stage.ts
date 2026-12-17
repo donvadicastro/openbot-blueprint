@@ -576,6 +576,7 @@ async function runCase(database: ProductDatabase, actor: ProductActor, thread: {
     if (step.actor === 'user') await present();
     const payload = expand(step.payload ?? {});
     if (payload.work === '$work') { await ensureWork(); payload.work = work; }
+    if (payload.evidence === '$work') { await ensureWork(); payload.evidence = [work]; }
     const record = { type: step.type, payload };
     if (step.type === 'phase-assignment') {
       await ensureRun();

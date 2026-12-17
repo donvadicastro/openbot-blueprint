@@ -102,10 +102,11 @@ test('a rejected message that changed state fails the scenario', () => {
 });
 
 test('a full run fails when a scenario FR-009 requires has no executor', async () => {
-  const { uncoveredRequirements, requiredCoverage } = await import(pathToFileURL(join(directory, 'required.js')).href);
-  const every = [...new Set(Object.values(requiredCoverage).flat())];
+  const { uncoveredRequirements, requiredCoverage, escalationCoverage } = await import(pathToFileURL(join(directory, 'required.js')).href);
+  const every = [...new Set(Object.values({ ...requiredCoverage, ...escalationCoverage }).flat())];
   assert.deepEqual(uncoveredRequirements(every), []);
   assert.deepEqual(uncoveredRequirements(every.filter(id => id !== 'S08')), ['a clear request']);
   assert.deepEqual(uncoveredRequirements(every.filter(id => id !== 'S18')), []);
-  assert.deepEqual(uncoveredRequirements([]).length, Object.keys(requiredCoverage).length);
+  assert.deepEqual(uncoveredRequirements(every.filter(id => id !== 'S46')), ['an answer from authorized evidence', 'an unsupported answer']);
+  assert.equal(uncoveredRequirements([]).length, Object.keys({ ...requiredCoverage, ...escalationCoverage }).length);
 });

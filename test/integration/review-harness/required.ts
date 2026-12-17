@@ -10,7 +10,17 @@ export const requiredCoverage: Record<string, string[]> = {
   'resumption after a material revision': ['S18', 'S24', 'S27'],
 };
 
+/** The confidence and escalation checks of T072, each tied to the scenarios that exercise it. */
+export const escalationCoverage: Record<string, string[]> = {
+  'a score of 7 holds the stage and a score of 8 passes': ['S13', 'S14'],
+  'a challenge on unchanged input is refused': ['S10', 'S27'],
+  'a follow-up with new input is accepted': ['S10', 'S27'],
+  'an answer from authorized evidence': ['S46'],
+  'an answer that needs the user': ['S10', 'S46'],
+  'an unsupported answer': ['S46'],
+};
+
 /** The required scenarios that have no implemented scenario, so the run fails instead of passing with a gap. */
 export function uncoveredRequirements(implementedIds: string[]) {
-  return Object.entries(requiredCoverage).filter(([, ids]) => !ids.some(id => implementedIds.includes(id))).map(([name]) => name);
+  return Object.entries({ ...requiredCoverage, ...escalationCoverage }).filter(([, ids]) => !ids.some(id => implementedIds.includes(id))).map(([name]) => name);
 }
