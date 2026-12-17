@@ -27,8 +27,9 @@ export type ProjectionWrite =
   | { item: "finding"; stage: Stage; round: number; reporterRole: string; itemId: string; reason: string; requestedChange: string; ownerRole: string;
       blocking: boolean; againstStage: Stage | null; sourceEntryId: string }
   | { item: "finding-event"; kind: "answered" | "resolved"; findingEntryId: string; actor: { kind: "user" | "bot"; ref: string };
-      evidence: unknown[] | null; revisionId: string | null; decisionEntryId: string | null; sourceEntryId: string }
-  | { item: "settled-decision"; stage: Stage | null; scope: string; decision: string; affectedRoles: string[]; userId: string; sourceEntryId: string }
+      evidence: unknown[] | null; revisionId: string | null; revisionArtifactId?: string | null; decisionEntryId: string | null; sourceEntryId: string }
+  | { item: "settled-decision"; stage: Stage | null; scope: string; decision: string; affectedRoles: string[]; userId: string; sourceEntryId: string;
+      questionEntryId?: string; subjectEntryId?: string }
   | { item: "risk-note"; decisionEntryId: string; role: string; note: string; sourceEntryId: string }
   | { item: "outcome"; action: "acknowledge" | "reject"; stage: Stage; round: number; userId: string; direction: string | null; sourceEntryId: string }
   | { item: "round-opened"; stage: Stage; round: number; direction: string | null; sourceEntryId: string }
@@ -83,15 +84,19 @@ export function planProjection(entry: ReviewEntry, context: ProjectionContext): 
       const actor = bot ? { kind: "bot" as const, ref: bot.assignmentId } : user ? { kind: "user" as const, ref: user } : null;
       if (!actor) return { error: "payload-invalid" };
       const evidence = Array.isArray(payload.evidence) ? payload.evidence : null;
-      const revisionId = text(payload.revision) || null;
+      const revision = payload.revision && typeof payload.revision === "object" ? payload.revision as Record<string, unknown> : null;
+      const revisionId = text(revision?.revisionId ?? payload.revision) || null;
       const decisionEntryId = text(payload.decisionEntryId) || null;
       // Only evidence, a revision, or a user decision resolves a finding. An answer alone leaves it open.
       const resolves = Boolean(evidence?.length || revisionId || decisionEntryId);
-      return writes({ item: "finding-event", kind: resolves ? "resolved" : "answered", findingEntryId: text(payload.findingEntryId), actor, evidence, revisionId, decisionEntryId, sourceEntryId });
+      return writes({ item: "finding-event", kind: resolves ? "resolved" : "answered", findingEntryId: text(payload.findingEntryId), actor, evidence, revisionId,
+        ...(revision ? { revisionArtifactId: text(revision.artifactId) || null } : {}), decisionEntryId, sourceEntryId });
     }
     case "user-decision":
       return user ? writes({ item: "settled-decision", stage: (text(payload.stage) || null) as Stage | null, scope: text(payload.scope), decision: text(payload.decision),
-        affectedRoles: strings(payload.affectedRoles), userId: user, sourceEntryId }) : { error: "user-only" };
+        affectedRoles: strings(payload.affectedRoles), userId: user, sourceEntryId,
+        ...(text(payload.questionEntryId) ? { questionEntryId: text(payload.questionEntryId) } : {}),
+        ...(text(payload.subjectEntryId) ? { subjectEntryId: text(payload.subjectEntryId) } : {}) }) : { error: "user-only" };
     case "risk-note":
       return bot ? writes({ item: "risk-note", decisionEntryId: text(payload.decisionEntryId), role: bot.role, note: text(payload.note), sourceEntryId }) : { error: "bot-only" };
     case "stage-acknowledgment":
@@ -165,6 +170,8 @@ export interface ApplyOptions {
   minimumRoles: (stage: Stage) => string[];
   /** Roles the project can assign. */
   roster: string[];
+  assessedWork?: { artifactId: string; revisionId: string };
+  assessmentBasisDigest?: string;
 }
 
 const refuse = (code: string, message: string) => new ProductError(422, code, message);
@@ -205,8 +212,8 @@ export async function applyProjection(tx: ProductQuery, thread: { projectId: str
         if (write.remove.length) {
           const removed = await tx.unsafe<{ role: string }>(`/*review:participant-remove*/ update bp_stage_participants
             set state='removed',change_reason=$6,changed_by_kind='user',changed_by_ref=$7,change_entry_id=$8,updated_at=clock_timestamp()
-            where project_id=$1 and thread_id=$2 and stage=$3 and round=$4 and role=any($5::text[]) and slot_kind='added' and state<>'removed'
-            returning role`, [...at, write.stage, write.round, write.remove, write.reason.trim(), write.userId, write.sourceEntryId]);
+            where project_id=$1 and thread_id=$2 and stage=$3 and round=$4 and role in(select jsonb_array_elements_text($5::text::jsonb)) and slot_kind='added' and state<>'removed'
+            returning role`, [...at, write.stage, write.round, json(write.remove), write.reason.trim(), write.userId, write.sourceEntryId]);
           // A minimum participant is substituted, never removed
           if (removed.length !== new Set(write.remove).size) throw refuse("minimum_participant", "A fixed participant cannot be removed. Substitute it instead.");
         }
@@ -226,9 +233,11 @@ export async function applyProjection(tx: ProductQuery, thread: { projectId: str
             and round=(${OPEN_ROUND})`, [...at, write.stage, write.role, write.reason.trim() || "Declared unavailable.", write.sourceEntryId]);
         break;
       case "assessment":
-        await tx.unsafe(`/*review:assessment*/ insert into bp_confidence_assessments(project_id,thread_id,entry_id,stage,round,author_assignment_id,role,score,explanation,item_ids,input_digest,replaces_entry_id,basis)
-          values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10::jsonb,$11,$12,$13) on conflict (project_id,thread_id,entry_id) do nothing`,
-        [...at, write.sourceEntryId, write.stage, write.round, write.assignmentId, write.role, write.score, write.explanation, json(write.itemIds), write.inputDigest, write.replacesEntryId, write.basis]);
+        await tx.unsafe(`/*review:assessment*/ insert into bp_confidence_assessments(project_id,thread_id,entry_id,stage,round,author_assignment_id,role,score,explanation,item_ids,input_digest,replaces_entry_id,basis,artifact_id,artifact_revision_id)
+          values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10::text::jsonb,$11,$12,$13,$14,$15) on conflict (project_id,thread_id,entry_id) do nothing`,
+        [...at, write.sourceEntryId, write.stage, write.round, write.assignmentId, write.role, write.score, write.explanation, json(write.itemIds),
+          options.assessmentBasisDigest ?? write.inputDigest, write.replacesEntryId, write.basis,
+          options.assessedWork?.artifactId ?? null, options.assessedWork?.revisionId ?? null]);
         await tx.unsafe(`/*review:participant-scored*/ update bp_stage_participants set state='scored',updated_at=clock_timestamp()
           where project_id=$1 and thread_id=$2 and stage=$3 and round=$4 and role=$5 and state='awaiting'`, [...at, write.stage, write.round, write.role]);
         break;
@@ -240,14 +249,18 @@ export async function applyProjection(tx: ProductQuery, thread: { projectId: str
           values ($1,$2,$3,$3,'raised','bot',$4) on conflict do nothing`, [...at, write.sourceEntryId, write.reporterRole]);
         break;
       case "finding-event":
-        await tx.unsafe(`/*review:finding-event*/ insert into bp_finding_events(project_id,thread_id,finding_entry_id,entry_id,kind,actor_kind,actor_ref,evidence,revision_id,decision_entry_id)
-          values ($1,$2,$3,$4,$5,$6,$7,$8::jsonb,$9,$10) on conflict do nothing`,
-        [...at, write.findingEntryId, write.sourceEntryId, write.kind, write.actor.kind, write.actor.ref, write.evidence ? json(write.evidence) : null, write.revisionId, write.decisionEntryId]);
+        await tx.unsafe(`/*review:finding-event*/ insert into bp_finding_events(project_id,thread_id,finding_entry_id,entry_id,kind,actor_kind,actor_ref,evidence,revision_id,decision_entry_id,revision_artifact_id)
+          values ($1,$2,$3,$4,$5,$6,$7,$8::text::jsonb,$9,$10,$11) on conflict do nothing`,
+        [...at, write.findingEntryId, write.sourceEntryId, write.kind, write.actor.kind, write.actor.ref, write.evidence ? json(write.evidence) : null,
+          write.revisionId, write.decisionEntryId, write.revisionArtifactId ?? null]);
         break;
       case "settled-decision":
-        await tx.unsafe(`/*review:settled-decision*/ insert into bp_settled_decisions(project_id,thread_id,entry_id,stage,scope,decision,affected_roles,decided_by)
-          values ($1,$2,$3,$4,$5,$6,$7::jsonb,$8) on conflict (project_id,thread_id,entry_id) do nothing`,
-        [...at, write.sourceEntryId, write.stage, write.scope, write.decision, json(write.affectedRoles), write.userId]);
+        await tx.unsafe(`/*review:settled-decision*/ insert into bp_settled_decisions(project_id,thread_id,entry_id,stage,scope,decision,affected_roles,decided_by,linked_findings,subject_entry_id)
+          values ($1,$2,$3,$4,$5,$6,$7::text::jsonb,$8,coalesce((
+            select jsonb_build_array(finding_entry_id) from bp_blocking_questions where project_id=$1 and thread_id=$2 and source_entry_id=$9
+          ),'[]'::jsonb),$10) on conflict (project_id,thread_id,entry_id) do nothing`,
+        [...at, write.sourceEntryId, write.stage, write.scope, write.decision, json(write.affectedRoles), write.userId,
+          write.questionEntryId ?? null, write.subjectEntryId ?? null]);
         break;
       case "risk-note": {
         // One note per role and decision, from an affected role

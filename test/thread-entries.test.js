@@ -192,7 +192,7 @@ test('a user message is mirrored once into an entry for the Lead', async () => {
   assert.equal(state.entries.length, 1);
   assert.equal(state.entries[0].legacySource, 'lead-message');
   assert.deepEqual(state.recipients.map(item => item.ref), ['lead']);
-  assert.equal(state.deliveries.length, 0, 'the existing Lead turn queue still runs the turn until deliveries replace it');
+  assert.equal(state.deliveries.length, 1, 'the named Lead receives one delivery even if ingress is repeated');
 });
 
 test('a missing thread is a not-found error and nothing is written', async () => {
@@ -206,7 +206,7 @@ test('the entry configuration is read from the published blueprint of the projec
   const tx = { async unsafe(sql) { assert.match(sql, /bp_blueprint_versions/); return [{ definition }]; } };
   const loaded = await readEntryConfig(tx, 'p1');
   assert.equal(loaded.leadRole, 'team-lead');
-  assert.equal(loaded.types.length, 27);
+  assert.deepEqual(loaded.types, business.messageTypes);
   assert.equal(loaded.limits.maxPerDelivery, 8);
   const sparse = { async unsafe() { return [{ definition: { business: { ...business, messageLimits: undefined } } }]; } };
   assert.equal((await readEntryConfig(sparse, 'p1')).limits.maxRecords, 6);

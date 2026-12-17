@@ -67,6 +67,10 @@
         "action": "discover"
       },
       {
+        "id": "design",
+        "action": "design"
+      },
+      {
         "id": "implement",
         "action": "implement"
       },
@@ -105,7 +109,7 @@
       },
       {
         "from": "discover",
-        "to": "implement",
+        "to": "design",
         "when": {
           "status": "succeeded"
         }
@@ -188,6 +192,13 @@
       {
         "from": "deploy",
         "to": "released",
+        "when": {
+          "status": "succeeded"
+        }
+      },
+      {
+        "from": "design",
+        "to": "implement",
         "when": {
           "status": "succeeded"
         }

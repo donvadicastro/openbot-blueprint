@@ -118,3 +118,23 @@ Constraint smoke tests passed: 9 of 9 for 047 (replay key, bot author needs an a
 - `test/review-scenarios.test.js` checks them without the harness: numbering, declared message types, valid senders and recipients, payload fields, `$step` references, every expected mean against `stageMean` (8.00 passes, 7.67 fails), and expected blockers against the gate's blocker codes.
 - Open point: `architect` and `business-analyst` are not roles in the software-development blueprint (roles: team-lead, pm, engineer, qa, release). Scenarios that use them declare `setup.extraRoles`, matching the quickstart prerequisite that those roles are available. The runner (T020) must provide them or the scenarios need a blueprint role change.
 - The runner that executes these files is T020 (needs the Docker image).
+
+## Implementation and verification (2026-12-16)
+
+| Check | Result |
+| --- | --- |
+| `npm run check` | 314 unit tests passed. This includes brief acceptance-case mapping, material-change detection, and design-pattern approval checks. |
+| Pinned OpenBot server type check | Passed on OpenBot revision `ab9855c19848378c90a806426130d86699cc798c`. |
+| `npm test --prefix deploy/workflow` | Seven tests passed, including the requirement for a named assignment signal at each reviewed phase occurrence. |
+| `test/integration/chat-ui.sh` | Passed in headless Chrome at desktop and narrow widths. The fixture exercises scored replies, recipients, structured details, failure and refusal notices, the versioned brief with acceptance cases, and the pending user question. |
+| `test/integration/project-initialization.sh` | Passed on PostgreSQL. Includes a Team Lead reply bound to its named delivery and existing project, readiness, workspace, QA, and release behavior. |
+| `test/integration/workflow-adapter-compose.sh` | Passed after isolating the fixture from the application migration. The restored worker resumed the waiting workflow exactly once, and monitored changes held until the Lead request was visible. |
+| `test/integration/release-recovery-compose.sh` | Passed. Published and temporary workflows recovered after worker interruption and recorded one verified staging effect apiece. |
+| Review harness S01, S05, S10, S28, S39, S41 | Passed against PostgreSQL. Covers named delivery, failure routing, authorized user escalation, score validation, and scoped memory add and removal. |
+| Full quickstart suite | Incomplete. Six scenarios passed, 15 have data but no executor, and 24 have no scenario file. The harness exited unsuccessfully. Live-model and usability trials are outstanding. |
+
+S10 kept the blocking finding open after a bot proposed an unsupported answer. QA's 7 remained current when the bot changed its submitted digest on the same material inputs. The authenticated user decision went to the affected roles, after which QA recorded 8 with a link to its earlier assessment. The user decision alone did not acknowledge the review stage.
+
+The reviewed blueprints distinguish a confidence score attached to a reply from the per-role assessment counted for a stage. The stage projection uses a digest of recorded handoffs, settled decisions, and the artifact revision to check for a changed basis. The blueprint versions changed because each project pins its published contract. Architect, Business Analyst, and Security are optional for project-wide readiness and retain readiness checks when assigned work.
+
+Guest method tooling is pending the confirmation required by T080. The candidates under review are Spec Kit 1.5.1, ripgrep 15.2.0, and npm audit through the bundled npm 10.9.9. No candidate was newly installed or allowed network egress. The individual method declarations in T081 depend on that decision. The Architect and Security dependency approvals and manifest guard in T083 are outstanding.

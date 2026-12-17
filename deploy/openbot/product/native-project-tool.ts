@@ -3,11 +3,13 @@ import { releaseSummary } from "./release-summary.js";
 import { requireNativeBotContext, type VerifiedNativeRun } from "./native-context.js";
 import { boundGuidance, selectGuidance } from "./feedback-context.js";
 import { readGuidance, readGuidanceConflicts } from "./feedback.js";
+import { loadBotMemory } from "./bot-memory.js";
 import { resolveAssignedArtifact, roleMayReadArtifact, type ArtifactRoleGrant } from "./store.js";
 import { requireReadyReports } from "./readiness-gate.js";
 import { readWorkflowEngineState } from "./workflow-reconcile.js";
 import { requireTeamLeadTurn } from "./team-lead-threads.js";
 import type { ProductModule } from "./module.js";
+import type { BusinessContract } from "./contract/types.js";
 
 type Callback = { name: string; args: Record<string, unknown>; botId: string; actorId: string; run: VerifiedNativeRun };
 type ToolReply = { text: string; isError: boolean };
@@ -35,6 +37,7 @@ export async function callNativeProjectTool(module: ProductModule, actor: Produc
       );
       if (!assignment) throw new ProductError(404, "project_not_found", "Project not found.");
       const [version] = await transaction.unsafe<{ definition: { business?: { teamLeadRole?: string; workflows?: { id: string; description: string; outcomes: string[]; phases: unknown[]; transitions: unknown[]; startPhase: string; terminalPhases: string[] }[]; roles?: { id: string; agentId: string; responsibility?: string; actions?: string[] }[]; actions?: unknown[];
+        memoryLimits?: BusinessContract['memoryLimits']; reviewStages?: BusinessContract['reviewStages']; messageTypes?: BusinessContract['messageTypes'];
         artifactTypes?: (ArtifactRoleGrant & { description: string })[]; initialization?: { requiredArtifacts: string[]; recommendedArtifacts: string[]; workspace: { kind: string } } } } }>(
         'select definition from bp_blueprint_versions where blueprint_key=$1 and version=$2', [project.blueprintKey, project.blueprintVersion],
       );
@@ -91,9 +94,14 @@ export async function callNativeProjectTool(module: ProductModule, actor: Produc
         const business = version.definition.business;
         if (assignment.role !== business.teamLeadRole) throw new ProductError(403, "project_permission_denied", "This action is reserved for the Team Lead.");
         return { workflows: business.workflows ?? [], roles: business.roles ?? [], actions: business.actions ?? [],
-          ...(input.run.leadClaimId ? { artifactTypes: business.artifactTypes ?? [] } : {}) };
+          ...(input.run.leadClaimId ? { artifactTypes: business.artifactTypes ?? [], reviewStages: business.reviewStages ?? [],
+            messageTypes: business.messageTypes ?? [] } : {}) };
       }
       if (input.name === "project_memory") {
+        if (version.definition.business?.memoryLimits) {
+          return { projectId: project.id, assignmentId, omitted: 0, conflicts: [],
+            guidance: await loadBotMemory(transaction, project.id, assignmentId) };
+        }
         // The same eligibility serves automatic and explicit reads: current revisions from origins this
         // viewer can still read, filtered to the intent when one is given, then bounded.
         const guidance = await readGuidance(transaction, actor, project.id, assignmentId);

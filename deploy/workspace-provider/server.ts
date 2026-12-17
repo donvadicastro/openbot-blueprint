@@ -6,12 +6,14 @@ import type { BusinessWorkspace } from "../../src/types.js";
 import { workspaceEgressFromEnv } from "./egress-runtime.js";
 import { LimaPathError, LimaWorkspaceProvider } from "./lima.js";
 import { draftBindingPattern, gitRevisionPattern } from "./draft-workspace.js";
+import { runInstalledMethod, type InstalledMethod } from "./method-run.js";
 
 export function workspaceServer(options: {
   token: string;
   installationId: string;
   sourceRoot: string;
   provider?: LimaWorkspaceProvider;
+  methods?: readonly InstalledMethod[];
 }) {
   if (options.token.length < 32) throw new Error("Configure a workspace provider token of at least 32 characters.");
   const provider = options.provider ?? new LimaWorkspaceProvider();
@@ -76,6 +78,14 @@ export function workspaceServer(options: {
       } else if (request.url === "/reset") {
         if (typeof input.operationKey !== "string" || !/^[a-zA-Z0-9._:-]{1,200}$/.test(input.operationKey)) throw new Error("Invalid operation key.");
         result = await provider.resetWorkspace(id, input.operationKey);
+      } else if (request.url === "/method") {
+        const method = options.methods?.find(candidate => candidate.tool === input.tool);
+        if (!method || typeof input.operationKey !== "string" || !/^[a-f0-9]{64}$/.test(input.operationKey) ||
+            (input.draft !== undefined && (typeof input.draft !== "string" || !draftBindingPattern.test(input.draft)))) {
+          throw new Error("The requested method is not installed for this workspace.");
+        }
+        result = await runInstalledMethod(method, input.parameters, argv =>
+          provider.runAction(id, input.operationKey, argv, undefined, input.draft));
       } else if (request.url === "/run" || request.url === "/reconcile") {
         if (input.draft !== undefined && (typeof input.draft !== "string" || !draftBindingPattern.test(input.draft))) throw new Error("Invalid draft binding.");
         if (typeof input.operationKey !== "string" || !/^[a-zA-Z0-9._:-]{1,200}$/.test(input.operationKey)) throw new Error("Invalid operation key.");

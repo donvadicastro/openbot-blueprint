@@ -3,7 +3,7 @@ import { REVIEW_STAGE_IDS, type Blueprint, type ReviewStage } from './types.js';
 
 /** Principals a message type may name besides business roles. */
 export const PRODUCER_TOKENS = ['user', 'system', 'any-role', 'previous-owner'] as const;
-export const CONSUMER_TOKENS = ['user', 'participants', 'owner', 'reporter', 'affected-roles', 'previous-owner', 'assignee', 'unanswered-recipient', 'entry-holder', 'sender'] as const;
+export const CONSUMER_TOKENS = ['user', 'any-role', 'participants', 'owner', 'reporter', 'affected-roles', 'previous-owner', 'assignee', 'unanswered-recipient', 'entry-holder', 'sender'] as const;
 
 /** Roles TEAM_LEAD may originate guidance for. Without a declaration the product manager is the default direct report. */
 export function directReportsOf(blueprint: Pick<Blueprint, 'business'>, role: string): string[] {

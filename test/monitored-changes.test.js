@@ -351,7 +351,7 @@ test('blueprint defaults register for each assignment once, including the explic
   ]);
   const assignments = blueprint.business.roles.map(role => ({ id: role.id === 'qa' ? 'seeded' : `assignment-${role.id}`, roleKey: role.id }));
   await changes.seedDefaultInterests(db, 'project', blueprint.business, 'manager', assignments);
-  assert.deepEqual(sets.map(args => args[1]).sort(), ['assignment-engineer', 'assignment-pm', 'assignment-release', 'assignment-team-lead']);
+  assert.deepEqual(sets.map(args => args[1]).sort(), assignments.filter(assignment => assignment.id !== 'seeded').map(assignment => assignment.id).sort());
   assert.ok(sets.every(args => args[2] === 1 && args[3] === 'blueprint' && args[4] === 'manager'));
   assert.equal(ran(db, 'insert into bp_monitor_declarations').length, blueprint.business.roles.find(role => role.id === 'team-lead').interests.items.length);
   // A definition published before interests were declared registers the explicit empty set.
@@ -447,6 +447,7 @@ test('a change-driven request goes through the same signed path and rolls back w
     if (sql.includes('from bp_conversations')) return [{ projectId: 'project', assignmentId: 'lead' }];
     if (sql.includes('from bp_projects')) return [{ id: 'project', state: 'Operational', permissions: ['read', 'work'] }];
     if (sql.includes('from bp_assignments a')) return [{ role: 'team-lead', leadRole: 'team-lead' }];
+    if (sql.includes("e.records @> '[{\"type\":\"monitored-change\"}]'")) return [];
     throw Error('unexpected');
   } }); } };
   module.store = { async mutate(_actor, projectId, _permission, key, payload) { saved.push({ projectId, key, payload }); return { status: 'saved', notice: 'pending', requestId: 'request' }; } };

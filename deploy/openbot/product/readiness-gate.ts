@@ -4,12 +4,12 @@ import { workspaceCall } from "./workspace.js";
 type BusinessReadiness = { roles: { id: string }[]; initialization: { workspace: { kind: string } } };
 
 /** Call with the project and its actor membership locked for the transaction. */
-export async function requireReadyReports(transaction: ProductQuery, projectId: string, roles: { id: string }[]) {
+export async function requireReadyReports(transaction: ProductQuery, projectId: string, roles: { id: string; requiredForReadiness?: boolean }[]) {
   const reports = await transaction.unsafe<{ roleKey: string; revision: number; reportedRevision: number; status: string }>(`
     select a.role_key as "roleKey",a.revision,r.assignment_revision as "reportedRevision",r.status
     from bp_assignments a join bp_readiness r on r.project_id=a.project_id and r.assignment_id=a.id
     where a.project_id=$1 for share of a,r`, [projectId]);
-  if (reports.length !== roles.length || roles.some(role => !reports.some(report =>
+  if (roles.filter(role => role.requiredForReadiness !== false).some(role => !reports.some(report =>
     report.roleKey === role.id && report.revision === report.reportedRevision && report.status === "Ready"))) {
     throw new ProductError(409, "readiness_stale", "The project team must complete current readiness checks before work starts.");
   }

@@ -94,7 +94,7 @@ test('preparation can be repeated, selects optional coworkers and never writes c
   const env = validEnvironment();
   assert.equal((await prepareOpenBot('software-development', out, env)).agents, 12);
   env.BLUEPRINT_INCLUDE_OPTIONAL = 'false';
-  assert.equal((await prepareOpenBot('software-development', out, env)).agents, 9);
+  assert.equal((await prepareOpenBot('software-development', out, env)).agents, 10);
   const model = JSON.parse(await readFile(join(out, 'model.yaml'), 'utf8')).model;
   assert.equal(model.provider, '${BOT_PROVIDER:-openai}');
   assert.equal(model.default_model, '${BOT_MODEL}');

@@ -47,3 +47,13 @@ The exporter writes coworker and channel declarations; prompts alone do not enfo
 Exported metadata retains prompt paths relative to its source blueprint, while coworker definitions embed the full text. To edit a portable blueprint, use `scaffold` and export from its `blueprint.json`.
 
 Catalog commands do not resolve environment secrets or call agent endpoints. The Compose initializer checks native credential presence and syntax without logging or copying their values; OpenBot resolves its native environment at runtime. Blueprint compute and execution policies still require explicit runtime configuration and enforcement.
+
+## Reviewed project threads
+
+The bundled runtime reads review stages and team roles from each project's pinned blueprint. A named thread message gives an assistant a turn. Team Lead can ask a specialist to clarify a finding, route authorized evidence, or bring a blocking question to the project member who can answer it.
+
+Each assistant owns its confidence assessment. A score below 8 explains the gap and what would improve the response. A challenge can draw out the assistant's reasoning. A replacement assessment needs a changed basis, such as an authorized handoff, a revised artifact, or a settled user decision. Earlier assessments stay in the thread.
+
+Open a review stage in the thread to see its participants, scores, findings, and pending questions. An acknowledgment applies to the specific revision presented. Dependent stages wait for the current acknowledgment and an authorized assignment.
+
+Declared methods can require evidence from the isolated workspace provider, including the tool version and result digest. Bot memory is scoped to the project and role. An assistant can record recurring addressed feedback and post a statement in the thread. The memory removal control requests removal from the assistant's active context and preserves the thread history.

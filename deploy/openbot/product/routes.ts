@@ -18,7 +18,7 @@ import { streamSSE } from "hono/streaming";
 import { chatStateEvent, readChatProjection } from "./chat-events.js";
 import { declareInterests } from "./monitored-changes.js";
 import { ingestSignal, type SourceSignal } from "./monitor-sources.js";
-import { acceptTeamLeadMessage, listTeamLeadThreads, readTeamLeadThread, readThreadReport, referenceTeamLeadDecision } from "./team-lead-threads.js";
+import { acceptTeamLeadMessage, acceptTeamLeadReviewControl, listTeamLeadThreads, readTeamLeadThread, readThreadReport, referenceTeamLeadDecision } from "./team-lead-threads.js";
 import { cancelWorkDependency, declareWorkDependency } from "./work-dependencies.js";
 import { authorizeOutcomeRetirement } from "./outcome-retirements.js";
 
@@ -192,6 +192,14 @@ export function createProductRoutes(module: ProductModule, requireUser: Middlewa
     const body: unknown = await context.req.json().catch(() => null);
     return context.json(await module.database.begin(tx => referenceTeamLeadDecision(tx, context.var.actor, id, channelId,
       threadId, body as Parameters<typeof referenceTeamLeadDecision>[5])), 201);
+  });
+  routes.post("/:id/team-lead/:channelId/threads/:threadId/review", async context => {
+    const { id, channelId, threadId } = context.req.param();
+    if (!channels.productLeadThreads) throw new ProductError(409, "thread_runner_unavailable", "The Team Lead thread runner is unavailable.");
+    const body: unknown = await context.req.json().catch(() => null);
+    const result = await module.database.begin(tx => acceptTeamLeadReviewControl(tx, context.var.actor, id, channelId, threadId, body));
+    if (!result.ok) return context.json({ error: result.rejection.rule }, 422);
+    return context.json(result, 202);
   });
   routes.get("/:id/readiness", async context => context.json(await readiness.inspect(context.var.actor, context.req.param("id"))));
   routes.put("/:id/interests/:assignmentId", async context => {

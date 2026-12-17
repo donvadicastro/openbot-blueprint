@@ -34,7 +34,7 @@ function requireLease(minutes: number) {
  * Claims the next pending delivery with a lease. A bot has one delivery running per thread, and its deliveries keep their
  * order. A reminder whose original request already has an answer is closed without running the bot.
  */
-export async function claimDelivery(tx: ProductQuery, options: { leaseMinutes: number }): Promise<ClaimedDelivery | undefined> {
+export async function claimDelivery(tx: ProductQuery, options: { leaseMinutes: number; excludeLeadIngress?: boolean }): Promise<ClaimedDelivery | undefined> {
   requireLease(options.leaseMinutes);
   await tx.unsafe(`/*delivery:skip-answered*/ update bp_thread_deliveries d
     set state='Answered',answered_by_entry_id=a.answered_by_entry_id,updated_at=clock_timestamp()
@@ -44,19 +44,28 @@ export async function claimDelivery(tx: ProductQuery, options: { leaseMinutes: n
       and a.state='Answered'
     returning d.id`);
   const [claimed] = await tx.unsafe<ClaimedDelivery>(`/*delivery:claim*/ with picked as (
-      select d.project_id,d.id from bp_thread_deliveries d
-      where d.state='Pending' and not exists (
+      select d.project_id,d.id,
+        coalesce((b.definition#>>'{business,messageLimits,leaseMinutes}')::integer,$2::integer) as lease_minutes
+      from bp_thread_deliveries d
+      join bp_thread_entries e on (e.project_id,e.thread_id,e.entry_id)=(d.project_id,d.thread_id,d.entry_id)
+      join bp_projects p on p.id=d.project_id
+      join bp_blueprint_versions b on (p.blueprint_key,p.blueprint_version)=(b.blueprint_key,b.version)
+      where d.state='Pending' and (not $3::boolean or e.legacy_source is distinct from 'lead-message' or not exists (
+        select 1 from bp_project_chats c join bp_team_lead_threads h on (h.project_id,h.channel_id)=(c.project_id,c.native_channel_id)
+        where (h.project_id,h.id,c.team_lead_assignment_id)=(d.project_id,d.thread_id,d.recipient_assignment_id)))
+        and (not $3::boolean or not e.records @> '[{"type":"phase-assignment"}]'::jsonb)
+        and not exists (
         select 1 from bp_thread_deliveries o
         where (o.project_id,o.thread_id,o.recipient_assignment_id)=(d.project_id,d.thread_id,d.recipient_assignment_id)
           and (o.state='Running' or (o.state='Pending' and (o.created_at,o.id)<(d.created_at,d.id))))
       order by d.created_at,d.id limit 1 for update of d skip locked
     )
     update bp_thread_deliveries d set state='Running',attempts=d.attempts+1,claim_id=$1,
-      lease_until=now()+make_interval(mins=>$2::integer),updated_at=clock_timestamp()
+      lease_until=now()+make_interval(mins=>p.lease_minutes),updated_at=clock_timestamp()
     from picked p where (d.project_id,d.id)=(p.project_id,p.id)
     returning d.project_id as "projectId",d.id,d.thread_id as "threadId",d.entry_id as "entryId",
       d.recipient_assignment_id as "assignmentId",d.claim_id as "claimId",d.attempts,d.reminder_of_entry_id as "reminderOf"`,
-  [randomUUID(), options.leaseMinutes]);
+  [randomUUID(), options.leaseMinutes, options.excludeLeadIngress ?? false]);
   return claimed;
 }
 

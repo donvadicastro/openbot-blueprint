@@ -1121,6 +1121,9 @@
         "viewId": {
           "$ref": "#/$defs/id"
         },
+        "requiredForReadiness": {
+          "type": "boolean"
+        },
         "skills": {
           "type": "array",
           "items": {

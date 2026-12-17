@@ -252,6 +252,7 @@ export interface BusinessRole {
   responsibility: string;
   actions: string[];
   startupChecks: BusinessStartupCheck[];
+  requiredForReadiness?: boolean;
   viewId: string;
   skills?: string[];
   interests: BusinessInterests;

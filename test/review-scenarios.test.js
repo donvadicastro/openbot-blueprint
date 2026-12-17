@@ -28,9 +28,9 @@ const blueprint = JSON.parse(await readFile(resolve('blueprints/software-develop
 const types = new Map(blueprint.messageTypes.map(type => [type.id, type]));
 const roles = new Set([...blueprint.roles.map(role => role.id), 'user']);
 const BLOCKERS = ['no-participants', 'missing-score', 'participant-unavailable', 'mean-below-threshold', 'blocking-finding', 'review-incomplete', 'withdrawn', 'no-acknowledgment', 'stale-acknowledgment'];
-const REQUIRED = [11, 12, 13, 14, 15, 16, 17, 18, 19, 23, 24, 25, 26, 27, 28, 29];
+const REQUIRED = [1, 5, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 23, 24, 25, 26, 27, 28, 29, 39, 41];
 
-test('the scenario set covers quickstart scenarios 11 through 19 and 23 through 29, once each', () => {
+test('the scenario set contains each authored scenario once', () => {
   assert.deepEqual(scenarios.map(item => item.number), REQUIRED);
   assert.equal(new Set(scenarios.map(item => item.id)).size, scenarios.length);
   for (const item of scenarios) {

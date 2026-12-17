@@ -13,10 +13,12 @@ const activities = proxyActivities<WorkflowActivities>({
 export const answerDecision = defineSignal<[string, unknown]>('answerDecision');
 export const reconcileUncertain = defineSignal('reconcileUncertain');
 export const resumeCoordination = defineSignal<[string]>('resumeCoordination');
+export const assignPhase = defineSignal<[string, number, string]>('assignPhase');
 export const snapshotQuery = defineQuery<WorkflowSnapshot>('snapshot');
 export const bindingQuery = defineQuery<RunInput>('binding');
 export const decisionQuery = defineQuery<{ found: boolean; value?: unknown }, [string]>('decision');
 export const coordinationQuery = defineQuery<boolean, [string]>('coordinationResumed');
+export const assignmentQuery = defineQuery<string | undefined, [number]>('assignmentFor');
 
 /** The activity boundary must enforce OpenBot project policy and validate all outcomes. */
 export async function businessWorkflow(input: RunInput): Promise<WorkflowSnapshot> {
@@ -26,11 +28,18 @@ export async function businessWorkflow(input: RunInput): Promise<WorkflowSnapsho
   const answered = new Set<string>();
   const answerValues = new Map<string, unknown>();
   const resumed = new Set<string>();
+  const assignments = new Map<number, string>();
   let reconcileRequested = false;
   setHandler(snapshotQuery, () => ({ ...state }));
   setHandler(bindingQuery, () => input);
   setHandler(decisionQuery, id => answerValues.has(id) ? { found: true, value: answerValues.get(id) } : { found: false });
   setHandler(coordinationQuery, id => resumed.has(id));
+  setHandler(assignmentQuery, occurrence => assignments.get(occurrence));
+  setHandler(assignPhase, (phase, occurrence, key) => {
+    if (state.awaitingAssignment && phase === state.phase && occurrence === state.occurrence && !assignments.has(occurrence)) {
+      assignments.set(occurrence, key);
+    }
+  });
   setHandler(answerDecision, (id, value) => {
     if (state.state === 'waiting' && state.decisionId === id && !answer && !answered.has(id)) {
       answer = { id, value };
@@ -49,8 +58,15 @@ export async function businessWorkflow(input: RunInput): Promise<WorkflowSnapsho
   };
 
   while (state.occurrence <= 10000) {
+    if (input.reviewed && !assignments.has(state.occurrence)) {
+      state = { phase: state.phase, occurrence: state.occurrence, state: 'waiting', awaitingAssignment: true,
+        reason: 'Waiting for a thread assignment.' };
+      await condition(() => assignments.has(state.occurrence));
+    }
+    const assignmentKey = assignments.get(state.occurrence);
     const request: PhaseRequest = { installationId: input.installationId, projectId: input.projectId,
       runId: input.runId, planDigest: input.planDigest, phase: state.phase, occurrence: state.occurrence,
+      ...(assignmentKey ? { assignmentKey } : {}),
       operationKey: `${input.runId}:${state.occurrence}`, ...(answer ? { decision: answer } : {}) };
     answer = undefined;
     state = { phase: state.phase, occurrence: state.occurrence, state: 'running' };
@@ -85,7 +101,7 @@ export async function businessWorkflow(input: RunInput): Promise<WorkflowSnapsho
     if (outcome.kind === 'complete') return state = { phase: request.phase, occurrence: request.occurrence, state: 'complete', result: outcome.result };
     if (!input.phaseIds.includes(outcome.nextPhase)) return state = { phase: request.phase, occurrence: request.occurrence, state: 'blocked', reason: 'The outcome referenced a phase outside the pinned plan.' };
     state = { phase: outcome.nextPhase, occurrence: request.occurrence + 1, state: 'running' };
-    if (outcome.delaySeconds) await sleep(outcome.delaySeconds * 1000);
+    if (!input.reviewed && outcome.delaySeconds) await sleep(outcome.delaySeconds * 1000);
   }
   return state = { ...state, state: 'blocked', reason: 'The workflow exceeded its phase limit.' };
 }

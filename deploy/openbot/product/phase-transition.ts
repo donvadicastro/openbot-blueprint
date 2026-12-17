@@ -9,6 +9,43 @@ import { currentStagingCandidate, prepareReleaseDecision } from "./release-propo
 import { requireReleaseInputs } from "./release-preflight.js";
 import { closeLeadRequests, requireLeadAdmission } from "./lead-requests.js";
 import { refreshWorkDraft } from "./work-drafts.js";
+import { acceptEntry, readEntryConfig } from "./thread-entries.js";
+import { recordReply } from "./thread-deliveries.js";
+import { saveReviewedBrief } from "./brief-structure.js";
+
+async function recordAssignedResult(tx: ProductQuery, request: PhaseRequest, phase: Awaited<ReturnType<typeof resolvePhaseActivity>>, result: ActionResult) {
+  const delivery = phase.delivery;
+  if (!delivery) return;
+  if (!delivery.claimId) throw new ProductError(409, 'assignment_required', 'The assigned delivery is no longer active.');
+  const config = await readEntryConfig(tx, request.projectId);
+  const [lead] = await tx.unsafe<{ id: string }>(`
+    select team_lead_assignment_id as id from bp_project_chats where project_id=$1 and native_channel_id=$2`, [request.projectId, phase.channelId]);
+  if (!config || !lead) throw new ProductError(409, 'assignment_unavailable', 'The Team Lead is unavailable for this result.');
+  const artifacts = await tx.unsafe<{ artifactId: string; revisionId: string }>(`
+    select artifact_id as "artifactId",id as "revisionId" from bp_artifact_revisions
+    where project_id=$1 and id in(select jsonb_array_elements_text($2::text::jsonb)) order by created_at,id limit 6`,
+  [request.projectId, JSON.stringify(result.outputs.map(output => output.revisionId))]);
+  const reply = await acceptEntry(tx, config, {
+    projectId: request.projectId, threadId: delivery.threadId, idempotencyKey: delivery.deliveryId, answersEntryId: delivery.entryId,
+    author: { kind: 'bot', assignmentId: phase.assignmentId, role: phase.role.id },
+    recipients: lead.id === phase.assignmentId ? [{ kind: 'user', userId: phase.actorId }] : [{ kind: 'bot', assignmentId: lead.id }],
+    artifacts,
+    ...(result.confidence ? { records: [{ type: 'response-confidence', payload: result.confidence }] } : {}),
+    summary: (result.summary?.trim() || result.reason?.trim() || (result.status === 'succeeded'
+      ? 'I completed the assigned phase.' : 'I could not complete the assigned phase.')).slice(0, 20000),
+  });
+  if (!reply.ok) throw new ProductError(422, 'invalid_reply', 'The phase reply could not be recorded.');
+  const brief = result.outputs.find(output => output.type === 'change-brief');
+  if (brief) {
+    const [artifact] = await tx.unsafe<{ artifactId: string; revisionId: string; payload: Record<string, JsonValue> }>(`
+      select artifact_id as "artifactId",id as "revisionId",payload from bp_artifact_revisions where project_id=$1 and id=$2`,
+    [request.projectId, brief.revisionId]);
+    if (!artifact) throw new ProductError(409, 'brief_unavailable', 'The saved change brief could not be found.');
+    await saveReviewedBrief(tx, { projectId: request.projectId, threadId: delivery.threadId }, phase.role.id, reply.entryId,
+      artifact, artifact.payload, phase.definition.business?.areaTags ?? []);
+  }
+  await recordReply(tx, { projectId: request.projectId, deliveryId: delivery.deliveryId, claimId: delivery.claimId, replyEntryId: reply.entryId });
+}
 
 /** Apply an already validated result under the workflow lock; no external effect is dispatched here. */
 export async function applyPhaseResult(tx: ProductQuery, request: PhaseRequest, result: ActionResult, decision?: { id: string; value: unknown }) {
@@ -179,6 +216,7 @@ export async function applyPhaseResult(tx: ProductQuery, request: PhaseRequest, 
   await tx.unsafe(`update bp_dispatch_intents set state='Completed',updated_at=now() where project_id=$1 and run_id=$2 and occurrence_id=$3 and attempt=$4`, [request.projectId, request.runId, phase.occurrenceId, phase.attempt]);
   await tx.unsafe(`update bp_workflow_runs set state=$3,current_phase=$4,revision=revision+1,updated_at=now() where project_id=$1 and id=$2`, [request.projectId, request.runId, nextPhase.terminal ? 'Completed' : 'Running', next]);
   if (nextPhase.terminal) await closeLeadRequests(tx, request.projectId, request.runId);
+  await recordAssignedResult(tx, request, phase, result);
   await tx.unsafe(`update bp_phase_activity_receipts set state='Completed',outcome=$5::text::jsonb,completed_at=now()
     where project_id=$1 and run_id=$2 and occurrence_id=$3 and attempt=$4 and state='Running'`, [request.projectId, request.runId, phase.occurrenceId, phase.attempt, JSON.stringify(outcome)]);
   return outcome;

@@ -11,10 +11,15 @@ test('private gateway binds run identity and deduplicates starts', { timeout: 12
   const taskQueue = `gateway-test-${randomUUID()}`;
   const holdId = randomUUID();
   const heldRequests = [];
+  const reviewedRequests = [];
   const worker = await Worker.create({ connection: environment.nativeConnection, taskQueue, maxCachedWorkflows: 0,
     workflowsPath: fileURLToPath(new URL('../dist/workflows.js', import.meta.url)),
     activities: {
       async executePhase(request) {
+        if (request.runId === 'reviewed-run') {
+          reviewedRequests.push(request);
+          return request.phase === 'start' ? { kind: 'advance', nextPhase: 'next', delaySeconds: 600 } : { kind: 'complete', result: 'reviewed' };
+        }
         if (request.runId === 'coordinated-run') {
           heldRequests.push(request);
           if (heldRequests.length === 1) return { kind: 'coordination-wait', holdId, reason: 'Resource busy' };
@@ -94,6 +99,33 @@ test('private gateway binds run identity and deduplicates starts', { timeout: 12
     assert.equal(status.body.snapshot.result, 'coordinated');
     assert.equal((await post('/coordination-resume', { run: coordinated, holdId })).status, 202);
     assert.deepEqual(heldRequests, [heldRequests[0], heldRequests[0]]);
+    const reviewed = { ...run, runId: 'reviewed-run', reviewed: true, phaseIds: ['start', 'next'] };
+    assert.equal((await post('/start', { run: reviewed })).status, 201);
+    async function awaitAssignment(phase) {
+      for (let attempt = 0; attempt < 100; attempt++) {
+        const snapshot = (await post('/status', { run: reviewed })).body.snapshot;
+        if (snapshot?.phase === phase && snapshot.awaitingAssignment) return;
+        await new Promise(resolve => setTimeout(resolve, 50));
+      }
+      assert.fail(`The reviewed workflow did not wait for ${phase}.`);
+    }
+    await awaitAssignment('start');
+    assert.equal(reviewedRequests.length, 0);
+    const first = { run: reviewed, phase: 'start', occurrence: 1, key: 'first' };
+    assert.equal((await post('/assignment', { ...first, phase: 'next' })).status, 409);
+    assert.equal((await post('/assignment', first)).status, 202);
+    await awaitAssignment('next');
+    assert.deepEqual(reviewedRequests.map(item => item.assignmentKey), ['first']);
+    assert.equal((await post('/assignment', first)).status, 202);
+    assert.equal((await post('/assignment', { ...first, key: 'changed' })).status, 409);
+    assert.equal((await post('/assignment', { run: reviewed, phase: 'next', occurrence: 2, key: 'second' })).status, 202);
+    for (let attempt = 0; attempt < 100; attempt++) {
+      status = await post('/status', { run: reviewed });
+      if (status.body.snapshot?.state === 'complete') break;
+      await new Promise(resolve => setTimeout(resolve, 50));
+    }
+    assert.equal(status.body.snapshot?.result, 'reviewed');
+    assert.deepEqual(reviewedRequests.map(item => item.assignmentKey), ['first', 'second']);
   } finally {
     await new Promise(resolve => gateway.close(resolve));
     worker.shutdown(); await running; await environment.teardown();

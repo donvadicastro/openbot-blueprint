@@ -575,6 +575,14 @@
             "verification",
             "release"
           ]
+        },
+        "questionEntryId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "subjectEntryId": {
+          "type": "string",
+          "minLength": 1
         }
       }
     }
@@ -1153,6 +1161,13 @@
             "type": "string",
             "minLength": 1
           }
+        },
+        "comparableSources": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
         }
       }
     }
@@ -1362,6 +1377,154 @@
           "minLength": 1
         },
         "messageType": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    }
+  },
+  {
+    "id": "blocking-question",
+    "description": "A question only the user can settle for a blocking finding.",
+    "producers": [
+      "team-lead"
+    ],
+    "consumers": [
+      "user"
+    ],
+    "gateCritical": false,
+    "summaryFields": [],
+    "schema": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "stage",
+        "round",
+        "findingEntryId",
+        "question",
+        "dependentWork",
+        "why"
+      ],
+      "properties": {
+        "stage": {
+          "enum": [
+            "brief",
+            "design",
+            "implementation",
+            "verification",
+            "release"
+          ]
+        },
+        "round": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "findingEntryId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "question": {
+          "type": "string",
+          "minLength": 1
+        },
+        "dependentWork": {
+          "type": "string",
+          "minLength": 1
+        },
+        "why": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    }
+  },
+  {
+    "id": "input-handoff",
+    "description": "Relays attributable input to the people who need it.",
+    "producers": [
+      "any-role"
+    ],
+    "consumers": [
+      "affected-roles"
+    ],
+    "gateCritical": false,
+    "summaryFields": [],
+    "schema": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "sourceType",
+        "sourceRef"
+      ],
+      "properties": {
+        "sourceType": {
+          "enum": [
+            "user-instruction",
+            "confirmed-decision",
+            "authorized-evidence",
+            "direct-report-guidance"
+          ]
+        },
+        "sourceRef": {
+          "type": "string",
+          "minLength": 1
+        },
+        "guidance": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    }
+  },
+  {
+    "id": "monitored-change",
+    "description": "An authorized project observation for Team Lead evaluation.",
+    "producers": [
+      "system"
+    ],
+    "consumers": [
+      "team-lead"
+    ],
+    "gateCritical": false,
+    "summaryFields": [],
+    "schema": {
+      "type": "object",
+      "properties": {
+        "changeId": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "changeId"
+      ]
+    }
+  },
+  {
+    "id": "response-confidence",
+    "description": "The responding bot's confidence in the quality and completeness of this message.",
+    "producers": [
+      "any-role"
+    ],
+    "consumers": [
+      "user",
+      "any-role"
+    ],
+    "gateCritical": false,
+    "summaryFields": [],
+    "schema": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "score"
+      ],
+      "properties": {
+        "score": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 10
+        },
+        "explanation": {
           "type": "string",
           "minLength": 1
         }

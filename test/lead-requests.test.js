@@ -10,7 +10,7 @@ const directory = await mkdtemp(join(tmpdir(), 'openbot-lead-requests-test-'));
 const source = join(directory, 'source');
 await mkdir(source, { recursive: true });
 await writeFile(join(source, 'package.json'), '{"type":"module"}');
-for (const name of ['lead-requests.ts', 'chat-events.ts', 'work-query.ts', 'phase-retry.ts', 'access.ts', 'store.ts', 'canonical-chat.ts']) await copyFile(resolve('deploy/openbot/product', name), join(source, name));
+for (const name of ['lead-requests.ts', 'chat-events.ts', 'work-query.ts', 'phase-retry.ts', 'access.ts', 'store.ts', 'canonical-chat.ts', 'thread-deliveries.ts']) await copyFile(resolve('deploy/openbot/product', name), join(source, name));
 execFileSync(resolve('node_modules/.bin/tsc'), ['--ignoreConfig', '--noCheck', '--target', 'ES2022', '--module', 'NodeNext', '--moduleResolution', 'NodeNext', '--rootDir', source, '--outDir', join(directory, 'out'),
   join(source, 'lead-requests.ts'), join(source, 'chat-events.ts'), join(source, 'phase-retry.ts')], { stdio: 'pipe' });
 await writeFile(join(directory, 'out', 'package.json'), '{"type":"module"}');
@@ -179,7 +179,7 @@ test('a retry is admitted only under its original verified request', async () =>
     throw Error(`Unexpected ${sql.slice(0, 60)}`);
   } };
   const request = { projectId: 'project', runId: 'run', phase: 'implement', occurrence: 1 };
-  const phase = { action: { retry: { maxAttempts: 3, delaySeconds: 0 }, outputTypes: [] }, occurrenceId: 'occ', attempt: 1, actionId: 'implement', assignmentId: 'engineer', inputRevisions: [] };
+  const phase = { plan: {}, action: { retry: { maxAttempts: 3, delaySeconds: 0 }, outputTypes: [] }, occurrenceId: 'occ', attempt: 1, actionId: 'implement', assignmentId: 'engineer', inputRevisions: [] };
   const failed = { status: 'failed', outputs: [], evidence: {}, reason: 'timeout' };
   const retried = await settleIncompletePhase(tx, request, failed, phase);
   assert.equal(retried.kind, 'advance');

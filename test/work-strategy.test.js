@@ -63,7 +63,7 @@ test('a proposal is validated, never repaired', () => {
 test('sandbox-only work builds and verifies in the sandbox and holds deployment', () => {
   const result = evaluate('sandbox', undefined, { stagingTargetId: undefined });
   assert.deepEqual(result.problems, []);
-  assert.deepEqual(stateOf(result), { clarify: 'Eligible', discover: 'Eligible', implement: 'Eligible', verify: 'Eligible', integrate: 'Eligible', 'load-verify': 'Held', 'prepare-release': 'Held', deploy: 'Held' });
+  assert.deepEqual(stateOf(result), { clarify: 'Eligible', discover: 'Eligible', design: 'Eligible', implement: 'Eligible', verify: 'Eligible', integrate: 'Eligible', 'load-verify': 'Held', 'prepare-release': 'Held', deploy: 'Held' });
   assert.deepEqual(result.entries.find(entry => entry.phase === 'deploy').reasons.map(item => item.code), ['route-excludes-deployment']);
   assert.equal(result.entries.find(entry => entry.phase === 'implement').assignmentId, 'a-engineer');
 });
@@ -109,7 +109,7 @@ test('every wanted phase must be eligible against current grants and readiness',
   assert.deepEqual(codes(evaluate('sandbox', undefined, { roles: missing })), ['assignment-missing']);
   // No viable route holds every environment phase and keeps nothing eligible that needs one.
   const none = evaluate('none', { measures: [] });
-  assert.deepEqual(Object.values(stateOf(none)).filter(state => state === 'Eligible').length, 2);
+  assert.deepEqual(Object.values(stateOf(none)).filter(state => state === 'Eligible').length, 3);
   assert.equal(stateOf(none).implement, 'Held');
 });
 
@@ -270,7 +270,7 @@ test('a system review only narrows eligibility and never grants it', async () =>
   const revision = tx.writes.find(write => write.sql.includes('insert into bp_work_strategy_revisions'));
   assert.equal(revision.args[2], 4); assert.equal(revision.args[7], 'system'); assert.equal(revision.args[8], 'sandbox');
   const entries = JSON.parse(revision.args[12]);
-  assert.deepEqual(Object.fromEntries(entries.map(item => [item.phase, item.state])), { clarify: 'Eligible', discover: 'Eligible', implement: 'Eligible', verify: 'Held', integrate: 'Eligible', 'load-verify': 'Held', 'prepare-release': 'Held', deploy: 'Held' });
+  assert.deepEqual(Object.fromEntries(entries.map(item => [item.phase, item.state])), { clarify: 'Eligible', discover: 'Eligible', design: 'Eligible', implement: 'Eligible', verify: 'Held', integrate: 'Eligible', 'load-verify': 'Held', 'prepare-release': 'Held', deploy: 'Held' });
   assert.match(JSON.parse(revision.args[10]).join(' '), /verify: The qa worker is not Ready/);
   assert.equal(revision.args[18], null, 'a system revision carries no Lead identity');
   // Previously held work that becomes eligible again stays held until the Lead revises.
@@ -308,7 +308,7 @@ test('the metrics and load phases are published in both blueprints and stay in s
     const definition = JSON.parse(await readFile(`blueprints/${name}/blueprint.json`, 'utf8'));
     const fragments = JSON.parse(await readFile(`blueprints/${name}/workflows.json`, 'utf8'));
     const artifacts = JSON.parse(await readFile(`blueprints/${name}/artifacts.json`, 'utf8'));
-    assert.equal(definition.version, name === 'software-development' ? '1.0.10' : '1.0.9');
+    assert.equal(definition.version, name === 'software-development' ? '1.0.11' : '1.0.10');
     assert.deepEqual(fragments, definition.business.workflows);
     assert.deepEqual(artifacts, definition.business.artifactTypes);
     const action = definition.business.actions.find(item => item.id === 'load-verify');

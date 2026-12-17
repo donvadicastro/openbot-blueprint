@@ -1,0 +1,15 @@
+{
+  "id": "S39",
+  "number": 39,
+  "title": "Remember recurring addressed feedback",
+  "covers": ["FR-029", "FR-030"],
+  "blueprint": "software-development",
+  "runner": "memory",
+  "setup": {"participants": ["qa", "pm"]},
+  "steps": [
+    {"actor": "user", "action": "post-text", "to": ["qa"], "text": "For each export review, include a check for a user with no matching records."},
+    {"actor": "user", "action": "post-text", "to": ["qa"], "text": "For this check only, use today's export fixture."}
+  ],
+  "memory": {"problem": "Export checks missed empty results", "resolution": "Check the observable empty state", "appliesWhen": "Planning QA for an export"},
+  "expect": {"active": 1}
+}

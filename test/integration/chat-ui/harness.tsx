@@ -94,6 +94,21 @@ window.fetch = async (input, init) => {
     }
     const id = url.pathname.split('/').at(-1)!;
     return Response.json({id,archived:false,workItemId:id==='b'?'work':null,messages:threadMessages.get(id) ?? [],references:[],
+      ...(id === 'c' ? {
+        entries: [
+          { id: 'scored', authorKind: 'bot', authorName: 'QA', summary: 'The empty result needs a decision.', createdAt: replyTime,
+            recipients: [{ kind: 'bot', role: 'team-lead' }], records: [{ type: 'response-confidence', payload: { score: 7, explanation: 'The brief omits empty export behavior.' } }] },
+          { id: 'rejection', authorKind: 'system', authorName: 'System', summary: 'The assessment was refused. Explain the missing input.', createdAt: replyTime, recipients: [], records: [] },
+          { id: 'failure', authorKind: 'system', authorName: 'System', summary: 'The PM assistant could not answer the request.', createdAt: replyTime,
+            recipients: [{ kind: 'bot', role: 'team-lead' }], records: [{ type: 'failure-notice', payload: { errorClass: 'turn-failed' } }] },
+        ],
+        canReview: true, reviews: [{ stage: 'brief', state: 'in-review', round: 1, evaluation: { mean: 7, scores: { qa: 7 }, missing: ['pm'] },
+          brief: { revision: 1, outcome: 'Give project members a usable export', scope: 'Project records', decisions: ['Use the current columns'],
+            constraints: ['Respect project access'], assumptions: ['The current filters apply'],
+            cases: [{ id: 'filtered-export', conditions: 'Some records match the filters', action: 'Select Export', expected: 'Only matching records appear' }] },
+          openRequests: [{ role: 'pm', summary: 'Supply the empty-export requirements.' }],
+          questions: [{ id: 'question', question: 'What should an empty export show?', why: 'QA needs an observable result.', dependentWork: 'Export acceptance case' }] }],
+      } : {}),
       notices:[{id:'internal',text:'Workflow saved pending execution'}],
       specialistMessages:id==='b'?[{id:'specialist-1',authorName:'Avery',recipientName:'QA',responderName:'QA',
         text:'Click Save in the test browser.',answer:'I clicked Save and saw a confirmation.',state:'Answered',
@@ -569,6 +584,22 @@ async function runNavigation(){
     await until('reopened thread',()=>reopenedThread.textContent?.includes('Clarify only this request'));
     reopenedThread.querySelector<HTMLButtonElement>('[aria-label="Close thread"]')!.click();
     await expectDrawerClosed(reopenedThread,'close button closes the thread drawer');
+    const reviewThreadButton = await until('reviewed thread',()=>threadButton('Second independent request'));
+    reviewThreadButton.click();
+    const reviewDrawer = await until('scored thread response',()=>{
+      const drawer = getThreadDrawer();
+      return drawer?.textContent?.includes('Confidence 7/10') ? drawer : undefined;
+    });
+    const reviewCard = reviewDrawer.querySelector('[aria-label="Stage reviews"]');
+    expect(reviewDrawer.textContent?.includes('To Team Lead') && reviewDrawer.textContent?.includes('The brief omits empty export behavior.') &&
+      reviewDrawer.textContent?.includes('The assessment was refused.') && reviewDrawer.textContent?.includes('The PM assistant could not answer the request.') &&
+      reviewDrawer.querySelector('details pre')?.textContent?.includes('"score": 7'), 'typed entries show confidence, payloads, recipients and system notices');
+    expect(reviewCard?.textContent?.includes('Awaiting PM') && reviewCard.textContent.includes('Export acceptance case') && reviewCard.querySelector('form textarea'),
+      'the stage card shows the waiting role, dependent work, and user decision input');
+    expect(reviewCard?.querySelector('details summary')?.textContent === 'Brief revision 1' && reviewCard.textContent?.includes('Only matching records appear'),
+      'the review card shows the versioned brief and its acceptance cases');
+    reviewDrawer.querySelector<HTMLButtonElement>('[aria-label="Close thread"]')!.click();
+    await expectDrawerClosed(reviewDrawer,'the reviewed thread drawer closes');
     waiting.click();
     await until('thread is open before revoking access',()=>getThreadDrawer()?.open);
     threadAccess=false;

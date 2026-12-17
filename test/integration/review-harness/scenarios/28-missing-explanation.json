@@ -1,60 +1,16 @@
 {
   "id": "S28",
   "number": 28,
-  "title": "Missing explanation",
-  "covers": [
-    "FR-011"
-  ],
+  "title": "Missing confidence and explanation",
+  "covers": ["FR-010", "FR-011"],
   "blueprint": "software-development",
-  "setup": {
-    "stage": "brief",
-    "round": 1,
-    "participants": [
-      "pm",
-      "qa"
-    ]
-  },
+  "runner": "delivery",
+  "setup": {"participants": ["qa"]},
   "steps": [
-    {
-      "actor": "bot:qa",
-      "action": "post",
-      "type": "confidence-assessment",
-      "to": [
-        "team-lead"
-      ],
-      "payload": {
-        "stage": "brief",
-        "round": 1,
-        "score": 5,
-        "explanation": "Not great",
-        "items": [
-          "r1"
-        ],
-        "inputDigest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
-      },
-      "note": "Below 8 without an actionable reason"
-    },
-    {
-      "actor": "bot:qa",
-      "action": "reply",
-      "text": "The brief looks reasonable to me.",
-      "note": "A response with no score"
-    }
+    {"actor": "user", "action": "post-text", "to": ["qa"], "text": "Review the export acceptance cases for gaps."}
   ],
-  "expect": {
-    "corrections": [
-      {
-        "step": 1,
-        "request": "what must change"
-      },
-      {
-        "step": 2,
-        "request": "Send a score from 0 to 10."
-      }
-    ],
-    "mean": null,
-    "blockers": [
-      "missing-score"
-    ]
-  }
+  "scripts": {
+    "qa": {"reply": "The existing cases cover the requested export behavior.", "rejectedScores": ["no-explanation", "missing"]}
+  },
+  "expect": {"deliveries": ["qa"], "invoked": ["qa"], "corrections": ["invalid_confidence", "confidence_required"]}
 }

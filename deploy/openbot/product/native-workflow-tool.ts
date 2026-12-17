@@ -128,7 +128,14 @@ export async function callNativeWorkflowTool(module: ProductModule, actor: Produ
       const thread = !eventTurn && run.leadClaimId && run.runId
         ? await requireTeamLeadTurn(tx, { projectId: context.project.id, channelId: context.channelId,
           authorId: actor.id, botId: run.botId, runId: run.runId, claimId: run.leadClaimId })
-        : undefined;
+        : eventTurn ? (await tx.unsafe<{ threadId: string; rootMessageId: string }>(`
+          select h.id as "threadId",h.root_message_id as "rootMessageId"
+          from bp_thread_entries e join bp_team_lead_threads h on (h.project_id,h.id)=(e.project_id,e.thread_id)
+          join bp_thread_deliveries d on (d.project_id,d.thread_id,d.entry_id)=(e.project_id,e.thread_id,e.entry_id)
+          where e.project_id=$1 and e.idempotency_key=$2 and e.author_kind='system' and h.author_id=$3 and h.channel_id=$4
+            and d.recipient_assignment_id=$5 and d.state='Running' and d.lease_until>now()
+            and e.records @> '[{"type":"monitored-change"}]'::jsonb for share of d`,
+        [context.project.id, changeId, actor.id, context.channelId, context.assignmentId]))[0] : undefined;
       return { ...context, thread };
     }
     const context = await module.database.begin(resolve);

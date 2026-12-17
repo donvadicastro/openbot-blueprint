@@ -84,7 +84,7 @@ test('OpenBot export emits required tenant files, embeds prompts and explains ru
       assert.ok(JSON.parse(await readFile(join(out, name + '.yaml'))));
     }
     const { agents } = JSON.parse(await readFile(join(out, 'agents.yaml')));
-    assert.equal(agents.length, includeOptional ? 12 : 9);
+    assert.equal(agents.length, includeOptional ? 12 : 10);
     assert.ok(agents.some(agent => agent.id === "operations"));
     assert.ok(agents.every(a => a.type === 'built-in' && a.system_prompt.length > 100));
     const exported = JSON.parse(await readFile(join(out, 'blueprint.json')));
@@ -215,7 +215,7 @@ test('limits, area tags and reporting lines are bounded and refer to real roles'
 test('both software-development variants declare the same review configuration, differing only where release differs', async () => {
   const custom = (await checked('software-development-custom-bot')).blueprint;
   for (const b of [blueprint, custom]) {
-    assert.deepEqual(b.business.reviewStages.map(stage => stage.id), ['brief', 'implementation', 'verification', 'release']);
+    assert.deepEqual(b.business.reviewStages.map(stage => stage.id), ['brief', 'design', 'implementation', 'verification', 'release']);
     assert.deepEqual(b.business.reportingLines, [{ role: 'team-lead', directReports: ['pm'] }]);
     assert.deepEqual(b.business.messageLimits, { maxRecords: 6, maxPayloadBytes: 49152, leaseMinutes: 40, maxRetries: 3, maxPerDelivery: 8, maxBotEntriesPerRound: 40 });
     assert.deepEqual(b.business.memoryLimits, { maxChars: 500, maxEntries: 50 });
@@ -229,7 +229,8 @@ test('both software-development variants declare the same review configuration, 
 const CONTRACT_TYPES = ['participant-proposal', 'participant-change', 'review-request', 'review-finding', 'finding-answer', 'confidence-assessment', 'stage-result',
   'user-decision', 'stage-acknowledgment', 'stage-rejection', 'risk-note', 'phase-assignment', 'assignment-redirect', 'retry-request', 'awaiting-reply',
   'unavailable-declaration', 'withdrawal', 'brief-structure', 'reuse-decision', 'dependency-approval', 'pattern-decision', 'method-declaration',
-  'memory-statement', 'memory-removal-request', 'memory-removal-confirmation', 'failure-notice', 'message-rejection'];
+  'memory-statement', 'memory-removal-request', 'memory-removal-confirmation', 'failure-notice', 'message-rejection',
+  'blocking-question', 'input-handoff', 'monitored-change', 'response-confidence'];
 test('both variants declare every message type of the thread contract and keep messages.json in step', async () => {
   for (const name of ['software-development', 'software-development-custom-bot']) {
     const { blueprint: b, path: file } = await checked(name);

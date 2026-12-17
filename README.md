@@ -352,6 +352,8 @@ These names are conventions for the example. The blueprint declares required kin
 
 In the canonical Team Lead conversation, each top-level message starts a thread. Open the thread to reply, answer a pending decision, or inspect its work and evidence. Independent requests can advance while another thread waits. The sidebar still opens the same project conversation, with older messages available from its history control.
 
+Reviewed software-development projects use named thread messages to reach specialists. Each assistant reports its own confidence from 0 to 10. A score below 8 identifies what could improve the response and prompts the Team Lead to find the missing input. A material question about user intent appears in the thread with the work it blocks. A stage requires the current review and the user's acknowledgment before dependent work can advance. [Reviewed project workflow](docs/openbot-integration.md#reviewed-project-threads)
+
 The software-development blueprint can integrate a verified candidate into the project's protected Git ref when an authorized member chooses **integrate** after QA. If another change landed first, a rework decision prepares a draft from the latest accepted code. The combined candidate goes through verification again. Threaded staging releases need a destination that supports generation checks and durable verification, as well as the existing candidate and target approval. [Team Lead validation guide](specs/003-coordinate-team-lead-threads/quickstart.md)
 
 ## Custom bots in TypeScript or Python

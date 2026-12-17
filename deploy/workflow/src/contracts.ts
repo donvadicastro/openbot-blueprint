@@ -8,12 +8,14 @@ export interface RunIdentity {
 export interface RunInput extends RunIdentity {
   initialPhase: string;
   phaseIds: string[];
+  reviewed?: true;
 }
 
 export interface PhaseRequest extends RunIdentity {
   phase: string;
   occurrence: number;
   operationKey: string;
+  assignmentKey?: string;
   decision?: { id: string; value: unknown };
 }
 
@@ -37,5 +39,6 @@ export interface WorkflowSnapshot {
   reason?: string;
   decisionId?: string;
   holdId?: string;
+  awaitingAssignment?: true;
   result?: string;
 }

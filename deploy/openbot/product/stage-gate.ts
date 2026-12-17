@@ -130,8 +130,10 @@ export async function readStageFacts(tx: ProductQuery, thread: { projectId: stri
        order by created_at desc,source_entry_id desc limit 1`, at),
     tx.unsafe<{ one: number }>(`/*gate:withdrawn*/ select 1 as one from bp_thread_withdrawals where project_id=$1 and thread_id=$2`, key.slice(0, 2)),
     tx.unsafe<{ caseIds: string[] }>(
-      `/*gate:cases*/ select case_ids as "caseIds" from bp_phase_assignments
-       where project_id=$1 and thread_id=$2 and stage=$3 and round=$4`, at),
+      `/*gate:cases*/ select coalesce(jsonb_agg(item.item_id order by item.item_id),'[]'::jsonb) as "caseIds"
+       from bp_brief_items item join bp_brief_revisions b using(project_id,thread_id,revision)
+       join bp_stage_rounds r on (r.project_id,r.thread_id,r.artifact_revision_id)=(b.project_id,b.thread_id,b.artifact_revision_id)
+       where b.project_id=$1 and b.thread_id=$2 and r.stage='brief' and r.closed_at is null and item.kind='acceptance-case'`, key.slice(0, 2)),
   ]);
   const counted = new Set(participants.filter(p => p.state !== "removed" && p.state !== "substituted").map(p => p.role));
   // A review is incomplete when a participant's latest assessment covers another revision than the round's

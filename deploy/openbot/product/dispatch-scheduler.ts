@@ -1,5 +1,5 @@
 import type { ProductModule } from "./module.js";
-import { dispatchPendingWorkflow } from "./workflow-engine.js";
+import { dispatchPendingPhaseAssignment, dispatchPendingWorkflow } from "./workflow-engine.js";
 import { dispatchPendingDecision } from "./workflow-decision.js";
 import { dispatchPendingReconciliation } from "./workflow-reconcile.js";
 import { dispatchPendingNotice, dispatchPendingStrategyNotice } from "./chat-events.js";
@@ -17,6 +17,7 @@ export function createDispatchScheduler(module: ProductModule, options: {
   intervalMs?: number; batchSize?: number; dispatch?: (module: ProductModule) => Promise<boolean>;
   deliverChange?: (input: ChangeEvaluation) => Promise<void>;
   dispatchLeadTurn?: () => Promise<boolean>;
+  dispatchThreadBot?: () => Promise<boolean>;
   onError?: (error: unknown) => void;
 } = {}) {
   const interval = options.intervalMs ?? 5000, batchSize = options.batchSize ?? 10;
@@ -47,7 +48,8 @@ export function createDispatchScheduler(module: ProductModule, options: {
   const dispatchWorkflow = async (module: ProductModule) => {
     try {
       return await publishNotice(module) || await review(module) || await dispatchPendingDecision(module) ||
-        await dispatchPendingReconciliation(module) || await resume() || await dispatchPendingWorkflow(module);
+        await dispatchPendingReconciliation(module) || await resume() || await dispatchPendingWorkflow(module) ||
+        await dispatchPendingPhaseAssignment(module);
     } catch (error) {
       // Thread replies and monitored changes can still be delivered while workflow dispatch retries.
       report(error);
@@ -55,7 +57,7 @@ export function createDispatchScheduler(module: ProductModule, options: {
     }
   };
   const dispatch = options.dispatch ?? (async module => await dispatchWorkflow(module) ||
-    await options.dispatchLeadTurn?.() || await dispatchPendingChange(module, options.deliverChange));
+    await options.dispatchLeadTurn?.() || await options.dispatchThreadBot?.() || await dispatchPendingChange(module, options.deliverChange));
   let running: Promise<number> | undefined, timer: ReturnType<typeof setTimeout> | undefined, stopped = true;
   function tick(): Promise<number> {
     if (running) return running;

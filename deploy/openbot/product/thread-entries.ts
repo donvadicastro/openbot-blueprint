@@ -217,14 +217,14 @@ async function findLead(tx: ProductQuery, projectId: string, leadRole: string, k
   return row?.id;
 }
 
-/** Mirrors a user's message to the Lead into an entry. The earlier turn queue keeps running the turn until deliveries replace it. */
+/** Mirrors ingress and creates a Lead delivery for blueprints that opt in to typed thread messages. */
 export async function mirrorUserMessage(tx: ProductQuery, config: EntryConfig, input: {
   projectId: string; threadId: string; userId: string; leadAssignmentId: string; messageId: string; text: string;
 }) {
   const result = await acceptEntry(tx, config, {
     projectId: input.projectId, threadId: input.threadId, entryId: undefined, author: { kind: "user", userId: input.userId },
     recipients: [{ kind: "bot", assignmentId: input.leadAssignmentId }], summary: input.text,
-    legacy: { source: "lead-message", id: input.messageId }, deliver: false,
+    legacy: { source: "lead-message", id: input.messageId }, deliver: config.types.length > 0,
   });
   if (!result.ok) throw new ProductError(422, "invalid_thread_entry", result.rejection.rule);
   return result;
@@ -240,6 +240,7 @@ export interface ThreadEntryView {
   artifacts: ArtifactRef[];
   answersEntryId: string | null;
   originalEntryId: string | null;
+  legacyId: string | null;
   createdAt: string;
   recipients: { kind: "bot" | "user"; role: string | null }[];
 }
@@ -250,7 +251,7 @@ export async function readThreadEntries(tx: ProductQuery, projectId: string, thr
       select e.entry_id as id,e.author_kind as "authorKind",
         coalesce(nullif(trim(u.name),''),case e.author_kind when 'system' then 'System' else initcap(e.author_role) end,'Project member') as "authorName",
         e.author_role as "authorRole",e.summary,e.records,e.artifacts,e.answers_entry_id as "answersEntryId",
-        e.original_entry_id as "originalEntryId",e.created_at as "createdAt",
+        e.original_entry_id as "originalEntryId",e.legacy_id as "legacyId",e.created_at as "createdAt",
         coalesce((select jsonb_agg(jsonb_build_object('kind',r.recipient_kind,'role',r.recipient_role) order by r.recipient_kind,r.recipient_ref)
           from bp_thread_entry_recipients r where (r.project_id,r.thread_id,r.entry_id)=(e.project_id,e.thread_id,e.entry_id)),'[]'::jsonb) as recipients
       from bp_thread_entries e left join users u on u.id=e.author_user_id

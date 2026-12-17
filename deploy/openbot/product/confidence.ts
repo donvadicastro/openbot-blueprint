@@ -30,6 +30,16 @@ export function validateAssessment(input: AssessmentInput): { ok: true } | { ok:
 /** A clarification opens below the threshold and not at it. */
 export const needsClarification = (score: number) => score < SCORE_THRESHOLD;
 
+export type ResponseConfidence = { score: number; explanation?: string };
+
+export function validResponseConfidence(value: unknown): value is ResponseConfidence {
+  if (!value || typeof value !== 'object' || !('score' in value)) return false;
+  const { score, explanation } = value as ResponseConfidence;
+  if (typeof score !== 'number' || (explanation !== undefined && (typeof explanation !== 'string' || !explanation.trim() || explanation.length > 2000))) return false;
+  return Number.isInteger(score) && score >= 0 && score <= 10
+    && (score >= SCORE_THRESHOLD || (explanation?.trim().length ?? 0) >= 15);
+}
+
 /** Only the reporting bot reassesses, on changed input, with a stated basis. The original stays visible. */
 export function canReassess(previous: { role: string; author: string; inputDigest: string }, next: AssessmentInput): { ok: true } | { ok: false; error: "not-the-reporter" | "unchanged-input" | "basis-required" } {
   if (next.author !== previous.author || next.role !== previous.role) return { ok: false, error: "not-the-reporter" };

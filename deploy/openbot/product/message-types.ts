@@ -71,7 +71,7 @@ function producerMatches(type: MessageType, sender: Principal, context: MessageC
 function consumerMatches(type: MessageType, recipient: Recipient, sender: Principal, context: MessageContext) {
   if (recipient.kind === "user") return type.consumers.includes("user");
   const role = recipient.role, has = (token: string) => type.consumers.includes(token);
-  return has(role) ||
+  return has(role) || has('any-role') ||
     (has("participants") && !!context.participants?.includes(role)) || (has("owner") && context.owner === role) ||
     (has("reporter") && context.reporter === role) || (has("affected-roles") && !!context.affectedRoles?.includes(role)) ||
     (has("previous-owner") && context.previousOwner === role) || (has("assignee") && context.assignee === role) ||

@@ -37,6 +37,9 @@ The thread is the only way to reach a bot. A bot runs only because a delivery ex
 | `review-request` | Stage owner, TEAM_LEAD | Participants | No |
 | `review-finding` | Participants | Owner, TEAM_LEAD | Yes |
 | `finding-answer` | Owner, participants | Reporter, TEAM_LEAD | No |
+| `blocking-question` | TEAM_LEAD | User | No |
+| `response-confidence` | Responding bot | Recipients of its response | No |
+| `input-handoff` | Any bot with a verified source | Named affected roles | No |
 | `confidence-assessment` | Any bot | TEAM_LEAD, stage participants | Yes |
 | `stage-result` | TEAM_LEAD | User | Yes |
 | `user-decision` | User | Affected roles, TEAM_LEAD | Yes |

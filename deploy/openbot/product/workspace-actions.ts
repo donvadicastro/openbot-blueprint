@@ -100,3 +100,51 @@ export async function conversationWorkspaceAction(module: ProductModule, context
   const binding = await requireBotProject(module.database, context.actor, context.channelId, context.nativeBotId, "work");
   return authorizedWorkspaceAction(module, { ...context, projectId: binding.project.id, assignmentId: binding.assignmentId }, argv);
 }
+
+/** Run a declared fixed method in the active, delivery-bound phase. The provider owns the command and result receipt. */
+export async function runPhaseMethod(tx: ProductQuery,
+  request: import('./phase-activity.js').PhaseRequest, stepId: string, parameters: Record<string, string>) {
+  const { resolvePhaseActivity } = await import('./phase-activity.js');
+  const { contentDigest } = await import('./store.js');
+  await tx.unsafe('select id from bp_workflow_runs where project_id=$1 and id=$2 for update', [request.projectId, request.runId]);
+  const phase = await resolvePhaseActivity(tx, request);
+  const definition = phase.definition.business;
+  const stage = definition?.reviewStages?.find(stage => stage.sourcePhase === request.phase);
+  const method = stage && definition?.methods?.find(method => method.stage === stage.id && method.role === phase.role.id);
+  const step = method?.steps.find(step => step.id === stepId);
+  const tool = step && phase.definition.tools.find(tool => tool.id === step.tool && tool.transport === 'method');
+  if (!stage || !step || !tool?.commandTemplate || !phase.delivery?.claimId || phase.action.approvalRequired) {
+    throw new ProductError(403, 'method_not_declared', 'This active phase has no authorized method for that step.');
+  }
+  const [receipt] = await tx.unsafe<{ digest: string }>(`
+    select request_digest as digest from bp_phase_activity_receipts where project_id=$1 and run_id=$2 and occurrence_id=$3
+      and attempt=$4 and state='Running' for share`, [request.projectId, request.runId, phase.occurrenceId, phase.attempt]);
+  if (receipt?.digest !== contentDigest(request)) throw new ProductError(409, 'phase_unavailable', 'The active method claim could not be verified.');
+  const values = tool.commandTemplate.parameters;
+  if (Object.keys(parameters).length !== values.length || values.some(parameter => typeof parameters[parameter.id] !== 'string'
+    || parameters[parameter.id].length > 500 || !new RegExp(`^(?:${parameter.pattern})$`).test(parameters[parameter.id]))) {
+    throw new ProductError(422, 'method_parameters_invalid', 'Supply the declared method parameters.');
+  }
+  const [round] = await tx.unsafe<{ round: number }>(`
+    select round from bp_stage_rounds where project_id=$1 and thread_id=$2 and stage=$3 and closed_at is null for share`,
+  [request.projectId, phase.delivery.threadId, stage.id]);
+  if (!round) throw new ProductError(409, 'review_unavailable', 'Open the current review round before running its method.');
+  const paramDigest = contentDigest(values.map(parameter => [parameter.id, parameters[parameter.id]]));
+  const operationKey = contentDigest([request.projectId, request.runId, phase.occurrenceId, phase.attempt, step.id]);
+  const result = await workspaceCall('method', { installationId: request.installationId, projectId: request.projectId,
+    operationKey, tool: tool.id, parameters });
+  if (result.status !== 'completed' || result.tool !== tool.id || typeof result.version !== 'string'
+      || result.version.length > 100 || result.parameterDigest !== paramDigest ||
+      typeof result.resultDigest !== 'string' || !/^[a-f0-9]{64}$/.test(result.resultDigest)
+      || !Number.isInteger(result.exitCode) || result.exitCode! < 0 || result.exitCode! > 255) {
+    throw new ProductError(409, 'method_evidence_unavailable', 'The workspace provider could not confirm that method result.');
+  }
+  await tx.unsafe(`
+    insert into bp_method_provider_receipts(project_id,run_id,occurrence_id,attempt,thread_id,stage,round,role,step_key,
+      tool_key,tool_version,exit_code,parameter_digest,result_digest)
+    values($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)
+    on conflict(project_id,run_id,occurrence_id,attempt,step_key) do nothing`,
+  [request.projectId, request.runId, phase.occurrenceId, phase.attempt, phase.delivery.threadId,
+    stage.id, round.round, phase.role.id, step.id, tool.id, result.version, result.exitCode, paramDigest, result.resultDigest]);
+  return { step: step.id, tool: tool.id, version: result.version, exitCode: result.exitCode, evidence: result.resultDigest };
+}

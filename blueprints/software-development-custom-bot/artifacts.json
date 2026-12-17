@@ -44,7 +44,10 @@
     "consumers": [
       "engineer",
       "pm",
-      "qa"
+      "qa",
+      "architect",
+      "business-analyst",
+      "security"
     ],
     "schema": {
       "type": "object",
@@ -780,6 +783,52 @@
         "reference"
       ],
       "additionalProperties": false
+    },
+    "states": [
+      "draft",
+      "verified"
+    ],
+    "relationships": []
+  },
+  {
+    "id": "design-plan",
+    "description": "Reviewed design and relevant project patterns.",
+    "owner": "architect",
+    "producers": [
+      "architect"
+    ],
+    "consumers": [
+      "pm",
+      "engineer",
+      "qa",
+      "security",
+      "team-lead"
+    ],
+    "schema": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "scope": {
+          "type": "string",
+          "minLength": 1
+        },
+        "approach": {
+          "type": "string",
+          "minLength": 1
+        },
+        "tradeoffs": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      },
+      "required": [
+        "scope",
+        "approach",
+        "tradeoffs"
+      ]
     },
     "states": [
       "draft",
