@@ -4,6 +4,7 @@ import type { ProductModule } from './module.js';
 import { contentDigest, type JsonValue } from './store.js';
 import { resolvePhaseActivity, type PhaseRequest } from './phase-activity.js';
 import { authorizedWorkspaceActionInTransaction } from './workspace-actions.js';
+import { requireCommandDependencyApproval } from './dependency-decisions.js';
 import { createHash } from 'node:crypto';
 import { resolveWorkDraft } from './work-drafts.js';
 
@@ -126,6 +127,8 @@ export async function runPhaseWorkspace(module: ProductModule, tx: ProductQuery,
     if (reset.status !== 'reset' && reset.status !== 'already') throw new ProductError(409, 'workspace_reset_unconfirmed', 'The workspace could not be returned to its clean source. Repeat this step.');
   }
   const operationKey = step === 1 ? request.operationKey : contentDigest([request.operationKey, 'workspace-step', step]);
+  // A reviewed phase changes a dependency manifest only after its approvals exist
+  if (argv && phase.delivery?.threadId) await requireCommandDependencyApproval(tx, { projectId: request.projectId, threadId: phase.delivery.threadId }, argv);
   const result = await authorizedWorkspaceActionInTransaction(module, tx, { actor: { id: phase.actorId, role: 'user' }, projectId: request.projectId,
     assignmentId: phase.assignmentId, nativeBotId: phase.botId, actionId: phase.actionId, channelId: phase.channelId,
     operationKey, tool, ...(draft ? { draft: draft.binding } : {}), ...(qaRevision ? { qaRevision } : {}) }, argv);

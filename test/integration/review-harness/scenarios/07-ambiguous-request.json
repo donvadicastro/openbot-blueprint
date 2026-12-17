@@ -1,0 +1,81 @@
+{
+  "id": "S07",
+  "number": 7,
+  "title": "Ambiguous request",
+  "covers": [
+    "FR-002",
+    "FR-006"
+  ],
+  "blueprint": "software-development",
+  "setup": {
+    "stage": "brief",
+    "round": 1,
+    "participants": [
+      "pm",
+      "qa"
+    ]
+  },
+  "steps": [
+    {
+      "actor": "user",
+      "action": "post-text",
+      "text": "make it easier for project members to find blocked work"
+    },
+    {
+      "actor": "bot:team-lead",
+      "action": "post",
+      "type": "review-request",
+      "to": [
+        "pm"
+      ],
+      "payload": {
+        "stage": "brief",
+        "round": 1,
+        "work": "One focused question: filter by status or a dedicated blocked view?",
+        "areas": [
+          "functional"
+        ],
+        "items": [
+          "r1"
+        ]
+      }
+    },
+    {
+      "actor": "user",
+      "action": "post-text",
+      "text": "A dedicated blocked view"
+    },
+    {
+      "actor": "bot:pm",
+      "action": "post",
+      "type": "brief-structure",
+      "to": [
+        "team-lead",
+        "qa"
+      ],
+      "payload": {
+        "briefRevision": "2",
+        "items": [
+          {
+            "id": "r1",
+            "text": "A dedicated blocked work view",
+            "kind": "requirement",
+            "areas": [
+              "functional"
+            ]
+          }
+        ]
+      }
+    }
+  ],
+  "expect": {
+    "questions": [
+      {
+        "count": 1,
+        "showsPracticalDifference": true
+      }
+    ],
+    "briefShowsCorrection": true,
+    "workspaceChangesBeforeAdvance": 0
+  }
+}

@@ -31,12 +31,14 @@ export async function requireNativeWorkspaceAction(transaction: ProductQuery, ac
     for share of b,r,o,a,d
   `, [context.project.id, nativeRun.runId, actor.id, context.assignmentId]);
   if (!binding) throw new ProductError(404, "action_not_found", "No active workspace action is available.");
+  let threadId: string | undefined;
   if (binding.reviewed) {
     const [published] = await transaction.unsafe<{ definition: Blueprint }>(
       'select definition from bp_blueprint_versions where blueprint_key=$1 and version=$2', [context.project.blueprintKey, context.project.blueprintVersion]);
     if (!published?.definition.business) throw new ProductError(409, "blueprint_unavailable", "The project blueprint could not be verified.");
     const assignment = await requirePhaseDelivery(transaction, { ...binding, projectId: context.project.id }, binding.assignmentId, published.definition.business);
     if (!assignment.claimId) throw new ProductError(409, "assignment_required", "The workspace action needs an active assigned delivery.");
+    threadId = assignment.threadId;
   }
-  return { ...context, ...binding };
+  return { ...context, ...binding, threadId };
 }

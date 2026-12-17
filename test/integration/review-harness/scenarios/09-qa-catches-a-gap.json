@@ -1,0 +1,127 @@
+{
+  "id": "S09",
+  "number": 9,
+  "title": "QA catches a gap",
+  "covers": [
+    "FR-004",
+    "SC-002"
+  ],
+  "blueprint": "software-development",
+  "setup": {
+    "stage": "brief",
+    "round": 1,
+    "participants": [
+      "pm",
+      "qa"
+    ]
+  },
+  "steps": [
+    {
+      "actor": "bot:pm",
+      "action": "post",
+      "type": "brief-structure",
+      "to": [
+        "team-lead",
+        "qa"
+      ],
+      "payload": {
+        "briefRevision": "1",
+        "items": [
+          {
+            "id": "r1",
+            "text": "Export the visible tasks",
+            "kind": "requirement",
+            "areas": [
+              "functional"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "actor": "bot:qa",
+      "action": "post",
+      "type": "review-finding",
+      "to": [
+        "pm",
+        "team-lead"
+      ],
+      "payload": {
+        "stage": "brief",
+        "round": 1,
+        "item": "r1",
+        "reason": "No case covers an export with no results",
+        "requestedChange": "State the no-results behaviour",
+        "owner": "pm",
+        "blocking": true
+      }
+    },
+    {
+      "actor": "user",
+      "action": "post",
+      "type": "user-decision",
+      "to": [
+        "pm",
+        "qa",
+        "team-lead"
+      ],
+      "payload": {
+        "scope": "No-results export",
+        "decision": "Export a file with headers only",
+        "affectedRoles": [
+          "pm",
+          "qa"
+        ],
+        "stage": "brief"
+      }
+    },
+    {
+      "actor": "bot:pm",
+      "action": "post",
+      "type": "finding-answer",
+      "to": [
+        "qa",
+        "team-lead"
+      ],
+      "payload": {
+        "findingEntryId": "$step2",
+        "answer": "The brief states it",
+        "decisionEntryId": "$step3",
+        "revision": "2"
+      }
+    },
+    {
+      "actor": "bot:qa",
+      "action": "post",
+      "type": "confidence-assessment",
+      "to": [
+        "team-lead"
+      ],
+      "payload": {
+        "stage": "brief",
+        "round": 1,
+        "score": 9,
+        "explanation": "Every requirement now has an observable case.",
+        "items": [
+          "r1"
+        ],
+        "inputDigest": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "basis": "revised-work"
+      }
+    }
+  ],
+  "expect": {
+    "findings": [
+      {
+        "id": "$step2",
+        "blocking": true,
+        "resolved": true,
+        "through": "user decision"
+      }
+    ],
+    "coverage": {
+      "everyRequirementHasObservableCase": true
+    },
+    "blockers": []
+  }
+}

@@ -1,0 +1,86 @@
+{
+  "id": "S30",
+  "number": 30,
+  "title": "PM method and challenge",
+  "covers": [
+    "FR-025",
+    "FR-026"
+  ],
+  "blueprint": "software-development",
+  "setup": {
+    "stage": "brief",
+    "round": 1,
+    "participants": [
+      "pm",
+      "qa"
+    ]
+  },
+  "steps": [
+    {
+      "actor": "user",
+      "action": "post-text",
+      "text": "Add a CSV export to the task list"
+    },
+    {
+      "actor": "bot:pm",
+      "action": "run-method-tool",
+      "method": "specification",
+      "step": "draft"
+    },
+    {
+      "actor": "bot:pm",
+      "action": "run-method-tool",
+      "method": "specification",
+      "step": "edge-case-challenge"
+    },
+    {
+      "actor": "bot:pm",
+      "action": "post",
+      "type": "brief-structure",
+      "to": [
+        "team-lead",
+        "qa"
+      ],
+      "payload": {
+        "briefRevision": "1",
+        "items": [
+          {
+            "id": "r1",
+            "kind": "requirement",
+            "text": "CSV export",
+            "areas": [
+              "functional"
+            ]
+          },
+          {
+            "id": "r2",
+            "kind": "acceptance-case",
+            "text": "Empty export has headers only",
+            "areas": [
+              "functional"
+            ]
+          }
+        ]
+      }
+    }
+  ],
+  "expect": {
+    "evidence": [
+      {
+        "step": "draft",
+        "writtenBy": "provider",
+        "methodAndVersionRecorded": true
+      },
+      {
+        "step": "edge-case-challenge",
+        "writtenBy": "provider",
+        "methodAndVersionRecorded": true
+      }
+    ],
+    "order": [
+      "edge-case-challenge",
+      "brief-structure"
+    ],
+    "reviewRequestsBeforeChallenge": 0
+  }
+}

@@ -1,0 +1,58 @@
+{
+  "id": "S36",
+  "number": 36,
+  "title": "Upgrade",
+  "covers": [
+    "FR-027"
+  ],
+  "blueprint": "software-development",
+  "setup": {
+    "stage": "implementation",
+    "round": 1,
+    "participants": [
+      "pm",
+      "qa",
+      "engineer"
+    ]
+  },
+  "steps": [
+    {
+      "actor": "bot:engineer",
+      "action": "propose-upgrade",
+      "dependency": "csv-writer",
+      "to": "3.0.0",
+      "auditResult": "no advisories"
+    },
+    {
+      "actor": "engine",
+      "action": "attempt-manifest-change",
+      "dependency": "csv-writer",
+      "note": "Without a user decision"
+    },
+    {
+      "actor": "user",
+      "action": "record-decision",
+      "decision": "Approve the csv-writer upgrade",
+      "scope": "dependency upgrade"
+    },
+    {
+      "actor": "engine",
+      "action": "attempt-manifest-change",
+      "dependency": "csv-writer"
+    }
+  ],
+  "expect": {
+    "waitsForUser": true,
+    "auditAttached": true,
+    "manifestChanges": [
+      {
+        "step": 2,
+        "allowed": false
+      },
+      {
+        "step": 4,
+        "allowed": true
+      }
+    ]
+  }
+}

@@ -1,0 +1,99 @@
+{
+  "id": "S35",
+  "number": 35,
+  "title": "Dependency approval",
+  "covers": [
+    "FR-027"
+  ],
+  "blueprint": "software-development",
+  "setup": {
+    "stage": "implementation",
+    "round": 1,
+    "participants": [
+      "pm",
+      "qa",
+      "engineer",
+      "architect",
+      "security"
+    ],
+    "extraRoles": [
+      "architect",
+      "security"
+    ]
+  },
+  "steps": [
+    {
+      "actor": "bot:architect",
+      "action": "post",
+      "type": "dependency-approval",
+      "to": [
+        "engineer",
+        "team-lead"
+      ],
+      "payload": {
+        "dependency": "csv-writer",
+        "score": 9,
+        "explanation": "Fits the architecture."
+      }
+    },
+    {
+      "actor": "bot:security",
+      "action": "post",
+      "type": "dependency-approval",
+      "to": [
+        "engineer",
+        "team-lead"
+      ],
+      "payload": {
+        "dependency": "csv-writer",
+        "score": 7,
+        "explanation": "Advisory history is thin."
+      }
+    },
+    {
+      "actor": "engine",
+      "action": "attempt-manifest-change",
+      "dependency": "csv-writer"
+    },
+    {
+      "actor": "bot:security",
+      "action": "post",
+      "type": "dependency-approval",
+      "to": [
+        "engineer",
+        "team-lead"
+      ],
+      "payload": {
+        "dependency": "csv-writer",
+        "score": 8,
+        "explanation": "Audit is clean.",
+        "blocking": false
+      }
+    },
+    {
+      "actor": "engine",
+      "action": "attempt-manifest-change",
+      "dependency": "csv-writer"
+    }
+  ],
+  "expect": {
+    "manifestChanges": [
+      {
+        "step": 3,
+        "allowed": false,
+        "reason": "security below 8"
+      },
+      {
+        "step": 5,
+        "allowed": true
+      }
+    ],
+    "stageMeanSubstitutes": false,
+    "approvals": {
+      "scoredSeparately": [
+        "architect",
+        "security"
+      ]
+    }
+  }
+}

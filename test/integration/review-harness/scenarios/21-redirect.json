@@ -1,0 +1,86 @@
+{
+  "id": "S21",
+  "number": 21,
+  "title": "Redirect",
+  "covers": [
+    "FR-023"
+  ],
+  "blueprint": "software-development",
+  "setup": {
+    "stage": "design",
+    "round": 1,
+    "participants": [
+      "pm",
+      "qa",
+      "architect"
+    ],
+    "extraRoles": [
+      "architect"
+    ]
+  },
+  "steps": [
+    {
+      "actor": "user",
+      "action": "post",
+      "type": "stage-acknowledgment",
+      "to": [
+        "team-lead"
+      ],
+      "payload": {
+        "stage": "design",
+        "round": 1
+      }
+    },
+    {
+      "actor": "bot:architect",
+      "action": "post",
+      "type": "assignment-redirect",
+      "to": [
+        "team-lead"
+      ],
+      "payload": {
+        "stage": "design",
+        "reason": "Two build approaches remain open"
+      }
+    },
+    {
+      "actor": "engine",
+      "action": "show-state",
+      "note": "Until TEAM_LEAD assigns"
+    },
+    {
+      "actor": "bot:team-lead",
+      "action": "post",
+      "type": "phase-assignment",
+      "to": [
+        "engineer"
+      ],
+      "payload": {
+        "stage": "design",
+        "phase": "implement",
+        "role": "engineer",
+        "work": "Build with approach A",
+        "acknowledgmentEntryId": "$step1"
+      }
+    }
+  ],
+  "expect": {
+    "state": [
+      {
+        "afterStep": 2,
+        "label": "awaiting assignment"
+      },
+      {
+        "afterStep": 4,
+        "label": "assigned"
+      }
+    ],
+    "phaseStarts": [
+      {
+        "phase": "implement",
+        "allowed": true,
+        "afterStep": 4
+      }
+    ]
+  }
+}

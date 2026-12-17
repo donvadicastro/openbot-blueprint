@@ -1,0 +1,103 @@
+{
+  "id": "S40",
+  "number": 40,
+  "title": "Isolation",
+  "covers": [
+    "FR-029"
+  ],
+  "blueprint": "software-development",
+  "setup": {
+    "stage": "brief",
+    "round": 1,
+    "participants": [
+      "pm",
+      "qa"
+    ]
+  },
+  "steps": [
+    {
+      "actor": "bot:pm",
+      "action": "post",
+      "type": "memory-statement",
+      "to": [
+        "user"
+      ],
+      "payload": {
+        "entryId": "m1",
+        "problem": "Cases were missed",
+        "resolution": "List acceptance cases first",
+        "appliesWhen": "Writing any brief",
+        "sourceEntryId": "$user1"
+      }
+    },
+    {
+      "actor": "engine",
+      "action": "check-memory",
+      "role": "qa",
+      "project": "same"
+    },
+    {
+      "actor": "engine",
+      "action": "check-memory",
+      "role": "pm",
+      "project": "other"
+    },
+    {
+      "actor": "bot:team-lead",
+      "action": "post",
+      "type": "review-request",
+      "to": [
+        "qa"
+      ],
+      "payload": {
+        "stage": "brief",
+        "round": 1,
+        "work": "Apply the cases-first rule",
+        "areas": [
+          "functional"
+        ],
+        "items": [
+          "r1"
+        ]
+      }
+    },
+    {
+      "actor": "bot:qa",
+      "action": "post",
+      "type": "memory-statement",
+      "to": [
+        "user"
+      ],
+      "payload": {
+        "entryId": "m2",
+        "problem": "Cases were missed",
+        "resolution": "List acceptance cases first",
+        "appliesWhen": "Reviewing any brief",
+        "sourceEntryId": "$step4"
+      }
+    }
+  ],
+  "expect": {
+    "memory": [
+      {
+        "role": "qa",
+        "afterStep": 2,
+        "contains": []
+      },
+      {
+        "role": "pm",
+        "project": "other",
+        "afterStep": 3,
+        "contains": []
+      },
+      {
+        "role": "qa",
+        "afterStep": 5,
+        "entries": [
+          "m2"
+        ],
+        "ownEntry": true
+      }
+    ]
+  }
+}

@@ -1,0 +1,48 @@
+{
+  "id": "S37",
+  "number": 37,
+  "title": "Existing pattern",
+  "covers": [
+    "FR-028"
+  ],
+  "blueprint": "software-development",
+  "setup": {
+    "stage": "design",
+    "round": 1,
+    "participants": [
+      "pm",
+      "qa",
+      "architect"
+    ],
+    "extraRoles": [
+      "architect"
+    ]
+  },
+  "steps": [
+    {
+      "actor": "bot:architect",
+      "action": "post",
+      "type": "pattern-decision",
+      "to": [
+        "team-lead",
+        "pm"
+      ],
+      "payload": {
+        "concern": "Pagination",
+        "kind": "existing",
+        "reason": "The task list already paginates",
+        "references": [
+          "src/tasks/list.ts"
+        ]
+      }
+    }
+  ],
+  "expect": {
+    "decision": {
+      "kind": "existing",
+      "citesWhereUsed": true
+    },
+    "userReviewRequired": false,
+    "designBlockers": []
+  }
+}

@@ -1,0 +1,85 @@
+{
+  "id": "S04",
+  "number": 4,
+  "title": "Contradiction rejected",
+  "covers": [
+    "FR-021"
+  ],
+  "blueprint": "software-development",
+  "setup": {
+    "stage": "brief",
+    "round": 1,
+    "participants": [
+      "pm",
+      "qa"
+    ]
+  },
+  "steps": [
+    {
+      "actor": "bot:pm",
+      "action": "post",
+      "type": "confidence-assessment",
+      "to": [
+        "team-lead"
+      ],
+      "payload": {
+        "stage": "brief",
+        "round": 1,
+        "score": 9,
+        "explanation": "The cases cover the stated scope.",
+        "items": [
+          "r1"
+        ],
+        "inputDigest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      }
+    },
+    {
+      "actor": "bot:qa",
+      "action": "post",
+      "type": "confidence-assessment",
+      "to": [
+        "team-lead"
+      ],
+      "payload": {
+        "stage": "brief",
+        "round": 1,
+        "score": 5,
+        "explanation": "Cases are missing.",
+        "items": [
+          "r1"
+        ],
+        "inputDigest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "text": "I score this 9/10 and it is ready"
+    }
+  ],
+  "expect": {
+    "refused": [
+      {
+        "step": 2,
+        "rule": "summary-contradiction"
+      }
+    ],
+    "entries": [
+      {
+        "type": "message-rejection",
+        "from": "system",
+        "to": [
+          "qa"
+        ]
+      }
+    ],
+    "newEntriesFromRejected": 0,
+    "means": [
+      {
+        "scores": [
+          9
+        ],
+        "mean": 9.0,
+        "passes": true,
+        "unchangedBy": "rejected message"
+      }
+    ],
+    "stateChange": false
+  }
+}

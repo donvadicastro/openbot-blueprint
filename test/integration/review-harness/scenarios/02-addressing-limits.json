@@ -1,0 +1,63 @@
+{
+  "id": "S02",
+  "number": 2,
+  "title": "Addressing limits",
+  "covers": [
+    "FR-020"
+  ],
+  "blueprint": "software-development",
+  "setup": {
+    "stage": "brief",
+    "round": 1,
+    "participants": [
+      "pm",
+      "qa"
+    ]
+  },
+  "steps": [
+    {
+      "actor": "bot:engineer",
+      "action": "post",
+      "type": "review-request",
+      "to": [
+        "qa"
+      ],
+      "payload": {
+        "stage": "brief",
+        "round": 1,
+        "work": "Please review",
+        "areas": [
+          "functional"
+        ],
+        "items": [
+          "r1"
+        ]
+      },
+      "note": "The engineer is not a participant of this stage"
+    }
+  ],
+  "expect": {
+    "refused": [
+      {
+        "step": 1,
+        "rule": "addressing-refused"
+      }
+    ],
+    "entries": [
+      {
+        "type": "message-rejection",
+        "from": "system",
+        "to": [
+          "engineer"
+        ]
+      }
+    ],
+    "deliveries": [
+      {
+        "role": "qa",
+        "count": 0
+      }
+    ],
+    "stateChange": false
+  }
+}

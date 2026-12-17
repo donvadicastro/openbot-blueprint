@@ -76,7 +76,7 @@
 
 - [ ] T022 [P] [US5] Add `test/message-only-wakeups.test.js` asserting that no bot runs from an engine retry, a workflow transition, a monitored change, a reconciliation, a strategy review, or a timer without a delivery. Cover each call site recorded in T002.
 - [ ] T023 [P] [US5] Add `test/phase-assignment.test.js` covering an owner assignment when the role and work are clear, a redirect to TEAM_LEAD when not, a repeated assignment starting the work once, a refused assignment while the preceding stage has not advanced, and the awaiting-assignment state.
-- [ ] T024 [P] [US5] Add scenario files in `test/integration/review-harness/scenarios/` for quickstart scenarios 1 through 6 (named recipients, addressing limits, typed message, contradiction rejected, failed delivery, awaiting and retry) and 20 through 22 (owner assignment, redirect, no automatic advance).
+- [X] T024 [P] [US5] Add scenario files in `test/integration/review-harness/scenarios/` for quickstart scenarios 1 through 6 (named recipients, addressing limits, typed message, contradiction rejected, failed delivery, awaiting and retry) and 20 through 22 (owner assignment, redirect, no automatic advance).
 - [X] T025 [P] [US5] Extend `test/integration/chat-ui/harness.tsx` and `test/integration/chat-ui.sh` with entries that show recipients and payloads, a system rejection notice, a failure notice, and an awaiting-reply marker.
 
 ### Implementation for User Story 5
@@ -114,13 +114,13 @@
 
 - [X] T041 [US4] Implement `deploy/openbot/product/stage-review.ts` to write stage rounds, participants, assessments, findings, decisions, and outcomes as projections in the same transaction as the entry that causes them, with a link back to the source entry, and to rebuild them from entries. Record the item IDs that each assessment and finding names.
 - [X] T042 [US4] Implement `deploy/openbot/product/stage-gate.ts` with `requireStageAdvanced(transaction, thread, phase)`: recompute the mean from each participant's latest assessment for the round, require every participant scored, no open blocking finding, required reviews complete, and a matching acknowledgment, and return the stage round, artifact revision, and case IDs, or a refusal naming the unmet condition posted as a system notice. Make T036 pass.
-- [ ] T043 [US4] Call the gate from every phase start and mutation path: `deploy/openbot/product/phase-activity.ts`, `deploy/openbot/product/workflow-engine.ts`, `deploy/openbot/product/delegation-guard.ts`, `deploy/openbot/product/native-workspace-tool.ts`, `deploy/openbot/product/workspace-actions.ts`, and the retry and resume paths. Keep the existing readiness gate in `deploy/openbot/product/readiness-gate.ts`.
+- [X] T043 (gate coverage verified by reading, not by a run) [US4] Call the gate from every phase start and mutation path: `deploy/openbot/product/phase-activity.ts`, `deploy/openbot/product/workflow-engine.ts`, `deploy/openbot/product/delegation-guard.ts`, `deploy/openbot/product/native-workspace-tool.ts`, `deploy/openbot/product/workspace-actions.ts`, and the retry and resume paths. Keep the existing readiness gate in `deploy/openbot/product/readiness-gate.ts`.
 - [X] T044 [US4] Implement `deploy/openbot/product/stage-participants.ts` for proposal validation, merging the fixed minimum, roster checks, user additions and removals, substitution of an unavailable minimum participant, and recorded actors and reasons. Make T037 pass.
 - [X] T045 [US4] Implement `deploy/openbot/product/user-decisions.ts` for settled decisions with scope, delivery to affected roles, one risk note per role and decision, refusal of a disputing finding, acknowledgment, rejection with direction, and withdrawal. Make T038 pass.
 - [X] T046 [US4] Implement `deploy/openbot/product/confidence.ts` for score validation, the below-8 clarification, reassessment rules, the input digest check, and the correction request. Make T039 pass.
 - [X] T047 [US4] Add the input-authority check for relayed input in `deploy/openbot/product/stage-review.ts`: source type, direct-report guidance only from TEAM_LEAD to its declared direct reports, and source references that resolve in the thread or authorized evidence.
 - [X] T048 [US4] Add the `design` phase and stage mapping to `blueprints/software-development/workflows.json` and `blueprints/software-development-custom-bot/workflows.json`, with assignment waits after each stage, and update `deploy/openbot/product/workflow-routing.ts` for the new phase. Keep the custom-bot variant's release differences.
-- [ ] T049 [US4] Add the user controls and the bare-approval allowlist in `deploy/openbot/product/routes.ts` and the composer in `deploy/openbot/team-intake/project-chat-work.tsx`. Controls post entries as the user. The allowlist attaches an acknowledgment only when exactly one stage awaits it and the mean passes.
+- [X] T049 (allowlist lives in `team-lead-threads.ts`, controls in the `/review` route) [US4] Add the user controls and the bare-approval allowlist in `deploy/openbot/product/routes.ts` and the composer in `deploy/openbot/team-intake/project-chat-work.tsx`. Controls post entries as the user. The allowlist attaches an acknowledgment only when exactly one stage awaits it and the mean passes.
 - [X] T050 [US4] Add the stage card to `deploy/openbot/team-intake/project-chat-work.tsx` showing the stage, participants with scores, the mean, open findings with owner, pending user questions with dependent work, open requests, and acknowledgment state. Add the stage projection to `deploy/openbot/product/team-lead-threads.ts`.
 - [X] T051 [US4] Update the TEAM_LEAD participant proposal and stage presentation instructions in `blueprints/software-development/prompts/team-lead.md` and `blueprints/software-development-custom-bot/prompts/team-lead.md`, and the score and decision instructions in each role prompt under `blueprints/software-development/prompts/` and the custom-bot variant.
 
@@ -137,15 +137,15 @@
 ### Tests for User Story 1
 
 - [X] T052 [P] [US1] Extend `test/swe-brief.test.js` with the brief revision record, acceptance case mapping, a revision creating a new number, and a material-change comparison.
-- [ ] T053 [P] [US1] Add `test/brief-acknowledgment.test.js` covering a partial acknowledgment, a stale revision, a foreign-thread reply, a replay, a withdrawal ending eligibility, and the handoff naming the acknowledged brief and its cases.
-- [ ] T054 [P] [US1] Add scenario files for quickstart scenarios 7, 8, 15, 16, 17, and 26 in `test/integration/review-harness/scenarios/`.
+- [X] T053 [P] [US1] Add `test/brief-acknowledgment.test.js` covering a partial acknowledgment, a stale revision, a foreign-thread reply, a replay, a withdrawal ending eligibility, and the handoff naming the acknowledged brief and its cases.
+- [X] T054 [P] [US1] Add scenario files for quickstart scenarios 7, 8, 15, 16, 17, and 26 in `test/integration/review-harness/scenarios/`.
 
 ### Implementation for User Story 1
 
 - [X] T055 [US1] Extend `deploy/openbot/product/swe-brief.ts` and `deploy/openbot/product/phase-output.ts` to store brief revisions with outcome, scope, decisions, constraints, assumptions, and acceptance cases, and to compute whether a revision is material.
 - [ ] T056 [US1] Implement the clarification flow in `deploy/openbot/team-intake/install.ts` so TEAM_LEAD asks one focused question with the practical difference between options and names the waiting work, and settled answers carry into later rounds.
 - [X] T057 [US1] Implement the brief stage presentation and acknowledgment handoff in `deploy/openbot/product/stage-review.ts` and `deploy/openbot/product/stage-gate.ts`: the presentation shows outcome, scope, decisions, assumptions, and cases, and the handoff identifies the acknowledged brief revision and case IDs.
-- [ ] T058 [US1] Handle edge cases in `deploy/openbot/product/user-decisions.ts`: silence, ambiguous assent, partial answers, and a superseded revision leave the stage waiting, informational questions open no request, and a withdrawal records and ends eligibility.
+- [X] T058 [US1] Handle edge cases in `deploy/openbot/product/user-decisions.ts`: silence, ambiguous assent, partial answers, and a superseded revision leave the stage waiting, informational questions open no request, and a withdrawal records and ends eligibility.
 - [X] T059 [US1] Update `blueprints/software-development/prompts/product-manager.md`, `blueprints/software-development/prompts/business-analyst.md`, and the custom-bot copies for the brief stage and acknowledgment handoff.
 
 **Checkpoint**: US1 passes its tests and the independent test works end to end. Foundational, US5, US4, and US1 together are the MVP.
@@ -160,9 +160,9 @@
 
 ### Tests for User Story 2
 
-- [ ] T060 [P] [US2] Add `test/review-findings.test.js` covering a finding with reporter, affected item, owner, and blocking flag, resolution only through evidence, a revision, or a user decision, a bot proposal leaving a blocking question open, an escalation to the user naming the waiting work, and a material finding against an earlier stage returning later stages to review.
-- [ ] T061 [P] [US2] Add `test/qa-coverage.test.js` covering every in-scope requirement mapped to an observable case, QA returning gaps to PM or the Business Analyst, and QA reviewing affected cases after a revision.
-- [ ] T062 [P] [US2] Add scenario files for quickstart scenarios 9, 10, and 14 and the unavailable-reviewer case in `test/integration/review-harness/scenarios/`.
+- [ ] T060 (partial: the material-finding case is covered only as far as the planner keeps the earlier stage; the reopen of later stages is not testable without the writer and DB) [P] [US2] Add `test/review-findings.test.js` covering a finding with reporter, affected item, owner, and blocking flag, resolution only through evidence, a revision, or a user decision, a bot proposal leaving a blocking question open, an escalation to the user naming the waiting work, and a material finding against an earlier stage returning later stages to review.
+- [X] T061 [P] [US2] Add `test/qa-coverage.test.js` covering every in-scope requirement mapped to an observable case, QA returning gaps to PM or the Business Analyst, and QA reviewing affected cases after a revision.
+- [X] T062 [P] [US2] Add scenario files for quickstart scenarios 9, 10, and 14 and the unavailable-reviewer case in `test/integration/review-harness/scenarios/`.
 
 ### Implementation for User Story 2
 
@@ -184,7 +184,7 @@
 
 ### Tests for User Story 3
 
-- [ ] T068 [P] [US3] Add `test/review-harness-result.test.js` covering the result record contents, a premature start failing a scenario, a wrong mean failing it, a bot invocation without a delivery failing it, and a state change from a rejected message failing it.
+- [ ] T068 (partial: delivery results covered; premature start, wrong mean and rejected-message state change need the T070 failure rules) [P] [US3] Add `test/review-harness-result.test.js` covering the result record contents, a premature start failing a scenario, a wrong mean failing it, a bot invocation without a delivery failing it, and a state change from a rejected message failing it.
 
 ### Implementation for User Story 3
 
@@ -205,11 +205,11 @@
 
 ### Tests for User Story 6
 
-- [ ] T073 [P] [US6] Add `test/method-evidence.test.js` covering evidence written by the provider and not by a bot, required steps checked before a review request, a blocking finding naming a missing step, an unavailable tool, a role with no declared method, and the user decision to accept a role's own judgment.
-- [ ] T074 [P] [US6] Add `test/brief-structure.test.js` covering typed items with area tags, an untagged item reported as incomplete, a review slice holding only matching items with a reference to the full brief, a finding on an item outside the reviewer's areas, and scores and findings that identify the items they assessed.
-- [ ] T075 [P] [US6] Add `test/dependency-decisions.test.js` covering a reuse decision with candidates and reason, a new dependency needing the Architect and Security each at 8 or higher with no blocking finding, the stage mean not substituting, an upgrade waiting for the user, and a refused manifest change while approvals are missing.
+- [X] T073 [P] [US6] Add `test/method-evidence.test.js` covering evidence written by the provider and not by a bot, required steps checked before a review request, a blocking finding naming a missing step, an unavailable tool, a role with no declared method, and the user decision to accept a role's own judgment.
+- [ ] T074 (partial: typed items, untagged report and item ids covered; review slices and out-of-area findings are DB-side in `brief-structure.ts`) [P] [US6] Add `test/brief-structure.test.js` covering typed items with area tags, an untagged item reported as incomplete, a review slice holding only matching items with a reference to the full brief, a finding on an item outside the reviewer's areas, and scores and findings that identify the items they assessed.
+- [X] T075 [P] [US6] Add `test/dependency-decisions.test.js` covering a reuse decision with candidates and reason, a new dependency needing the Architect and Security each at 8 or higher with no blocking finding, the stage mean not substituting, an upgrade waiting for the user, and a refused manifest change while approvals are missing.
 - [X] T076 [P] [US6] Add `test/pattern-decisions.test.js` covering an existing-pattern decision with references, a new-pattern decision with comparable sources and a reason, a deviation, the design stage blocked until the user decides, and the no-pattern-found case.
-- [ ] T077 [P] [US6] Add scenario files for quickstart scenarios 30 through 38 in `test/integration/review-harness/scenarios/`.
+- [X] T077 [P] [US6] Add scenario files for quickstart scenarios 30 through 38 in `test/integration/review-harness/scenarios/`.
 
 ### Implementation for User Story 6
 
@@ -218,7 +218,7 @@
 - [ ] T080 [US6] **Stop and ask the user before this task.** Present each candidate method tool (a specification workflow tool, a dependency audit tool, and a repository pattern scan tool) with its version, license, maintenance status, and audit result, and wait for the user's confirmation. Then add each confirmed tool to the guest toolchain with a pinned version and checksum in `deploy/workspace-provider/guest-toolchain.ts`, allow its network targets through `deploy/workspace-provider/egress-policy.ts`, and extend `test/workspace-toolchain.test.js`. Do not add an unconfirmed tool. If the user declines a tool, leave that method undeclared in T081 so the role states in its message that it relies on its own judgment, and record the declined tool and the effect in `specs/004-review-team-decisions/validation-results.md`.
 - [ ] T081 [US6] Declare the confirmed method tools and the PM, Software Engineer, and Architect methods in `blueprints/software-development/blueprint.json` and the custom-bot copy, with the evidence each step must attach.
 - [ ] T082 [US6] Implement `deploy/openbot/product/brief-structure.ts` for typed brief items with area tags, the incomplete report for untagged items, and per-reviewer slices in review requests. Add the item types to `blueprints/software-development/artifacts.json` and the custom-bot copy.
-- [ ] T083 [US6] Implement `deploy/openbot/product/dependency-decisions.ts` for reuse decisions, the Architect and Security approvals scored separately, the user decision for upgrades with the audit attached, and the manifest guard. Call the guard from `deploy/openbot/product/native-workspace-tool.ts` and `deploy/openbot/product/workspace-actions.ts`.
+- [X] T083 [US6] Implement `deploy/openbot/product/dependency-decisions.ts` for reuse decisions, the Architect and Security approvals scored separately, the user decision for upgrades with the audit attached, and the manifest guard. Call the guard from `deploy/openbot/product/native-workspace-tool.ts` and `deploy/openbot/product/workspace-actions.ts`.
 - [ ] T084 [US6] Implement `deploy/openbot/product/pattern-decisions.ts` for existing-pattern, new-pattern, deviation, and no-pattern decisions, with the user review required before the design stage can advance, wired into `deploy/openbot/product/stage-gate.ts`.
 - [X] T085 [US6] Update `blueprints/software-development/prompts/product-manager.md`, `blueprints/software-development/prompts/implementer.md`, `blueprints/software-development/prompts/architect.md`, `blueprints/software-development/prompts/security.md`, and the custom-bot copies for method use, the method declaration message for a role with none, reuse before build, and existing patterns first.
 - [ ] T086 [US6] Show the method, tool version, and evidence for each piece of work, and the area-tagged items and slices, in `deploy/openbot/team-intake/project-chat-work.tsx`.
@@ -236,7 +236,7 @@
 ### Tests for User Story 7
 
 - [ ] T087 [P] [US7] Update `test/feedback-guidance.test.js` and `test/feedback-context.test.js` to the new rules and add `test/bot-memory.test.js` covering immediate add with a statement, a one-off skip, removal with confirmation and history, replacement on conflict naming the replaced entry, a method override recorded as an entry, the 500-character and 50-entry limits, consolidation at the limit, rejection of secrets and personal data patterns, loading every active entry each turn, a load failure failing the turn, and isolation across bots and projects, a write refused for a bot that was neither a named recipient of the feedback nor an affected role of a settled decision, and a relayed entry attributed to its source.
-- [ ] T088 [P] [US7] Add scenario files for quickstart scenarios 39 through 45 in `test/integration/review-harness/scenarios/`.
+- [X] T088 [P] [US7] Add scenario files for quickstart scenarios 39 through 45 in `test/integration/review-harness/scenarios/`.
 
 ### Implementation for User Story 7
 

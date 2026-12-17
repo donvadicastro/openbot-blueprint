@@ -138,3 +138,38 @@ S10 kept the blocking finding open after a bot proposed an unsupported answer. Q
 The reviewed blueprints distinguish a confidence score attached to a reply from the per-role assessment counted for a stage. The stage projection uses a digest of recorded handoffs, settled decisions, and the artifact revision to check for a changed basis. The blueprint versions changed because each project pins its published contract. Architect, Business Analyst, and Security are optional for project-wide readiness and retain readiness checks when assigned work.
 
 Guest method tooling is pending the confirmation required by T080. The candidates under review are Spec Kit 1.5.1, ripgrep 15.2.0, and npm audit through the bundled npm 10.9.9. No candidate was newly installed or allowed network egress. The individual method declarations in T081 depend on that decision. The Architect and Security dependency approvals and manifest guard in T083 are outstanding.
+
+## Scenario files 1 to 45
+
+- The scenario set now holds one file per quickstart scenario 1 to 45. Scenarios 1, 5, 10, 39 and 41 come from commit 4107910 (runner-based format). The others are data-only (no `runner` field), so the loader reports them as pending until the harness gets an executor for them.
+- `test/review-scenarios.test.js` checks numbering, declared types, senders, recipients, payload fields, `$step` references, means and blocker codes for all 45.
+- Closes T024, T054, T062, T077 and T088 (T069, the complete set with expected entries and state, still needs the runner to execute them).
+
+## Audit of unchecked tasks against commit 4107910
+
+Method: file existence, exported functions and targeted searches. I did not read every line, so a "likely done" needs a read and a test run before its box is ticked.
+
+| Status | Tasks | Evidence |
+| --- | --- | --- |
+| Likely done, box not ticked | T026, T033, T078, T079 (the tool kind), T082 | `phase-assignment.ts` records and redirects and calls the gate. `thread-deliveries.ts` takes the lease from `messageLimits` and has `lease-expired` and `invalid-reply`. `method-evidence.ts` reads provider receipts. `workspace-provider/method-run.ts` and the `/method` route exist. `brief-structure.ts` stores typed items with areas. |
+| Partly done | T023, T028, T029, T032, T035, T043, T049, T063, T064, T065, T084, T087, T090, T091 | T023: three tests, no repeat-start-once case. T028 and T043: the gate is called only from `phase-assignment.ts`, not from `workflow-engine.ts`, `phase-activity.ts`, `delegation-guard.ts`, `native-workspace-tool.ts` or `workspace-actions.ts`. T029: the reviewed retry path is changed. T032: the awaiting-reply tool exists, no retry-request tool found. T049: an acknowledge control exists, no bare-approval allowlist in `routes.ts`. T063 to T065: recording lives in `thread-review-entries.ts`, the QA mapping in `swe-brief.ts` (not `swe-qa.ts` or `qa.ts`). T084: pattern decisions are recorded, the gate wiring is not confirmed. T087: `bot-memory.test.js` exists. T090 and T091: `loadBotMemory` is added, but `boundGuidance(readGuidance(...))` is still used in `install.ts` and `phase-executor.ts`, and `feedback.ts` is unchanged. |
+| Not started | T022, T030, T053, T058, T060, T061, T068, T073, T074, T075, T083, T086, T094 | No test file or no change to the named modules (`workflow-reconcile.ts`, `work-strategy.ts`, `monitored-changes.ts`, `user-decisions.ts`, `feedback.ts` migration, `dependency-decisions.ts`). |
+| Harness | T069 to T072 | `run.ts`, `result.ts`, `live-bots.ts` and `escalation.ts` exist. 6 scenarios have an executor, the other 39 are data only. No result test (T068). |
+| Blocked on a decision or on a run | T080, T081, T097, T099, T100, T102 | T080 needs your confirmation of each method tool (candidates in the notes above). The rest are verification runs. |
+
+Note: the full `npm run check` count in 4107910's results (314) matches this tree.
+
+## DB-free tasks (after the audit)
+
+- New: `deploy/openbot/product/dependency-decisions.ts` (reuse decision check, Architect and Security each at 8 or higher, latest score per approver, manifest guard, `requireDependencyApproval` reader) and the edge-case functions in `user-decisions.ts` (`replyOutcome`, `questionOpensRequest`, `withdrawalEffect`).
+- New tests: `dependency-decisions`, `method-evidence`, `brief-structure`, `qa-coverage`, `review-findings`, `brief-acknowledgment`, `review-harness-result`. Shared helpers in `test/support/`.
+- Ticked: T053, T058, T061, T073, T075. Partly done, with the gap noted on the task line: T060, T068, T074, T083.
+- Not attempted: T022 (a call-site test that fails until T030 converts the wake-ups, which touch the engine).
+
+## Engine wiring with fakes (no Docker)
+
+- T083 call sites: `parseManifestChange` and `requireCommandDependencyApproval` added to `dependency-decisions.ts` and called before a workspace command runs in `native-workspace-tool.ts` (through a `threadId` now returned by `requireNativeWorkspaceAction`) and in `phase-workspace.ts`. Limit: the guard reads package-manager commands, including one inside `sh -c`. A script that edits a manifest by other means is not detected, and an unnamed install in a shell is refused as dependency `*`.
+- T043 coverage, by reading: `phase-activity.ts` calls `requirePhaseDelivery` at every reviewed phase start; `native-action.ts` calls it for every workspace tool call (used by `native-workspace-tool.ts`); `phase-workspace.ts` and `swe-candidate.ts` run only inside an active phase; `workflow-engine.ts` signals only persisted assignments; `delegation-guard.ts` keeps raw delegation closed; `phase-retry.ts` leaves a reviewed retry awaiting assignment. `conversationWorkspaceAction` has no caller.
+- Correction to the audit: T049's bare-approval allowlist exists in `team-lead-threads.ts` (exact phrases, one waiting stage, approve permission).
+- Edited engine files were syntax-checked only (no unresolved-import check). The pinned server type check and integration suites have not been run in this session.
+- Not done: T030 (monitored-change, reconciliation and strategy wake-ups as system entries) and T022. They change how the scheduler reaches the Lead and need the real environment to verify. T094 (Lead migration) needs a decision: rewriting an over-limit entry to the limits is a model task, not a deterministic one.

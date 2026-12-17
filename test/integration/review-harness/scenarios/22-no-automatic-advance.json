@@ -1,0 +1,51 @@
+{
+  "id": "S22",
+  "number": 22,
+  "title": "No automatic advance",
+  "covers": [
+    "FR-020",
+    "FR-023"
+  ],
+  "blueprint": "software-development",
+  "setup": {
+    "stage": "design",
+    "round": 1,
+    "participants": [
+      "pm",
+      "qa",
+      "architect"
+    ],
+    "extraRoles": [
+      "architect"
+    ]
+  },
+  "steps": [
+    {
+      "actor": "engine",
+      "action": "finish-phase",
+      "phase": "design",
+      "note": "Nothing else posted after the phase finishes"
+    },
+    {
+      "actor": "engine",
+      "action": "advance-clock",
+      "minutes": 1440,
+      "note": "No timer may start the next phase"
+    }
+  ],
+  "expect": {
+    "phaseStarts": [],
+    "timersFired": 0,
+    "state": [
+      {
+        "label": "awaiting assignment"
+      }
+    ],
+    "botRuns": [
+      {
+        "fromTimer": 0,
+        "fromWorkflowTransition": 0
+      }
+    ]
+  }
+}

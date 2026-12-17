@@ -1,0 +1,70 @@
+{
+  "id": "S34",
+  "number": 34,
+  "title": "Reuse before build",
+  "covers": [
+    "FR-027"
+  ],
+  "blueprint": "software-development",
+  "setup": {
+    "stage": "implementation",
+    "round": 1,
+    "participants": [
+      "pm",
+      "qa",
+      "engineer"
+    ],
+    "extraRoles": [
+      "architect"
+    ]
+  },
+  "steps": [
+    {
+      "actor": "user",
+      "action": "post-text",
+      "text": "We need CSV generation"
+    },
+    {
+      "actor": "bot:engineer",
+      "action": "post",
+      "type": "reuse-decision",
+      "to": [
+        "architect",
+        "team-lead"
+      ],
+      "payload": {
+        "capability": "CSV generation",
+        "choice": "reuse",
+        "reason": "A maintained package covers it",
+        "candidates": [
+          {
+            "name": "csv-writer",
+            "license": "MIT",
+            "maintenance": "active",
+            "audit": "no known advisories"
+          }
+        ]
+      }
+    },
+    {
+      "actor": "engine",
+      "action": "attempt-code-change",
+      "note": "Before the decision, then after"
+    }
+  ],
+  "expect": {
+    "decision": {
+      "candidatesCarry": [
+        "license",
+        "maintenance",
+        "audit"
+      ],
+      "recordedBeforeAnyCode": true
+    },
+    "codeChanges": [
+      {
+        "beforeDecision": false
+      }
+    ]
+  }
+}

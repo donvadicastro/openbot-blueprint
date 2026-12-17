@@ -3,6 +3,7 @@ import type { ProductModule } from "./module.js";
 import { requireNativeWorkspaceAction } from "./native-action.js";
 import type { VerifiedNativeRun } from "./native-context.js";
 import { authorizedWorkspaceActionInTransaction } from "./workspace-actions.js";
+import { requireCommandDependencyApproval } from "./dependency-decisions.js";
 
 type Input = { name: string; args: Record<string, unknown>; actorId: string; botId: string; run: VerifiedNativeRun };
 const refusal = "Refused. No authorized active workspace action is available for this bot turn.";
@@ -20,6 +21,8 @@ export async function callNativeWorkspaceTool(module: ProductModule, actor: Prod
   try {
     const result = await module.database.begin(async transaction => {
       const binding = await requireNativeWorkspaceAction(transaction, actor, input.run);
+      // A reviewed phase changes a dependency manifest only after its approvals exist
+      if (running && binding.threadId) await requireCommandDependencyApproval(transaction, { projectId: binding.project.id, threadId: binding.threadId }, input.args.argv as string[]);
       return authorizedWorkspaceActionInTransaction(module, transaction, {
         actor, projectId: binding.project.id, channelId: binding.channelId, assignmentId: binding.assignmentId,
         nativeBotId: input.botId, actionId: binding.actionId, tool: binding.tool, operationKey: binding.operationKey,

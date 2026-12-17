@@ -1,0 +1,52 @@
+{
+  "id": "S45",
+  "number": 45,
+  "title": "Lead migration",
+  "covers": [
+    "FR-033"
+  ],
+  "blueprint": "software-development",
+  "setup": {
+    "stage": "brief",
+    "round": 1,
+    "participants": [
+      "pm",
+      "qa"
+    ]
+  },
+  "steps": [
+    {
+      "actor": "engine",
+      "action": "seed-lead-guidance",
+      "current": 2,
+      "superseded": 1
+    },
+    {
+      "actor": "engine",
+      "action": "run-migration"
+    },
+    {
+      "actor": "engine",
+      "action": "run-migration",
+      "note": "A rerun"
+    }
+  ],
+  "expect": {
+    "memory": [
+      {
+        "role": "team-lead",
+        "entries": 2,
+        "rewrittenToLimits": true,
+        "shownAsRemembered": true,
+        "keepsSource": true,
+        "loadedLikeOtherBots": true
+      }
+    ],
+    "superseded": {
+      "migrated": 0
+    },
+    "rerun": {
+      "duplicates": 0
+    }
+  }
+}

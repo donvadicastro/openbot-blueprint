@@ -28,16 +28,16 @@ const blueprint = JSON.parse(await readFile(resolve('blueprints/software-develop
 const types = new Map(blueprint.messageTypes.map(type => [type.id, type]));
 const roles = new Set([...blueprint.roles.map(role => role.id), 'user']);
 const BLOCKERS = ['no-participants', 'missing-score', 'participant-unavailable', 'mean-below-threshold', 'blocking-finding', 'review-incomplete', 'withdrawn', 'no-acknowledgment', 'stale-acknowledgment'];
-const REQUIRED = [1, 5, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 23, 24, 25, 26, 27, 28, 29, 39, 41];
+const REQUIRED = Array.from({ length: 45 }, (_, index) => index + 1);
 
-test('the scenario set contains each authored scenario once', () => {
+test('the scenario set covers quickstart scenarios 1 through 45, once each', () => {
   assert.deepEqual(scenarios.map(item => item.number), REQUIRED);
   assert.equal(new Set(scenarios.map(item => item.id)).size, scenarios.length);
   for (const item of scenarios) {
     assert.match(item.name, new RegExp(`^${String(item.number).padStart(2, '0')}-`), item.name);
     assert.equal(item.id, `S${String(item.number).padStart(2, '0')}`);
     assert.ok(item.title && item.covers?.length && item.steps?.length && item.expect, item.name);
-    assert.ok(item.covers.every(ref => /^FR-\d{3}$/.test(ref)), `${item.name} covers`);
+    assert.ok(item.covers.every(ref => /^(FR|SC)-\d{3}$/.test(ref)), `${item.name} covers`);
   }
 });
 
@@ -50,8 +50,8 @@ test('every posted message uses a declared type, a valid sender, and known recip
       const type = types.get(step.type);
       assert.ok(type, `${item.name} step ${index + 1}: unknown type ${step.type}`);
       const actor = step.actor === 'user' ? 'user' : step.actor.replace(/^bot:/, '');
-      assert.ok(known.has(actor), `${item.name} step ${index + 1}: unknown sender ${actor}`);
-      const allowed = actor === 'user' ? type.producers.includes('user')
+      assert.ok(known.has(actor) || actor === 'system', `${item.name} step ${index + 1}: unknown sender ${actor}`);
+      const allowed = actor === 'user' || actor === 'system' ? type.producers.includes(actor)
         : type.producers.some(token => token === actor || token === 'any-role' || token === 'previous-owner');
       assert.ok(allowed, `${item.name} step ${index + 1}: ${actor} cannot send ${step.type}`);
       assert.ok(step.to?.length && step.to.every(role => known.has(role)), `${item.name} step ${index + 1}: recipients`);
