@@ -55,6 +55,7 @@ The thread is the only way to reach a bot. A bot runs only because a delivery ex
 | `brief-structure` | PM | TEAM_LEAD, reviewers | Yes |
 | `reuse-decision` | Software Engineer | Architect, Security, TEAM_LEAD | Yes |
 | `dependency-approval` | Architect, Security | Software Engineer, TEAM_LEAD | Yes |
+| `dependency-upgrade` | Software Engineer | User, TEAM_LEAD | Yes |
 | `pattern-decision` | Architect | User, TEAM_LEAD, reviewers | Yes |
 | `method-declaration` | Any bot with no declared method | Stage participants | No |
 | `memory-statement` | Any bot | User | No |

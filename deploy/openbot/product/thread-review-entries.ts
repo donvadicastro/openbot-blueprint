@@ -10,7 +10,7 @@ import { composeSummary } from './message-types.js';
 import { returnStagesToReview } from './brief-structure.js';
 import { recordPatternDecision, requirePatternDecisions } from './pattern-decisions.js';
 import { requireMethodEvidence } from './method-evidence.js';
-import { recordDependencyApproval, recordReuseDecision } from './dependency-decisions.js';
+import { readUpgradeRequest, recordDependencyApproval, recordReuseDecision, recordUpgradeDecision } from './dependency-decisions.js';
 import type { Blueprint } from './contract/types.js';
 
 type Thread = Pick<EntryInput, 'projectId' | 'threadId'>;
@@ -333,14 +333,18 @@ export async function acceptUserReviewControl(tx: ProductQuery, actor: ProductAc
       join bp_stage_rounds r on (r.project_id,r.thread_id,r.stage,r.round)=(p.project_id,p.thread_id,p.stage,p.round)
       where p.project_id=$1 and p.thread_id=$2 and p.entry_id=$3 and r.closed_at is null`,
     [thread.projectId, thread.threadId, input.payload.subjectEntryId]);
-    if (!pattern || !['accept', 'reject'].includes(String(input.payload.decision))) {
-      throw refused('pattern_decision_unavailable', 'Choose whether to accept the current architecture pattern.');
+    const upgrade = pattern ? undefined : await readUpgradeRequest(tx, thread, String(input.payload.subjectEntryId));
+    if (!(pattern || upgrade) || !['accept', 'reject'].includes(String(input.payload.decision))) {
+      throw refused('pattern_decision_unavailable', 'Choose whether to accept the current architecture pattern or the dependency upgrade.');
     }
-    const [architect] = await tx.unsafe<{ id: string }>(
-      "select id from bp_assignments where project_id=$1 and role_key='architect' and native_bot_id is not null", [thread.projectId]);
-    if (architect) recipients.push({ kind: 'bot', assignmentId: architect.id });
-    record.payload = { subjectEntryId: input.payload.subjectEntryId, stage: 'design', scope: pattern.concern,
-      decision: input.payload.decision, affectedRoles: architect ? ['architect'] : [] };
+    // The affected role is the one that asked: the Architect for a pattern, the Engineer for an upgrade
+    const affected = pattern ? 'architect' : 'engineer';
+    const [asker] = await tx.unsafe<{ id: string }>(
+      'select id from bp_assignments where project_id=$1 and role_key=$2 and native_bot_id is not null', [thread.projectId, affected]);
+    if (asker) recipients.push({ kind: 'bot', assignmentId: asker.id });
+    record.payload = { subjectEntryId: input.payload.subjectEntryId, stage: pattern ? 'design' : 'implementation',
+      scope: pattern ? pattern.concern : `Upgrade ${upgrade!.dependency} to ${upgrade!.toVersion}`,
+      decision: input.payload.decision, affectedRoles: asker ? [affected] : [] };
   }
   if (type.id === 'stage-acknowledgment') {
     const stage = business.reviewStages.find(stage => stage.id === input.payload.stage);
@@ -363,12 +367,18 @@ export async function acceptUserReviewControl(tx: ProductQuery, actor: ProductAc
     recipients.splice(0, recipients.length, { kind: 'bot', assignmentId: holders[0].id });
     entryHolder = holders[0].role;
   }
-  return acceptReviewEntry(tx, actor, {
+  const accepted = await acceptReviewEntry(tx, actor, {
     ...thread, idempotencyKey: input.key, author: { kind: 'user', userId: actor.id },
     ...(input.originalText ? { legacy: { source: 'lead-message', id: input.key } } : {}),
     recipients, summary: composeSummary(config.types, [record], input.originalText ?? type.description), records: [record],
     context: { entryHolder },
   });
+  // The user's decision on an upgrade request is the approval the manifest guard reads
+  if (accepted.ok && accepted.created && type.id === 'user-decision' && input.payload.subjectEntryId) {
+    const upgrade = await readUpgradeRequest(tx, thread, String(input.payload.subjectEntryId));
+    if (upgrade) await recordUpgradeDecision(tx, thread, accepted.entryId, upgrade, String(input.payload.decision));
+  }
+  return accepted;
 }
 
 export async function readThreadReviews(tx: ProductQuery, thread: Thread, actor?: ProductActor) {

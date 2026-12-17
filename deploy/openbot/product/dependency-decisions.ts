@@ -60,6 +60,27 @@ export async function recordDependencyApproval(tx: ProductQuery, thread: Decisio
     values($1,$2,$3,$4,$5,'new','role',$6,$7,$8)`, [thread.projectId, thread.threadId, entryId, reuse.entryId, dependency, authorRole, payload.score, payload.blocking === true]);
 }
 
+export interface UpgradeRequest { dependency: string; toVersion: string; audit: string }
+
+/** Reads the Engineer's upgrade request that a user decision points at, or nothing when the entry is another kind. */
+export async function readUpgradeRequest(tx: ProductQuery, thread: DecisionThread, entryId: string): Promise<UpgradeRequest | undefined> {
+  const [row] = await tx.unsafe<UpgradeRequest>(`
+    select record->'payload'->>'dependency' as dependency,record->'payload'->>'toVersion' as "toVersion",record->'payload'->>'audit' as audit
+    from bp_thread_entries e cross join lateral jsonb_array_elements(e.records) record
+    where e.project_id=$1 and e.thread_id=$2 and e.entry_id=$3 and e.author_kind='bot' and record->>'type'='dependency-upgrade'`,
+  [thread.projectId, thread.threadId, entryId]);
+  return row;
+}
+
+/** An accepted upgrade request becomes the user approval, with its audit result, that the manifest guard looks for. */
+export async function recordUpgradeDecision(tx: ProductQuery, thread: DecisionThread, entryId: string, request: UpgradeRequest, decision: string) {
+  if (decision !== "accept") return;
+  await tx.unsafe(`
+    insert into bp_dependency_approvals(project_id,thread_id,entry_id,reuse_decision_entry_id,dependency,kind,approver_kind,audit)
+    values($1,$2,$3,null,$4,'upgrade','user',$5::text::jsonb)`,
+  [thread.projectId, thread.threadId, entryId, request.dependency, JSON.stringify({ toVersion: request.toVersion, result: request.audit })]);
+}
+
 export type DependencyBlocker = "reuse-decision-missing" | "approval-missing" | "approval-below-threshold" | "blocking-finding";
 
 /** The latest score per approver decides. Each approver is judged on their own score. */

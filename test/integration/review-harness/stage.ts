@@ -399,7 +399,7 @@ async function runCase(database: ProductDatabase, actor: ProductActor, thread: {
       // The guard a workspace command runs before it touches a dependency manifest
       let rule: string | undefined, message: string | undefined;
       try {
-        await database.begin(tx => requireCommandDependencyApproval(tx, { projectId, threadId }, ['npm', 'install', String(step.payload?.dependency)]));
+        await database.begin(tx => requireCommandDependencyApproval(tx, { projectId, threadId }, [ 'npm', step.payload?.kind === 'upgrade' ? 'update' : 'install', String(step.payload?.dependency)]));
       } catch (error) {
         if (!(error instanceof Error && 'code' in error)) throw error;
         rule = String(error.code); message = error.message;

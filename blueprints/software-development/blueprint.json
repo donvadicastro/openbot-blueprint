@@ -4316,6 +4316,45 @@
         }
       },
       {
+        "id": "dependency-upgrade",
+        "description": "The Engineer asks the user to approve a dependency upgrade, with the audit result attached.",
+        "producers": [
+          "engineer"
+        ],
+        "consumers": [
+          "user",
+          "team-lead"
+        ],
+        "gateCritical": true,
+        "summaryFields": [
+          "dependency",
+          "toVersion"
+        ],
+        "schema": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "dependency",
+            "toVersion",
+            "audit"
+          ],
+          "properties": {
+            "dependency": {
+              "type": "string",
+              "minLength": 1
+            },
+            "toVersion": {
+              "type": "string",
+              "minLength": 1
+            },
+            "audit": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        }
+      },
+      {
         "id": "pattern-decision",
         "description": "The Architect records an existing, new, or deviating pattern.",
         "producers": [

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { compileProduct } from './support/compile-product.js';
 
 const lib = await compileProduct('dependency-decisions');
-const { validateReuseDecision, evaluateNewDependency, checkManifestChange, requireDependencyApproval, recordReuseDecision, recordDependencyApproval } = lib;
+const { validateReuseDecision, evaluateNewDependency, checkManifestChange, requireDependencyApproval, recordReuseDecision, recordDependencyApproval, readUpgradeRequest, recordUpgradeDecision } = lib;
 
 const candidate = { name: 'csv-writer', license: 'MIT', maintenance: 'active', audit: 'no known advisories' };
 const reuse = { capability: 'CSV generation', choice: 'reuse', reason: 'A maintained package covers it', candidates: [candidate] };
@@ -99,4 +99,18 @@ test('the thread records the Engineer\'s reuse decision and the Architect\'s and
   latestReuse = [{ entryId: 'reuse-entry' }];
   await recordDependencyApproval(tx, thread, 'e2', 'security', { dependency: 'csv-writer', score: 7, blocking: true });
   assert.deepEqual(calls.at(-1).args.slice(3), ['reuse-entry', 'csv-writer', 'security', 7, true]);
+});
+
+test('an accepted upgrade request becomes the user approval with its audit result, and a rejection records nothing', async () => {
+  const calls = [];
+  const tx = { async unsafe(sql, args) { calls.push({ sql, args }); return /dependency-upgrade/.test(sql) ? [{ dependency: 'csv-writer', toVersion: '3.0.0', audit: 'no advisories' }] : []; } };
+  const thread = { projectId: 'p', threadId: 't' };
+  const request = await readUpgradeRequest(tx, thread, 'request-entry');
+  assert.deepEqual(request, { dependency: 'csv-writer', toVersion: '3.0.0', audit: 'no advisories' });
+  await recordUpgradeDecision(tx, thread, 'decision-entry', request, 'reject');
+  assert.equal(calls.length, 1);
+  await recordUpgradeDecision(tx, thread, 'decision-entry', request, 'accept');
+  assert.match(calls.at(-1).sql, /'upgrade','user'/);
+  assert.deepEqual(calls.at(-1).args.slice(2, 4), ['decision-entry', 'csv-writer']);
+  assert.deepEqual(JSON.parse(calls.at(-1).args[4]), { toVersion: '3.0.0', result: 'no advisories' });
 });

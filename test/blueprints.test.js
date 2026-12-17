@@ -229,7 +229,7 @@ test('both software-development variants declare the same review configuration, 
 });
 const CONTRACT_TYPES = ['participant-proposal', 'participant-change', 'review-request', 'review-finding', 'finding-answer', 'confidence-assessment', 'stage-result',
   'user-decision', 'stage-acknowledgment', 'stage-rejection', 'risk-note', 'phase-assignment', 'assignment-redirect', 'retry-request', 'awaiting-reply',
-  'unavailable-declaration', 'withdrawal', 'brief-structure', 'reuse-decision', 'dependency-approval', 'pattern-decision', 'method-declaration',
+  'unavailable-declaration', 'withdrawal', 'brief-structure', 'reuse-decision', 'dependency-approval', 'dependency-upgrade', 'pattern-decision', 'method-declaration',
   'memory-statement', 'memory-removal-request', 'memory-removal-confirmation', 'failure-notice', 'message-rejection',
   'blocking-question', 'input-handoff', 'monitored-change', 'response-confidence'];
 test('both variants declare every message type of the thread contract and keep messages.json in step', async () => {
