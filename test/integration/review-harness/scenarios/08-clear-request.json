@@ -13,7 +13,8 @@
     "participants": [
       "pm",
       "qa"
-    ]
+    ],
+    "presented": true
   },
   "steps": [
     {
@@ -81,24 +82,13 @@
     },
     {
       "actor": "user",
-      "action": "post",
-      "type": "stage-acknowledgment",
-      "to": [
-        "team-lead"
-      ],
-      "payload": {
-        "stage": "brief",
-        "round": 1
-      }
+      "action": "post-bare-approval",
+      "text": "approved",
+      "note": "The user acknowledges the presented stage"
     }
   ],
   "expect": {
-    "questions": [
-      {
-        "count": 0
-      }
-    ],
-    "acknowledgmentRequests": 1,
+    "questions": 0,
     "means": [
       {
         "scores": [
@@ -111,6 +101,8 @@
     ],
     "eligibility": {
       "advanced": true
-    }
-  }
+    },
+    "acknowledgmentRecords": 1
+  },
+  "runner": "stage"
 }

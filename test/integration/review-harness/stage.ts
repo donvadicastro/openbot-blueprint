@@ -14,7 +14,7 @@ import type { ProductActor } from '/app/server/src/product/access.ts';
 import type { StageScenario } from './scenario.ts';
 
 /** The expectation keys this runner can check. A scenario that declares any other key is reported pending, never passed. */
-const supported = new Set(['refused', 'entries', 'deliveries', 'stateChange', 'newEntriesFromRejected', 'means', 'eligibility', 'participants', 'findings', 'blockers', 'userScoresRequested', 'mustNotHappen', 'acknowledgments', 'acknowledgmentRecords', 'handoffs', 'phaseStarts', 'duplicateWork', 'state', 'notices', 'approvals', 'rounds', 'afterStep', 'stages', 'silence', 'assessments', 'stageRounds', 'quiet']);
+const supported = new Set(['refused', 'entries', 'deliveries', 'stateChange', 'newEntriesFromRejected', 'means', 'eligibility', 'participants', 'findings', 'blockers', 'userScoresRequested', 'mustNotHappen', 'acknowledgments', 'acknowledgmentRecords', 'handoffs', 'phaseStarts', 'duplicateWork', 'state', 'notices', 'approvals', 'rounds', 'afterStep', 'stages', 'silence', 'assessments', 'stageRounds', 'quiet', 'questions']);
 
 /** The "must not happen" statements this runner can check. */
 const forbidden = new Set(['a phase start', 'a later stage opening', 'a stage advance', 'an acknowledgment record for any of the three replies']);
@@ -140,11 +140,11 @@ async function runCase(database: ProductDatabase, actor: ProductActor, thread: {
   // TEAM_LEAD presents the result once the participants have scored, as it does before the user acknowledges
   const present = async () => {
     if (!scenario.setup.presented || presentedResult) return;
-    presentedResult = true;
     const evaluation = (await database.begin(tx => readThreadReviews(tx, thread))).find(review => review.stage === scenario.setup.stage);
     if (!evaluation || !('evaluation' in evaluation)) return;
     const scores = Object.entries(evaluation.evaluation.scores as Record<string, number>).map(([role, score]) => ({ role, score }));
     if (!scores.length) return;
+    presentedResult = true;
     const result = { type: 'stage-result', payload: { stage: scenario.setup.stage, round: scenario.setup.round, mean: scores.reduce((sum, item) => sum + item.score, 0) / scores.length, participants: scores, work } };
     // A stage that is not ready cannot be presented, so the user's reply meets a stage that is not waiting
     try {
@@ -541,6 +541,10 @@ async function runCase(database: ProductDatabase, actor: ProductActor, thread: {
     if (wanted.closed !== undefined && row.closed !== wanted.closed) issues.push(`Round ${wanted.round} closed is ${row.closed}, not ${wanted.closed}.`);
     if (wanted.open !== undefined && row.closed === wanted.open) issues.push(`Round ${wanted.round} open is ${!row.closed}, not ${wanted.open}.`);
     if (wanted.direction !== undefined && row.direction !== wanted.direction) issues.push(`Round ${wanted.round} direction is "${row.direction}", not "${wanted.direction}".`);
+  }
+  if (expect.questions !== undefined) {
+    const [asked] = await database.unsafe<{ count: string }>(`select count(*) from bp_thread_entries where project_id=$1 and thread_id=$2 and records @> '[{"type":"blocking-question"}]'::jsonb`, [projectId, threadId]);
+    if (Number(asked.count) !== expect.questions) issues.push(`${asked.count} questions were put to the user, not ${expect.questions}.`);
   }
   if (expect.quiet) {
     const total = await countDeliveries();
