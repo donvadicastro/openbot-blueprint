@@ -303,3 +303,16 @@ Not verified:
 - Strategy review (`work-strategy.ts`) and monitored changes (`monitored-changes.ts`) were already system entries to the Lead. Reconciliation now follows the same rule for a reviewed run: `dispatchPendingReconciliation` posts a system entry to the Lead through the work item's thread and moves the intent to `Notified` (migration 053 adds `Notified`, `thread_id` and `notice_entry_id`). The engine is asked to reconcile only after that notice's delivery is `Running` or `Answered`, which is the engine-side step gated by a delivery. A reviewed run with no thread to tell writes nothing, asks nothing and backs off.
 - An unreviewed run keeps the direct engine call, and the user-facing `reconcileWorkflow` route is unchanged: a user action is not a background wake-up.
 - Tests: three new cases and one changed case in `test/message-only-wakeups.test.js`. `npm run check`: 406 tests, 401 pass, 0 fail, 3 todo. Migration 053 and the changed select have not run against a real database or the Docker suites.
+
+## Verification of T028, T029, T030, T056, T080, T081 and T094 on a rebuilt image
+
+Image `openbot-blueprint-server:review-verify` rebuilt from the working tree at `ce7149a` (OpenBot revision `ab9855c1`). Run outside the sandbox with the Docker plugins linked into a scratch Docker config.
+
+- `server-typecheck.sh`: no errors.
+- `project-initialization.sh`: passed (migrations through 053 on a fresh database, feedback reload, restore).
+- `chat-ui.sh`: passed.
+- `workflow-adapter-compose.sh`: passed (published and temporary workflows survived worker replacement, the temporary retry did not repeat a failed turn, monitored changes started nothing on idle, unmatched or inaccessible input).
+- `release-recovery-compose.sh`: passed (first run since T030).
+- `review-harness.sh`: S01, S05, S10, S28, S39 and S41 pass; the 39 data-only scenarios remain pending, so it exits 1 as before.
+- Real Postgres (copy of a 001-049 database): migrations 050-053 apply; the old reconciliation check constraints are replaced by `Pending/Notified/Sent` with a notice-entry requirement; the T094 listing query and the reconciliation select prepare and execute. Found and fixed: migration 053 was not idempotent (it failed on a rerun at the added notice constraint); it now drops that constraint first.
+- Not exercised: the reviewed-run notice path of reconciliation and the T094 job have no Docker scenario; they are covered by the fake-database tests only. The method tool installs have not run in a real Lima guest.
