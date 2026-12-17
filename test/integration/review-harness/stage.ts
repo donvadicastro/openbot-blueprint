@@ -4,6 +4,7 @@ import { acceptEntry, readEntryConfig, readThreadEntries } from '/app/server/src
 import { acceptTeamLeadMessage } from '/app/server/src/product/team-lead-threads.ts';
 import { readThreadBotBinding, sendThreadBotMessage } from '/app/server/src/product/thread-bot-turns.ts';
 import { postAwaitingThreadReplies } from '/app/server/src/product/thread-bot-turns.ts';
+import { requireCommandDependencyApproval } from '/app/server/src/product/dependency-decisions.ts';
 import { claimDelivery, recordReply } from '/app/server/src/product/thread-deliveries.ts';
 import { requireApprovedRelease } from '/app/server/src/product/release-effect.ts';
 import { requirePhaseDelivery } from '/app/server/src/product/phase-assignment.ts';
@@ -393,6 +394,17 @@ async function runCase(database: ProductDatabase, actor: ProductActor, thread: {
         }
       });
       outcomes.push({ step: index + 1, ok: true, created: 0 }); sent.push(undefined); continue;
+    }
+    if (step.action === 'attempt-manifest-change') {
+      // The guard a workspace command runs before it touches a dependency manifest
+      let rule: string | undefined, message: string | undefined;
+      try {
+        await database.begin(tx => requireCommandDependencyApproval(tx, { projectId, threadId }, ['npm', 'install', String(step.payload?.dependency)]));
+      } catch (error) {
+        if (!(error instanceof Error && 'code' in error)) throw error;
+        rule = String(error.code); message = error.message;
+      }
+      outcomes.push({ step: index + 1, ok: !rule, rule, message, created: 0 }); sent.push(undefined); continue;
     }
     if (step.action === 'finish-phase') {
       // The stage is acknowledged and nothing else is posted

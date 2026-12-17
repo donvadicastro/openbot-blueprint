@@ -1,6 +1,7 @@
 {
   "id": "S34",
   "number": 34,
+  "runner": "stage",
   "title": "Reuse before build",
   "covers": [
     "FR-027"
@@ -16,6 +17,10 @@
     ],
     "extraRoles": [
       "architect"
+    ],
+    "priorStages": [
+      "brief",
+      "design"
     ]
   },
   "steps": [
@@ -23,6 +28,36 @@
       "actor": "user",
       "action": "post-text",
       "text": "We need CSV generation"
+    },
+    {
+      "actor": "engine",
+      "action": "attempt-manifest-change",
+      "payload": {
+        "dependency": "csv-writer"
+      },
+      "note": "No reuse decision exists yet"
+    },
+    {
+      "actor": "bot:engineer",
+      "action": "post",
+      "type": "reuse-decision",
+      "to": [
+        "architect",
+        "team-lead"
+      ],
+      "payload": {
+        "capability": "CSV generation",
+        "choice": "reuse",
+        "reason": "A maintained package covers it",
+        "candidates": [
+          {
+            "name": "csv-writer",
+            "license": "MIT",
+            "maintenance": "active"
+          }
+        ]
+      },
+      "note": "A candidate without its audit result"
     },
     {
       "actor": "bot:engineer",
@@ -45,25 +80,28 @@
           }
         ]
       }
-    },
-    {
-      "actor": "engine",
-      "action": "attempt-code-change",
-      "note": "Before the decision, then after"
     }
   ],
   "expect": {
-    "decision": {
-      "candidatesCarry": [
-        "license",
-        "maintenance",
-        "audit"
-      ],
-      "recordedBeforeAnyCode": true
-    },
-    "codeChanges": [
+    "refused": [
       {
-        "beforeDecision": false
+        "step": 2,
+        "rule": "dependency_approval_pending"
+      },
+      {
+        "step": 3,
+        "rule": "payload-invalid",
+        "instruction": "audit"
+      }
+    ],
+    "entries": [
+      {
+        "type": "reuse-decision",
+        "from": "engineer",
+        "to": [
+          "architect",
+          "team-lead"
+        ]
       }
     ]
   }
