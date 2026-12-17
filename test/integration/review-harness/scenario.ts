@@ -1,5 +1,6 @@
 import { readdir, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { uncoveredRequirements } from './required.ts';
 
 export type DeliveryScenario = {
   id: string;
@@ -70,5 +71,7 @@ export async function loadScenarios(directory: string, requested: string[]) {
   }
   const missing = requested.length ? [] : Array.from({ length: 45 }, (_, index) => `S${String(index + 1).padStart(2, '0')}`)
     .filter(id => !declared.has(id));
-  return { implemented, pending, missing };
+  // A run of every scenario must cover each requirement FR-009 names; a run of chosen scenarios cannot
+  const uncovered = requested.length ? [] : uncoveredRequirements(implemented.map(scenario => scenario.id));
+  return { implemented, pending, missing, uncovered };
 }

@@ -30,7 +30,7 @@ try {
     await database.unsafe('insert into bp_conversations(project_id,native_channel_id,team_lead_assignment_id) values($1,$2,$3)',
       [input.projectId, channelId, input.assignmentId]);
   });
-  const { implemented, pending, missing } = await loadScenarios('/review-harness/scenarios', process.argv.slice(2));
+  const { implemented, pending, missing, uncovered } = await loadScenarios('/review-harness/scenarios', process.argv.slice(2));
   // A project, its thread and its roster; a scenario may build several when it runs more than one case
   const fixture = async (title: string, key: string, steps: { text?: string; to: string[] }[]) => {
   const project = await operations.create(actor, { name: title }, key);
@@ -138,7 +138,8 @@ try {
   }
   if (pending.length) console.log(JSON.stringify({ status: 'pending', scenarios: pending }));
   if (missing.length) console.log(JSON.stringify({ status: 'missing', scenarios: missing }));
-  if (failures || pending.length || missing.length) process.exitCode = 1;
+  if (uncovered.length) console.log(JSON.stringify({ status: 'incomplete', uncovered }));
+  if (failures || pending.length || missing.length || uncovered.length) process.exitCode = 1;
 } finally {
   await client.close();
 }

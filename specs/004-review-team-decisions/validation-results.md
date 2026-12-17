@@ -316,3 +316,22 @@ Image `openbot-blueprint-server:review-verify` rebuilt from the working tree at 
 - `review-harness.sh`: S01, S05, S10, S28, S39 and S41 pass; the 39 data-only scenarios remain pending, so it exits 1 as before.
 - Real Postgres (copy of a 001-049 database): migrations 050-053 apply; the old reconciliation check constraints are replaced by `Pending/Notified/Sent` with a notice-entry requirement; the T094 listing query and the reconciliation select prepare and execute. Found and fixed: migration 053 was not idempotent (it failed on a rerun at the added notice constraint); it now drops that constraint first.
 - Not exercised: the reviewed-run notice path of reconciliation and the T094 job have no Docker scenario; they are covered by the fake-database tests only. The method tool installs have not run in a real Lima guest.
+
+## T069 scenario set complete
+
+All 45 scenarios under `test/integration/review-harness/scenarios/` now have an executor and pass in `review-harness.sh` against the real review code and a real Postgres. `run.ts` also fails the run (`status: incomplete`) when a scenario that FR-009 requires has no executor; the mapping is in `required.ts` and is tested in `test/review-harness-result.test.js`. A run of chosen scenarios skips that check.
+
+Server defects the scenarios found and the fixes:
+- An unavailable minimum participant could not be substituted (S12): `stage-review.ts` now marks the old row `substituted` and adds the substitute as a minimum row.
+- `reuse-decision` and `dependency-approval` records were never stored, so the manifest guard could never pass (S34, S35): they are now stored from the thread path, and the guard finds the reuse decision by candidate name (773a6f7).
+- A dependency upgrade had no way to record the user's approval with its audit (S36): new `dependency-upgrade` message type, a user decision that points at it writes the approval row, and migration 054 lets an upgrade row have no reuse decision (d3eba3d). The blueprint version was not bumped.
+- The Lead migration always failed, because its idempotency keys held `:` and thread entry keys allow only letters, digits, `-` and `_` (S45): keys now use `-`.
+
+Expectations the scenarios dropped, because the server has no mechanism for them (spec gaps, not harness gaps):
+- A missing method step refuses the review request but raises no blocking finding that names the step, there is no tool-unavailable finding, and nothing lets the user waive a step or override a declared method (S31, S42; FR-025, FR-031).
+- Review slices (`bp_review_slices`) are never written, and an untagged brief item blocks presentation but is not reported before review starts (S32; T074).
+- A rejection after an accepted dependency upgrade does not revoke the approval, and upgrade approvals are not tied to a round (S36).
+- A consolidation statement gives the reason but does not name the consolidated entries (S43).
+- A role with no declared method is not required to say so, and a bot scoring when it is not a participant is accepted (S33).
+- S09 `coverage`, S24 paused work, S08 clarity, S07 practical difference and workspace changes, S27 forced reassessments, S25 merge approval, and S22 real scheduler timing are not checked or have no server model.
+- S12, S22 and S44 use harness stand-ins: S22 backdates deliveries and does not run the scheduler, S44 renames a table to make memory unavailable, and the provider receipts of S30 to S32 are written by the harness instead of a Lima guest.

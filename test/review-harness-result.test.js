@@ -11,7 +11,7 @@ const directory = await mkdtemp(join(tmpdir(), 'blueprint-harness-result-'));
 const source = join(directory, 'source');
 await mkdir(source, { recursive: true });
 await writeFile(join(source, 'package.json'), '{"type":"module"}');
-for (const name of ['result.ts', 'scenario.ts']) await copyFile(resolve('test/integration/review-harness', name), join(source, name));
+for (const name of ['result.ts', 'scenario.ts', 'required.ts']) await copyFile(resolve('test/integration/review-harness', name), join(source, name));
 execFileSync(resolve('node_modules/.bin/tsc'), ['--ignoreConfig', '--strict', '--skipLibCheck', '--types', 'node', '--target', 'ES2022', '--module', 'NodeNext',
   '--moduleResolution', 'NodeNext', '--allowImportingTsExtensions', '--rewriteRelativeImportExtensions', '--rootDir', source, '--outDir', directory, join(source, 'result.ts')], { stdio: 'pipe' });
 await writeFile(join(directory, 'package.json'), '{"type":"module"}');
@@ -99,4 +99,13 @@ test('a forced score change fails the scenario whoever forced it', () => {
 test('a rejected message that changed state fails the scenario', () => {
   assert.equal(deliveryResult(reviewScenario, observed({ rejectedMessages: [{ entryId: 'e9', stateBefore: 'a', stateAfter: 'a' }] })).status, 'pass');
   assert.equal(deliveryResult(reviewScenario, observed({ rejectedMessages: [{ entryId: 'e9', stateBefore: 'a', stateAfter: 'b' }] })).status, 'fail');
+});
+
+test('a full run fails when a scenario FR-009 requires has no executor', async () => {
+  const { uncoveredRequirements, requiredCoverage } = await import(pathToFileURL(join(directory, 'required.js')).href);
+  const every = [...new Set(Object.values(requiredCoverage).flat())];
+  assert.deepEqual(uncoveredRequirements(every), []);
+  assert.deepEqual(uncoveredRequirements(every.filter(id => id !== 'S08')), ['a clear request']);
+  assert.deepEqual(uncoveredRequirements(every.filter(id => id !== 'S18')), []);
+  assert.deepEqual(uncoveredRequirements([]).length, Object.keys(requiredCoverage).length);
 });
