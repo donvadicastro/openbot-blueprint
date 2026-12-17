@@ -2,7 +2,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { acceptReviewEntry, acceptUserReviewControl, readThreadReviews } from '/app/server/src/product/thread-review-entries.ts';
 import { acceptEntry, readEntryConfig, readThreadEntries } from '/app/server/src/product/thread-entries.ts';
 import { acceptTeamLeadMessage } from '/app/server/src/product/team-lead-threads.ts';
-import { readThreadBotBinding, sendThreadBotMessage } from '/app/server/src/product/thread-bot-turns.ts';
+import { createThreadBotDispatch, finishThreadBotTurn, publishDeliveryFailure, readThreadBotBinding, sendThreadBotMessage } from '/app/server/src/product/thread-bot-turns.ts';
 import { postAwaitingThreadReplies } from '/app/server/src/product/thread-bot-turns.ts';
 import { changeBotMemory, loadBotMemory } from '/app/server/src/product/bot-memory.ts';
 import { requireCommandDependencyApproval } from '/app/server/src/product/dependency-decisions.ts';
@@ -17,7 +17,7 @@ import type { ProductActor } from '/app/server/src/product/access.ts';
 import type { StageScenario } from './scenario.ts';
 
 /** The expectation keys this runner can check. A scenario that declares any other key is reported pending, never passed. */
-const supported = new Set(['refused', 'entries', 'deliveries', 'stateChange', 'newEntriesFromRejected', 'means', 'eligibility', 'participants', 'findings', 'blockers', 'userScoresRequested', 'mustNotHappen', 'acknowledgments', 'acknowledgmentRecords', 'handoffs', 'phaseStarts', 'duplicateWork', 'state', 'notices', 'approvals', 'rounds', 'afterStep', 'stages', 'silence', 'assessments', 'stageRounds', 'quiet', 'questions', 'briefText', 'reminders', 'awaiting', 'requestStates', 'reminderSkipped', 'inputHandoffs', 'receipts', 'reviewRequestEntries', 'manifestChanges', 'memory', 'memoryStatements']);
+const supported = new Set(['refused', 'entries', 'deliveries', 'stateChange', 'newEntriesFromRejected', 'means', 'eligibility', 'participants', 'findings', 'blockers', 'userScoresRequested', 'mustNotHappen', 'acknowledgments', 'acknowledgmentRecords', 'handoffs', 'phaseStarts', 'duplicateWork', 'state', 'notices', 'approvals', 'rounds', 'afterStep', 'stages', 'silence', 'assessments', 'stageRounds', 'quiet', 'questions', 'briefText', 'reminders', 'awaiting', 'requestStates', 'reminderSkipped', 'inputHandoffs', 'receipts', 'reviewRequestEntries', 'manifestChanges', 'memory', 'memoryStatements', 'turns']);
 
 /** The "must not happen" statements this runner can check. */
 const forbidden = new Set(['a phase start', 'a later stage opening', 'a stage advance', 'an acknowledgment record for any of the three replies']);
@@ -272,6 +272,7 @@ async function runCase(database: ProductDatabase, actor: ProductActor, thread: {
   const memoryCounts = new Map<number, number>();
   const memoryGuidance = new Map<number, string>();
   const memoryIds = new Map<number, string>();
+  const turnResults = new Map<number, { memoryEntries?: number; state?: string; errorClass?: string | null; noticeTo: string[] }>();
   let beforeRejection: string | undefined, afterRejection: string | undefined;
   const authored = async () => (await database.begin(tx => readThreadEntries(tx, projectId, threadId))).filter(entry => entry.authorKind !== 'system').length;
   for (const [index, step] of scenario.steps.entries()) {
@@ -451,6 +452,41 @@ async function runCase(database: ProductDatabase, actor: ProductActor, thread: {
       memoryCounts.set(index + 1, count);
       outcomes.push({ step: index + 1, ok: true, created: 0 }); sent.push(undefined); continue;
     }
+    if (step.action === 'run-turn') {
+      // The shared delivery queue holds finished work of other scenarios, so only this thread's requests are left to run
+      await database.unsafe("update bp_thread_deliveries set state='Answered',answered_by_entry_id=entry_id,claim_id=null,lease_until=null where project_id<>$1 and state='Pending'", [projectId]);
+      let loaded: number | undefined;
+      // The turn loads the role's memory before it answers, as the native project tool does
+      const dispatch = createThreadBotDispatch(database, async (delivery, binding) => {
+        const memory = await database.begin(tx => loadBotMemory(tx, projectId, delivery.assignmentId));
+        loaded = memory.length;
+        await database.begin(async tx => {
+          const { message } = await sendThreadBotMessage(tx, actor, delivery, { recipients: ['user'], confidence: { score: 9 },
+            summary: memory.length ? `Applying ${memory.map(item => item.id).join(', ')}.` : 'No remembered guidance applies.' }, binding);
+          if (!message.ok) throw new Error(message.rejection.rule);
+          await finishThreadBotTurn(tx, actor, delivery, binding, { text: '', replyEntryId: message.entryId });
+        });
+      });
+      const unavailable = step.payload?.memoryUnavailable === true;
+      if (unavailable) await database.unsafe('alter table bp_memory_entries rename to bp_memory_entries_off');
+      try {
+        const deadline = Date.now() + 5000;
+        while (Date.now() < deadline) {
+          await dispatch();
+          const [open] = await database.unsafe<{ count: string }>("select count(*) from bp_thread_deliveries where project_id=$1 and thread_id=$2 and state in ('Pending','Running')", [projectId, threadId]);
+          if (Number(open.count) === 0 && !await database.begin(publishDeliveryFailure)) break;
+          await new Promise(resolve => setTimeout(resolve, 20));
+        }
+      } finally {
+        if (unavailable) await database.unsafe('alter table bp_memory_entries_off rename to bp_memory_entries');
+      }
+      const [latest] = await database.unsafe<{ state: string; errorClass: string | null }>(`select d.state,d.error_class as "errorClass" from bp_thread_deliveries d
+        join bp_assignments a on (a.project_id,a.id)=(d.project_id,d.recipient_assignment_id) where d.project_id=$1 and d.thread_id=$2 and a.role_key=$3 order by d.created_at desc limit 1`, [projectId, threadId, step.role]);
+      const timeline = await database.begin(tx => readThreadEntries(tx, projectId, threadId));
+      const notice = timeline.find(entry => entry.records.some(record => record.type === 'failure-notice' && record.payload.bot === step.role));
+      turnResults.set(index + 1, { memoryEntries: loaded, state: latest?.state, errorClass: latest?.errorClass, noticeTo: notice?.recipients.map(recipient => recipient.role ?? recipient.kind) ?? [] });
+      outcomes.push({ step: index + 1, ok: true, created: 0 }); sent.push(undefined); continue;
+    }
     if (step.action === 'finish-phase') {
       // The stage is acknowledged and nothing else is posted
       await advanceStage(scenario.setup.stage, true);
@@ -555,6 +591,14 @@ async function runCase(database: ProductDatabase, actor: ProductActor, thread: {
     const record = statement?.records.find(item => item.type === 'memory-statement');
     if (!record || record.payload.replacedEntryId !== memoryIds.get(wanted.replaces)) issues.push(`The statement at step ${wanted.step} does not name the entry it replaced.`);
     else if (wanted.reasonIncludes && !statement!.summary.includes(wanted.reasonIncludes)) issues.push(`The statement at step ${wanted.step} does not give the reason.`);
+  }
+  for (const wanted of expect.turns ?? []) {
+    const turn = turnResults.get(wanted.step);
+    if (!turn) { issues.push(`No turn ran at step ${wanted.step}.`); continue; }
+    if (wanted.memoryEntries !== undefined && turn.memoryEntries !== wanted.memoryEntries) issues.push(`The turn at step ${wanted.step} loaded ${turn.memoryEntries} memory entries, not ${wanted.memoryEntries}.`);
+    if (wanted.state !== undefined && turn.state !== wanted.state) issues.push(`The turn at step ${wanted.step} ended ${turn.state}, not ${wanted.state}.`);
+    if (wanted.errorClass !== undefined && turn.errorClass !== wanted.errorClass) issues.push(`The turn at step ${wanted.step} failed with ${turn.errorClass}, not ${wanted.errorClass}.`);
+    if (wanted.noticeTo !== undefined && JSON.stringify(turn.noticeTo) !== JSON.stringify(wanted.noticeTo)) issues.push(`The failure notice at step ${wanted.step} went to ${turn.noticeTo.join(', ') || 'no one'}, not ${wanted.noticeTo.join(', ') || 'no one'}.`);
   }
   for (const wanted of expect.memory ?? []) {
     if (memoryCounts.get(wanted.step) !== wanted.count) issues.push(`The memory read at step ${wanted.step} found ${memoryCounts.get(wanted.step)} entries, not ${wanted.count}.`);

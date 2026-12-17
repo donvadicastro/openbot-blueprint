@@ -1,6 +1,7 @@
 {
   "id": "S44",
   "number": 44,
+  "runner": "stage",
   "title": "Load every turn",
   "covers": [
     "FR-032"
@@ -16,52 +17,63 @@
   },
   "steps": [
     {
-      "actor": "bot:pm",
-      "action": "post",
-      "type": "memory-statement",
+      "actor": "user",
+      "action": "post-text-to",
       "to": [
-        "user"
+        "pm"
       ],
+      "text": "When you write a brief, list the acceptance cases first."
+    },
+    {
+      "actor": "bot:pm",
+      "action": "remember",
+      "role": "pm",
       "payload": {
-        "entryId": "m1",
+        "source": "$step1",
         "problem": "Cases were missed",
         "resolution": "List acceptance cases first",
-        "appliesWhen": "Writing any brief",
-        "sourceEntryId": "$user1"
+        "appliesWhen": "Writing any brief"
       }
     },
     {
       "actor": "engine",
       "action": "run-turn",
       "role": "pm",
-      "note": "Active entries are in context"
+      "note": "The remembered entry is loaded for the turn"
     },
     {
-      "actor": "engine",
-      "action": "make-memory-unavailable",
-      "role": "pm"
+      "actor": "user",
+      "action": "post-text-to",
+      "to": [
+        "pm"
+      ],
+      "text": "Please write the brief for the CSV export."
     },
     {
       "actor": "engine",
       "action": "run-turn",
-      "role": "pm"
+      "role": "pm",
+      "payload": {
+        "memoryUnavailable": true
+      },
+      "note": "The memory cannot be loaded, so the turn does not run"
     }
   ],
   "expect": {
     "turns": [
       {
-        "step": 2,
-        "contextHas": [
-          "m1"
-        ],
-        "responseNamesEntryWhenShaped": true
+        "step": 3,
+        "memoryEntries": 1,
+        "state": "Answered",
+        "noticeTo": []
       },
       {
-        "step": 4,
-        "failed": true,
+        "step": 5,
+        "state": "Failed",
         "errorClass": "memory-unavailable",
-        "noticeTo": "team-lead",
-        "ran": false
+        "noticeTo": [
+          "team-lead"
+        ]
       }
     ]
   }
