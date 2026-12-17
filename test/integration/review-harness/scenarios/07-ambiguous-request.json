@@ -22,28 +22,79 @@
       "text": "make it easier for project members to find blocked work"
     },
     {
-      "actor": "bot:team-lead",
+      "actor": "bot:pm",
       "action": "post",
-      "type": "review-request",
+      "type": "brief-structure",
       "to": [
-        "pm"
+        "team-lead",
+        "qa"
       ],
       "payload": {
-        "stage": "brief",
-        "round": 1,
-        "work": "One focused question: filter by status or a dedicated blocked view?",
-        "areas": [
-          "functional"
-        ],
+        "briefRevision": "1",
         "items": [
-          "r1"
+          {
+            "id": "r1",
+            "text": "Make blocked work easier to find",
+            "kind": "requirement",
+            "areas": [
+              "functional"
+            ]
+          }
         ]
       }
     },
     {
+      "actor": "bot:pm",
+      "action": "post",
+      "type": "review-finding",
+      "to": [
+        "team-lead"
+      ],
+      "payload": {
+        "stage": "brief",
+        "round": 1,
+        "item": "r1",
+        "reason": "The request does not say whether to filter or add a view",
+        "requestedChange": "Choose one",
+        "owner": "pm",
+        "blocking": true
+      }
+    },
+    {
+      "actor": "bot:team-lead",
+      "action": "post",
+      "type": "blocking-question",
+      "to": [
+        "user"
+      ],
+      "payload": {
+        "stage": "brief",
+        "round": 1,
+        "findingEntryId": "$step3",
+        "question": "Should blocked work be a status filter or a dedicated blocked view?",
+        "dependentWork": "The requirement r1 and its acceptance cases",
+        "why": "A filter changes the existing list, a view adds a new screen with its own cases"
+      }
+    },
+    {
       "actor": "user",
-      "action": "post-text",
-      "text": "A dedicated blocked view"
+      "action": "post",
+      "type": "user-decision",
+      "to": [
+        "pm",
+        "qa",
+        "team-lead"
+      ],
+      "payload": {
+        "scope": "Blocked work",
+        "decision": "A dedicated blocked view",
+        "affectedRoles": [
+          "pm",
+          "qa"
+        ],
+        "stage": "brief",
+        "questionEntryId": "$step4"
+      }
     },
     {
       "actor": "bot:pm",
@@ -69,13 +120,21 @@
     }
   ],
   "expect": {
-    "questions": [
+    "questions": 1,
+    "findings": [
       {
-        "count": 1,
-        "showsPracticalDifference": true
+        "id": "$step3",
+        "blocking": true,
+        "resolved": true,
+        "through": "user decision"
       }
     ],
-    "briefShowsCorrection": true,
-    "workspaceChangesBeforeAdvance": 0
-  }
+    "briefText": [
+      {
+        "item": "r1",
+        "contains": "dedicated blocked work view"
+      }
+    ]
+  },
+  "runner": "stage"
 }

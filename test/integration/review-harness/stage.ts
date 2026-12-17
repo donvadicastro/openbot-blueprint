@@ -14,7 +14,7 @@ import type { ProductActor } from '/app/server/src/product/access.ts';
 import type { StageScenario } from './scenario.ts';
 
 /** The expectation keys this runner can check. A scenario that declares any other key is reported pending, never passed. */
-const supported = new Set(['refused', 'entries', 'deliveries', 'stateChange', 'newEntriesFromRejected', 'means', 'eligibility', 'participants', 'findings', 'blockers', 'userScoresRequested', 'mustNotHappen', 'acknowledgments', 'acknowledgmentRecords', 'handoffs', 'phaseStarts', 'duplicateWork', 'state', 'notices', 'approvals', 'rounds', 'afterStep', 'stages', 'silence', 'assessments', 'stageRounds', 'quiet', 'questions']);
+const supported = new Set(['refused', 'entries', 'deliveries', 'stateChange', 'newEntriesFromRejected', 'means', 'eligibility', 'participants', 'findings', 'blockers', 'userScoresRequested', 'mustNotHappen', 'acknowledgments', 'acknowledgmentRecords', 'handoffs', 'phaseStarts', 'duplicateWork', 'state', 'notices', 'approvals', 'rounds', 'afterStep', 'stages', 'silence', 'assessments', 'stageRounds', 'quiet', 'questions', 'briefText']);
 
 /** The "must not happen" statements this runner can check. */
 const forbidden = new Set(['a phase start', 'a later stage opening', 'a stage advance', 'an acknowledgment record for any of the three replies']);
@@ -541,6 +541,13 @@ async function runCase(database: ProductDatabase, actor: ProductActor, thread: {
     if (wanted.closed !== undefined && row.closed !== wanted.closed) issues.push(`Round ${wanted.round} closed is ${row.closed}, not ${wanted.closed}.`);
     if (wanted.open !== undefined && row.closed === wanted.open) issues.push(`Round ${wanted.round} open is ${!row.closed}, not ${wanted.open}.`);
     if (wanted.direction !== undefined && row.direction !== wanted.direction) issues.push(`Round ${wanted.round} direction is "${row.direction}", not "${wanted.direction}".`);
+  }
+  for (const wanted of (expect.briefText ?? []) as { item: string; contains: string }[]) {
+    // The brief is the latest brief-structure the PM posted, and its item states the user's answer
+    const [row] = await database.unsafe<{ text: string | null }>(`select item->>'text' as text from bp_thread_entries e, jsonb_array_elements(e.records) rec, jsonb_array_elements(rec->'payload'->'items') item
+      where e.project_id=$1 and e.thread_id=$2 and rec->>'type'='brief-structure' and item->>'id'=$3 order by e.created_at desc limit 1`, [projectId, threadId, wanted.item]);
+    if (!row?.text) issues.push(`No brief-structure entry carries item ${wanted.item}.`);
+    else if (!row.text.includes(wanted.contains)) issues.push(`Brief item ${wanted.item} now reads "${row.text}", not "${wanted.contains}".`);
   }
   if (expect.questions !== undefined) {
     const [asked] = await database.unsafe<{ count: string }>(`select count(*) from bp_thread_entries where project_id=$1 and thread_id=$2 and records @> '[{"type":"blocking-question"}]'::jsonb`, [projectId, threadId]);
