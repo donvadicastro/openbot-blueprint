@@ -243,3 +243,9 @@ Against the throwaway cluster (migrations 001 to 049, stand-in `channel_membersh
 - Change: the reply no longer falls back to canned text ("I completed the assigned phase."). A reviewed phase that ends without a summary or reason is refused as `invalid_reply`, and the phase prompt says the summary is required for assigned work.
 - Left as is: `recoverSavedCandidate` still supplies a fixed summary when it recovers an already saved candidate. It records work the bot did save and is not a bot reply to invent.
 - Verified with `npm run check` only (387 tests, 0 fail). Not run on Docker: the `invalid_reply` path for a missing summary has no scenario, and the engine files were not changed.
+
+## T029 reviewed phase retries
+
+- Audit: in a reviewed run `settleIncompletePhase` already fails the claimed delivery as `turn-failed`; the existing `publishDeliveryFailure` sweep then posts the system failure notice to TEAM_LEAD. The next attempt is an occurrence that waits for an assignment delivery, has no timer delay, and the attempts are capped at `1 + messageLimits.maxRetries` (the same limit `prepareThreadReminder` applies to TEAM_LEAD's retry messages).
+- Decision: I kept the waiting occurrence instead of blocking the run with no successor. Blocking would strand a run the Lead can still resume with a new assignment, and nothing runs from the occurrence until a message arrives.
+- Test: `test/lead-requests.test.js` now covers the reviewed case (delivery fails with `turn-failed`, no delay, cap reached after 2 attempts when `maxRetries` is 1). The T029 placeholder in `message-only-wakeups.test.js` was removed.

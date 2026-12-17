@@ -210,7 +210,6 @@ test('a scheduler tick runs a bot only through the claimed-delivery callbacks an
 });
 
 // Sites that are converted by other tasks. Each becomes a real assertion when its task lands.
-test.todo('an engine retry posts a failure notice to TEAM_LEAD instead of starting a new attempt (T029, phase-retry.ts)');
-test.todo('a workflow transition starts a phase only from an assignment delivery (T026, T028, workflow-engine.ts and phase-executor.ts)');
+test.todo('a workflow transition starts a phase only from an assignment delivery (T026, workflow-engine.ts and phase-executor.ts)');
 test.todo('the specialist runs from its own delivery and not inline in the Lead turn (T019, team-intake/install.ts)');
 test.todo('a Temporal delay waits for an assignment signal (T027, deploy/workflow/src/workflows.ts)');
