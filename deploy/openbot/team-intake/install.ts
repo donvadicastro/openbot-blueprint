@@ -686,7 +686,7 @@ if (workflowEnabled && products) {
     confidence: responseConfidence.optional(),
   });
   const sendMessageTool = (send: (message: z.output<typeof messageParams>) => Promise<unknown>) => ({
-    definition: { name: "project_send_message", description: "Send your reply or follow-up to named project roles or the requesting user (user). Include your own confidence score on every message, or attach a stage confidence-assessment. Below 8, explain what limits your work and what would improve it. The recipient acts in a later turn.", parameters: z.toJSONSchema(messageParams) },
+    definition: { name: "project_send_message", description: "Send your reply or follow-up to named project roles or the requesting user (user). Include your own confidence score on every message, or attach a stage confidence-assessment. Below 8, explain what limits your work and what would improve it. Keep the summary a short chat message of at most 500 characters that leads with the decision, finding or ask. Put briefs, use cases, test plans and tables in a typed record (the PM uses brief-structure) or an artifact and refer to it, never in the summary. The recipient acts in a later turn.", parameters: z.toJSONSchema(messageParams) },
     execute: async (args: unknown) => {
       try { return JSON.stringify(await send(messageParams.parse(args))); }
       catch (error) {

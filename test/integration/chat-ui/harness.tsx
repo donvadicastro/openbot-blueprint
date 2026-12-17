@@ -28,6 +28,8 @@ const threadMessages = new Map([
   ].join('\n') }]],
   ['c', [{ ...threadAuthor, id: 'c1', text: 'Second independent request', state: 'Answered', answeredAt: null, answer: 'Second result' }]],
   ['d', [{ ...threadAuthor, id: 'd1', text: 'Queued request', state: 'Pending', answer: null as string | null, answeredAt: null as string | null }]],
+  ['e', [{ ...threadAuthor, id: 'e1', text: 'Long answer request', state: 'Answered', answeredAt: replyTime,
+    answer: 'The brief is ready: two decisions need you.\n\n' + Array.from({ length: 30 }, (_, index) => `Scenario S-${index + 1}: the script prints one value and exits.`).join('\n') }]],
 ]);
 // Distinct names keep these fixtures from satisfying the work-view assertions below.
 const worker = (roleKey:string,name:string,state:string,label:string,extra:Record<string,unknown>={}) => ({roleKey,assignmentId:`assignment-${roleKey}`,name,status:state==='red'?'Blocked':'Ready',state,label,reason:null,checks:[],capabilities:[],issues:[],detailsRestricted:false,checkedAt:null,actions:[],...extra});
@@ -467,7 +469,7 @@ async function runNavigation(){
     const getThreadDrawer = () => document.querySelector<HTMLDialogElement>('dialog[data-bp-surface="team-lead-thread"]');
     const threadButtons = () => [...threadHost.querySelectorAll<HTMLButtonElement>('button[aria-haspopup="dialog"]')];
     const threadButton = (message: string) => threadButtons().find(button => button.lastElementChild?.previousElementSibling?.textContent === message);
-    const waiting = await until('four threads',()=>threadButtons().length === 4 && threadButton('Waiting request'));
+    const waiting = await until('five threads',()=>threadButtons().length === 5 && threadButton('Waiting request'));
     const first = await until('first finished thread',()=>threadButton('First independent request'));
     expect(threadButtons().every(button => {
       const control = button.lastElementChild;
@@ -602,6 +604,14 @@ async function runNavigation(){
       'a queued message shows the waiting dots and not the working icon');
     queuedDrawer.dispatchEvent(new Event('cancel',{cancelable:true}));
     await expectDrawerClosed(queuedDrawer,'the queued thread drawer closes');
+    threadButton('Long answer request')!.click();
+    const longDrawer = await until('long answer drawer',getThreadDrawer);
+    const folded = await until('folded details',()=>longDrawer.querySelector<HTMLDetailsElement>('.bp-thread-message details.bp-thread-details'));
+    const chatText = folded.closest('.bp-thread-message')!.textContent ?? '';
+    expect(!folded.open && chatText.includes('two decisions need you') && folded.textContent?.includes('Scenario S-30') && folded.querySelector('summary')?.textContent?.startsWith('Details'),
+      'a long bot message shows its lead in the chat and keeps the working detail folded');
+    longDrawer.dispatchEvent(new Event('cancel',{cancelable:true}));
+    await expectDrawerClosed(longDrawer,'the long answer drawer closes');
     waiting.click();
     const reopenedThread = await until('reopened thread drawer',getThreadDrawer);
     await until('reopened thread',()=>reopenedThread.textContent?.includes('Clarify only this request'));
@@ -621,6 +631,10 @@ async function runNavigation(){
       'the stage card shows the waiting role, dependent work, and user decision input');
     expect(reviewCard?.querySelector('details summary')?.textContent === 'Brief revision 1' && reviewCard.textContent?.includes('Only matching records appear'),
       'the review card shows the versioned brief and its acceptance cases');
+    const confidence = reviewDrawer.querySelector('.bp-thread-confidence');
+    expect(confidence && !confidence.closest('.bp-thread-message') && confidence.textContent?.includes('Confidence 7/10') &&
+      parseFloat(getComputedStyle(confidence).fontSize) < parseFloat(getComputedStyle(reviewDrawer.querySelector('.bp-thread-message')!).fontSize),
+      'confidence is a small system label outside the message bubble');
     expect(reviewCard?.textContent?.includes('case-derivation 2.1.0') && reviewCard.textContent.includes('Evidence abc123def456') &&
       reviewCard.textContent.includes('Export respects filters') && reviewCard.textContent.includes('Review slices') &&
       reviewCard.textContent.includes('Upgrade csv-writer') && reviewCard.textContent.includes('Approve upgrade'),

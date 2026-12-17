@@ -573,9 +573,7 @@ function ThreadTimeline({ messages, location, reviewEntries = [], memoryEndpoint
         <div className="bp-thread-content">
           <ThreadMessageMeta name={name} sentAt={reply ? message.answeredAt : message.createdAt} />
           <div className="bp-thread-message">
-            {reply ? <Streamdown mode="static" skipHtml components={markdownComponents} rehypePlugins={threadReplyPlugins}>
-              {message.answer ?? ''}
-            </Streamdown> : <p className="whitespace-pre-wrap">
+            {reply ? <ThreadText text={message.answer ?? ''} collapse /> : <p className="whitespace-pre-wrap">
               {message.recipientName && <strong className="bp-thread-mention">@{message.recipientName} </strong>}{message.text}
             </p>}
           </div>
@@ -602,6 +600,28 @@ function ThreadTimeline({ messages, location, reviewEntries = [], memoryEndpoint
   </ol>;
 }
 
+// Chat shows the point of a long message; the working detail (briefs, plans, tables) stays one click away
+const CHAT_LEAD_LIMIT = 500;
+function splitChatLead(text: string) {
+  if (text.length <= CHAT_LEAD_LIMIT) return { lead: text, rest: '' };
+  const paragraph = text.indexOf('\n\n');
+  const sentence = text.lastIndexOf('. ', CHAT_LEAD_LIMIT);
+  const cut = paragraph > 0 && paragraph <= CHAT_LEAD_LIMIT ? paragraph : sentence > 120 ? sentence + 1 : CHAT_LEAD_LIMIT;
+  return { lead: text.slice(0, cut).trim(), rest: text.slice(cut).trim() };
+}
+
+function ThreadText({ text, collapse }: { text: string; collapse: boolean }) {
+  const { lead, rest } = collapse ? splitChatLead(text) : { lead: text, rest: '' };
+  const render = (value: string) => <Streamdown mode="static" skipHtml components={markdownComponents} rehypePlugins={threadReplyPlugins}>{value}</Streamdown>;
+  return <>
+    {render(lead)}
+    {rest && <details className="bp-thread-details">
+      <summary>Details · {rest.length.toLocaleString('en')} more characters</summary>
+      {render(rest)}
+    </details>}
+  </>;
+}
+
 const reviewRoleName = (role: string | null) => role === 'team-lead' ? 'Team Lead' : role === 'qa' ? 'QA'
   : role === 'pm' ? 'PM' : role ? role.replaceAll('-', ' ') : 'Project member';
 
@@ -617,10 +637,14 @@ function TypedThreadMessage({ entry, removed, memoryEndpoint, onMemoryRequest }:
       <ThreadMessageMeta name={entry.authorName} sentAt={entry.createdAt} />
       {entry.recipients.length > 0 && <p className="bp-thread-meta">To {entry.recipients.map(recipient => reviewRoleName(recipient.role)).join(', ')}</p>}
       <div className="bp-thread-message">
-        <Streamdown mode="static" skipHtml components={markdownComponents} rehypePlugins={threadReplyPlugins}>{entry.summary}</Streamdown>
+        <ThreadText text={entry.summary} collapse={entry.authorKind === 'bot'} />
       </div>
-      {typeof score?.score === 'number' && <p className="text-sm">Confidence {score.score}/10
-        {typeof score.explanation === 'string' && <> · {score.explanation}</>}</p>}
+      {typeof score?.score === 'number' && (typeof score.explanation === 'string' && score.explanation
+        ? <details className="bp-thread-confidence" data-low={score.score < 8 || undefined}>
+          <summary>Confidence {score.score}/10</summary>
+          <p>{score.explanation}</p>
+        </details>
+        : <p className="bp-thread-confidence" data-low={score.score < 8 || undefined}>Confidence {score.score}/10</p>)}
       {typeof memoryId === 'string' && (removed.has(memoryId) ? <p className="text-sm">Removed from memory</p>
         : memoryEndpoint && <MemoryRemoval endpoint={memoryEndpoint} entryId={memoryId} onSent={onMemoryRequest} />)}
       {records.length > 0 && <details className="text-sm">
