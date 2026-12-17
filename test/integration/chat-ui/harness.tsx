@@ -27,6 +27,7 @@ const threadMessages = new Map([
     '```text', 'candidate ready', '```', '', '<div id="raw-thread-html">Raw markup</div>',
   ].join('\n') }]],
   ['c', [{ ...threadAuthor, id: 'c1', text: 'Second independent request', state: 'Answered', answeredAt: null, answer: 'Second result' }]],
+  ['d', [{ ...threadAuthor, id: 'd1', text: 'Queued request', state: 'Pending', answer: null as string | null, answeredAt: null as string | null }]],
 ]);
 // Distinct names keep these fixtures from satisfying the work-view assertions below.
 const worker = (roleKey:string,name:string,state:string,label:string,extra:Record<string,unknown>={}) => ({roleKey,assignmentId:`assignment-${roleKey}`,name,status:state==='red'?'Blocked':'Ready',state,label,reason:null,checks:[],capabilities:[],issues:[],detailsRestricted:false,checkedAt:null,actions:[],...extra});
@@ -466,7 +467,7 @@ async function runNavigation(){
     const getThreadDrawer = () => document.querySelector<HTMLDialogElement>('dialog[data-bp-surface="team-lead-thread"]');
     const threadButtons = () => [...threadHost.querySelectorAll<HTMLButtonElement>('button[aria-haspopup="dialog"]')];
     const threadButton = (message: string) => threadButtons().find(button => button.lastElementChild?.previousElementSibling?.textContent === message);
-    const waiting = await until('three threads',()=>threadButtons().length === 3 && threadButton('Waiting request'));
+    const waiting = await until('four threads',()=>threadButtons().length === 4 && threadButton('Waiting request'));
     const first = await until('first finished thread',()=>threadButton('First independent request'));
     expect(threadButtons().every(button => {
       const control = button.lastElementChild;
@@ -561,14 +562,15 @@ async function runNavigation(){
     expect(document.activeElement===first && rootComposer.value==='Unsent top-level message','closing restores focus and preserves the top-level draft');
     waiting.click();
     const waitingDrawer = await until('waiting thread drawer',getThreadDrawer);
-    const typingSelector = '[role="status"][aria-label="Avery is typing"]';
-    const indicator = await until('typing indicator',()=>waitingDrawer.querySelector(typingSelector));
-    const dots = [...indicator.querySelectorAll('.bp-thread-typing[aria-hidden="true"] > span')];
+    const workingSelector = '[role="status"][aria-label="Avery is working"]';
+    const indicator = await until('working indicator',()=>waitingDrawer.querySelector(workingSelector));
+    const gear = indicator.querySelector('.bp-thread-working');
     const responder = indicator.querySelector('strong');
-    expect(responder?.textContent==='Avery' && responder.getBoundingClientRect().width>0,'the pending reply names the responder visibly');
-    expect(dots.length===3 && dots.every(dot=>dot.getBoundingClientRect().width>0),'the pending reply shows three dots and an accessible status');
+    expect(responder?.textContent==='Avery' && responder.getBoundingClientRect().width>0,'the working reply names the responder visibly');
+    expect(gear && gear.querySelector('svg') && gear.getBoundingClientRect().width>0 && !indicator.querySelector('.bp-thread-typing'),
+      'a running message shows a working icon and not the waiting dots');
     if (!window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
-      expect(dots.every(dot=>getComputedStyle(dot).animationName==='bp-thread-typing-bounce'),'the typing dots animate');
+      expect(getComputedStyle(gear!.querySelector('svg')!).animationName==='bp-thread-working-turn','the working icon turns');
     }
     const reply = waitingDrawer.querySelector<HTMLTextAreaElement>('textarea')!;
     Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value')!.set!.call(reply,'Clarify only this request');
@@ -577,12 +579,29 @@ async function runNavigation(){
     reply.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',shiftKey:true,bubbles:true,cancelable:true}));
     await new Promise(resolve=>setTimeout(resolve,150));
     expect(reply.value==='Clarify only this request' && !waitingDrawer.textContent?.includes('Clarification received'),'Shift+Enter does not send the message');
+    const scrolls: ScrollIntoViewOptions[] = [];
+    const nativeScroll = Element.prototype.scrollIntoView;
+    Element.prototype.scrollIntoView = function(options?: boolean | ScrollIntoViewOptions) {
+      if (typeof options === 'object') scrolls.push(options);
+      return nativeScroll.call(this, options as ScrollIntoViewOptions);
+    };
     reply.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true,cancelable:true}));
     await until('in-thread reply',()=>waitingDrawer.textContent?.includes('Clarification received'));
-    expect(!waitingDrawer.querySelector(typingSelector),'the indicator disappears when the response arrives');
+    Element.prototype.scrollIntoView = nativeScroll;
+    const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    expect(scrolls.some(options=>options.block==='end' && options.behavior===(reducedMotion ? 'auto' : 'smooth')),
+      'the thread glides to the new reply instead of jumping');
+    expect(!waitingDrawer.querySelector(workingSelector),'the indicator disappears when the response arrives');
     expect([...waitingDrawer.querySelectorAll('.bp-thread-meta strong')].map(name=>name.textContent).join(',')==='Morgan Lee,Riley Chen,Avery,Avery','messages and replies appear in send order with their own authors');
     waitingDrawer.dispatchEvent(new MouseEvent('click',{bubbles:true,clientX:1,clientY:10}));
     await expectDrawerClosed(waitingDrawer,'backdrop closes the thread drawer');
+    threadButton('Queued request')!.click();
+    const queuedDrawer = await until('queued thread drawer',getThreadDrawer);
+    const queued = await until('waiting indicator',()=>queuedDrawer.querySelector('[role="status"][aria-label="Avery is waiting to start"]'));
+    expect(queued.querySelectorAll('.bp-thread-typing[aria-hidden="true"] > span').length===3 && !queued.querySelector('.bp-thread-working'),
+      'a queued message shows the waiting dots and not the working icon');
+    queuedDrawer.dispatchEvent(new Event('cancel',{cancelable:true}));
+    await expectDrawerClosed(queuedDrawer,'the queued thread drawer closes');
     waiting.click();
     const reopenedThread = await until('reopened thread drawer',getThreadDrawer);
     await until('reopened thread',()=>reopenedThread.textContent?.includes('Clarify only this request'));

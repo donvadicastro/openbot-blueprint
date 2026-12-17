@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
-import { IconX } from '@tabler/icons-react';
+import { IconSettings, IconX } from '@tabler/icons-react';
 import { Streamdown, defaultRehypePlugins } from 'streamdown';
 import { tryClient } from '@/lib/client';
 import { markdownComponents } from '@/lib/markdown';
@@ -547,9 +547,21 @@ function ThreadTimeline({ messages, location, reviewEntries = [], memoryEndpoint
   });
   const entries = [...legacyEntries, ...reviewEntries.map(review => ({ review, at: review.createdAt }))]
     .sort((left, right) => Date.parse(left.at) - Date.parse(right.at));
-  const pending = messages.find(message => message.recipientName && message.state === 'Running') ??
-    messages.find(message => message.state === 'Running' || message.state === 'Pending');
-  return <ol className="bp-thread-timeline" aria-label="Thread messages">
+  // A claimed message is being worked on; a queued one is only waiting for its turn
+  const working = messages.find(message => message.recipientName && message.state === 'Running') ??
+    messages.find(message => message.state === 'Running');
+  const waiting = working ? undefined : messages.find(message => message.state === 'Pending');
+  const timeline = useRef<HTMLOListElement>(null);
+  const shown = useRef<number | null>(null);
+  // Glide to the newest message when one arrives. The first render only records the count, so opening a thread does not animate.
+  useEffect(() => {
+    const previous = shown.current;
+    shown.current = entries.length;
+    if (previous === null || entries.length <= previous) return;
+    const reduced = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false;
+    timeline.current?.lastElementChild?.scrollIntoView({ behavior: reduced ? 'auto' : 'smooth', block: 'end' });
+  }, [entries.length]);
+  return <ol ref={timeline} className="bp-thread-timeline" aria-label="Thread messages">
     {entries.map(entry => {
       if ('review' in entry) return <TypedThreadMessage key={entry.review.id} entry={entry.review}
         removed={removed} memoryEndpoint={memoryEndpoint} onMemoryRequest={onMemoryRequest} />;
@@ -573,10 +585,17 @@ function ThreadTimeline({ messages, location, reviewEntries = [], memoryEndpoint
         </div>
       </li>;
     })}
-    {pending && <li className="bp-thread-entry" data-sender="bot">
-      <ThreadAvatar name={pending.responderName || 'Team Lead'} />
-      <div className="bp-thread-content" role="status" aria-label={`${pending.responderName || 'Team Lead'} is typing`}>
-        <ThreadMessageMeta name={pending.responderName || 'Team Lead'} />
+    {working && <li className="bp-thread-entry" data-sender="bot" data-bp-activity="working">
+      <ThreadAvatar name={working.responderName || 'Team Lead'} />
+      <div className="bp-thread-content" role="status" aria-label={`${working.responderName || 'Team Lead'} is working`}>
+        <ThreadMessageMeta name={working.responderName || 'Team Lead'} />
+        <span className="bp-thread-working" title="Working"><IconSettings size={16} aria-hidden /></span>
+      </div>
+    </li>}
+    {waiting && <li className="bp-thread-entry" data-sender="bot" data-bp-activity="waiting">
+      <ThreadAvatar name={waiting.responderName || 'Team Lead'} />
+      <div className="bp-thread-content" role="status" aria-label={`${waiting.responderName || 'Team Lead'} is waiting to start`}>
+        <ThreadMessageMeta name={waiting.responderName || 'Team Lead'} />
         <span className="bp-thread-typing" aria-hidden="true"><span /><span /><span /></span>
       </div>
     </li>}
