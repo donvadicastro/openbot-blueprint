@@ -12,7 +12,7 @@ import type { ProductActor } from '/app/server/src/product/access.ts';
 import type { StageScenario } from './scenario.ts';
 
 /** The expectation keys this runner can check. A scenario that declares any other key is reported pending, never passed. */
-const supported = new Set(['refused', 'entries', 'deliveries', 'stateChange', 'newEntriesFromRejected', 'means', 'eligibility', 'participants', 'findings', 'blockers', 'userScoresRequested', 'mustNotHappen', 'acknowledgments', 'acknowledgmentRecords', 'handoffs', 'phaseStarts', 'duplicateWork']);
+const supported = new Set(['refused', 'entries', 'deliveries', 'stateChange', 'newEntriesFromRejected', 'means', 'eligibility', 'participants', 'findings', 'blockers', 'userScoresRequested', 'mustNotHappen', 'acknowledgments', 'acknowledgmentRecords', 'handoffs', 'phaseStarts', 'duplicateWork', 'state']);
 
 /** The "must not happen" statements this runner can check. */
 const forbidden = new Set(['a phase start', 'a later stage opening', 'a stage advance', 'an acknowledgment record for any of the three replies']);
@@ -60,6 +60,38 @@ async function runCase(database: ProductDatabase, actor: ProductActor, thread: {
   const summaryOf = (text: string | undefined, record: { type: string; payload: Record<string, unknown> }) =>
     text?.startsWith('[') ? text : composeSummary(config.types, [record], text ?? 'Fixture review message');
   const reviews = () => database.begin(async tx => JSON.stringify(await readThreadReviews(tx, thread)));
+  // Earlier stages are taken through review, presentation and acknowledgment so the stage under test builds on them
+  const post = async (role: string, to: string[], record: { type: string; payload: Record<string, unknown> }, text: string) => {
+    const result = await database.begin(tx => acceptReviewEntry(tx, actor, { ...thread, author: { kind: 'bot', assignmentId: assignment(role), role },
+      idempotencyKey: randomUUID(), recipients: recipients(to), records: [record], summary: composeSummary(config.types, [record], text) }));
+    if (!result.ok) throw new Error(`The fixture message ${record.type} was refused: ${result.rejection.rule}`);
+  };
+  for (const prior of scenario.setup.priorStages ?? []) {
+    const [project] = await database.unsafe<{ definition: { business: { reviewStages: { id: string; reviewedRecord: string; minimumRoles: string[] }[]; methods?: { role: string; stage: string; steps: { id: string; tool: string }[] }[] } } }>(
+      `select b.definition from bp_projects p join bp_blueprint_versions b on (p.blueprint_key,p.blueprint_version)=(b.blueprint_key,b.version) where p.id=$1`, [projectId]);
+    const stageConfig = project.definition.business.reviewStages.find(stage => stage.id === prior)!;
+    const roles = stageConfig.minimumRoles, priorWork = { artifactId: `fixture-${prior}`, revisionId: `fixture-${prior}-revision` };
+    await post('team-lead', ['user'], { type: 'participant-proposal', payload: { stage: prior, round: 1, participants: roles.map(role => ({ role, reason: 'Fixture review participant.', minimum: true })) } }, 'Fixture participants.');
+    await database.begin(async tx => {
+      await tx.unsafe("insert into bp_artifacts(project_id,id,type_key,source,status) values($1,$2,$3,'{}'::jsonb,'supplied')", [projectId, priorWork.artifactId, stageConfig.reviewedRecord]);
+      await tx.unsafe('insert into bp_artifact_revisions(project_id,artifact_id,id,digest,payload,created_by) values($1,$2,$3,$3,$4::text::jsonb,$5)', [projectId, priorWork.artifactId, priorWork.revisionId, '{}', actor.id]);
+      await tx.unsafe('set local session_replication_role = replica');
+      for (const method of (project.definition.business.methods ?? []).filter(item => item.stage === prior)) {
+        for (const step of method.steps) {
+          await tx.unsafe(`insert into bp_method_provider_receipts(project_id,run_id,occurrence_id,attempt,thread_id,stage,round,role,step_key,tool_key,tool_version,exit_code,parameter_digest,result_digest)
+            values($1,'fixture-run','fixture-occurrence',1,$2,$3,1,$4,$5,$6,'1.0.0',0,$7,$7)`, [projectId, threadId, prior, method.role, step.id, step.tool, '0'.repeat(64)]);
+        }
+      }
+    });
+    await post('team-lead', roles, { type: 'review-request', payload: { stage: prior, round: 1, work: priorWork, areas: ['functional'], items: ['r1'] } }, 'Fixture review request.');
+    for (const role of roles) {
+      await post(role, ['team-lead'], { type: 'confidence-assessment', payload: { stage: prior, round: 1, score: 9, explanation: 'The work covers the stated scope.', items: ['r1'], inputDigest: 'a'.repeat(64) } }, 'Fixture score.');
+    }
+    if (prior === 'design') await post('architect', ['user', 'team-lead'], { type: 'pattern-decision', payload: { concern: 'Fixture concern', kind: 'existing', reason: 'An existing pattern fits.', references: ['src/fixture'] } }, 'Fixture pattern decision.');
+    await post('team-lead', ['user'], { type: 'stage-result', payload: { stage: prior, round: 1, mean: 9, participants: roles.map(role => ({ role, score: 9 })), work: priorWork } }, 'Fixture stage result.');
+    const acknowledged = await database.begin(tx => acceptUserReviewControl(tx, actor, thread, { key: randomUUID(), type: 'stage-acknowledgment', payload: { stage: prior, round: 1 } }, assignment('team-lead')));
+    if (!acknowledged.ok) throw new Error(`The fixture could not acknowledge ${prior}: ${acknowledged.rejection.rule}`);
+  }
   // TEAM_LEAD opens each round by proposing its participants; the user's rejection closes a round and the next one opens after it
   const lead = { kind: 'bot' as const, assignmentId: assignment('team-lead'), role: 'team-lead' };
   for (let round = 1; round <= scenario.setup.round; round++) {
@@ -75,7 +107,7 @@ async function runCase(database: ProductDatabase, actor: ProductActor, thread: {
     if (!opened.ok) throw new Error(`The fixture could not open the ${scenario.setup.stage} round ${round}: ${opened.rejection.rule}`);
   }
   // A presented stage has work under review: an artifact revision, the PM's method receipts, and TEAM_LEAD's review request
-  const work = { artifactId: 'fixture-brief', revisionId: 'fixture-brief-revision' };
+  const work = { artifactId: `fixture-${scenario.setup.stage}-main`, revisionId: `fixture-${scenario.setup.stage}-main-revision` };
   let presentedResult = false;
   if (scenario.setup.presented) {
     const [project] = await database.unsafe<{ definition: { business: { reviewStages: { id: string; reviewedRecord: string }[]; methods?: { role: string; stage: string; steps: { id: string; tool: string }[] }[] } } }>(
@@ -144,7 +176,7 @@ async function runCase(database: ProductDatabase, actor: ProductActor, thread: {
   };
   // A bot's assignment is a reply to a delivery it has claimed, so the fixture sends the bot a request and claims it
   const sendAsClaimed = async (role: string, send: (delivery: { projectId: string; id: string; threadId: string; entryId: string; assignmentId: string; claimId: string }, binding: Awaited<ReturnType<typeof readThreadBotBinding>>, tx: Parameters<Parameters<typeof database.begin>[0]>[0]) => Promise<unknown>) => {
-    const prompt = await database.begin(tx => acceptEntry(tx, config, { ...thread, author: lead, recipients: [{ kind: 'bot', assignmentId: assignment(role) }], summary: 'Fixture request for this role.' }));
+    const prompt = await database.begin(tx => acceptEntry(tx, config, { ...thread, author: role === lead.role ? { kind: 'system' } : lead, recipients: [{ kind: 'bot', assignmentId: assignment(role) }], summary: 'Fixture request for this role.' }));
     if (!prompt.ok) throw new Error('The fixture request was refused.');
     const [claimed] = await database.unsafe<{ projectId: string; id: string; threadId: string; entryId: string; assignmentId: string; claimId: string }>(`
       update bp_thread_deliveries set state='Running',attempts=attempts+1,claim_id=$3,lease_until=now()+interval '40 minutes'
@@ -176,10 +208,15 @@ async function runCase(database: ProductDatabase, actor: ProductActor, thread: {
       return { allowed: false, code: String(error.code) };
     }
   };
+  // How many phase assignments exist after each step, for scenarios that name the state a step leaves
+  const assignedAfter = new Map<number, number>();
+  const countAssigned = async () => Number((await database.unsafe<{ count: string }>('select count(*) from bp_phase_assignments where project_id=$1 and thread_id=$2', [projectId, threadId]))[0].count);
   const outcomes: StepOutcome[] = [];
   let beforeRejection: string | undefined, afterRejection: string | undefined;
   const authored = async () => (await database.begin(tx => readThreadEntries(tx, projectId, threadId))).filter(entry => entry.authorKind !== 'system').length;
   for (const [index, step] of scenario.steps.entries()) {
+    if (index > 0) assignedAfter.set(index, await countAssigned());
+    if (step.action === 'show-state') { outcomes.push({ step: index + 1, ok: true, created: 0 }); sent.push(undefined); continue; }
     if (step.action === 'post-bare-approval' || step.action === 'post-text' || step.action === 'post-in-other-thread') {
       if (!thread.channelId) throw new Error('A bare approval needs the Team Lead channel.');
       await present();
@@ -364,6 +401,13 @@ async function runCase(database: ProductDatabase, actor: ProductActor, thread: {
     const handoff = await database.begin(tx => requireStageAdvanced(tx, thread, scenario.setup.stage));
     if (handoff.stage !== wanted.names.stage || handoff.round !== wanted.names.round) issues.push(`The handoff names ${handoff.stage} round ${handoff.round}.`);
     if (wanted.names.cases && !Array.isArray(handoff.caseIds)) issues.push('The handoff does not name the cases.');
+  }
+  assignedAfter.set(scenario.steps.length, await countAssigned());
+  for (const wanted of (expect.state ?? []) as { afterStep: number; label: string }[]) {
+    const assigned = assignedAfter.get(wanted.afterStep);
+    if (wanted.label === 'awaiting assignment' && assigned !== 0) issues.push(`After step ${wanted.afterStep} ${assigned} assignments exist, though the phase awaits one.`);
+    else if (wanted.label === 'assigned' && assigned !== 1) issues.push(`After step ${wanted.afterStep} ${assigned} assignments exist, not 1.`);
+    else if (!['awaiting assignment', 'assigned'].includes(wanted.label)) issues.push(`The state "${wanted.label}" is not one this runner checks.`);
   }
   // The user never scores: no score from the user and no request for one
   if (expect.userScoresRequested !== undefined) {

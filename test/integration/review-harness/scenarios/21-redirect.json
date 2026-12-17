@@ -14,11 +14,84 @@
       "qa",
       "architect"
     ],
-    "extraRoles": [
-      "architect"
+    "presented": true,
+    "priorStages": [
+      "brief"
     ]
   },
   "steps": [
+    {
+      "actor": "bot:pm",
+      "action": "post",
+      "type": "confidence-assessment",
+      "to": [
+        "team-lead"
+      ],
+      "payload": {
+        "stage": "design",
+        "round": 1,
+        "score": 9,
+        "explanation": "The design covers the stated scope.",
+        "items": [
+          "r1"
+        ],
+        "inputDigest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      }
+    },
+    {
+      "actor": "bot:qa",
+      "action": "post",
+      "type": "confidence-assessment",
+      "to": [
+        "team-lead"
+      ],
+      "payload": {
+        "stage": "design",
+        "round": 1,
+        "score": 9,
+        "explanation": "The design covers the stated scope.",
+        "items": [
+          "r1"
+        ],
+        "inputDigest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      }
+    },
+    {
+      "actor": "bot:architect",
+      "action": "post",
+      "type": "confidence-assessment",
+      "to": [
+        "team-lead"
+      ],
+      "payload": {
+        "stage": "design",
+        "round": 1,
+        "score": 9,
+        "explanation": "The design covers the stated scope.",
+        "items": [
+          "r1"
+        ],
+        "inputDigest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      }
+    },
+    {
+      "actor": "bot:architect",
+      "action": "post",
+      "type": "pattern-decision",
+      "to": [
+        "user",
+        "team-lead"
+      ],
+      "payload": {
+        "concern": "Export module",
+        "kind": "existing",
+        "reason": "The existing export module already covers this need.",
+        "references": [
+          "src/export"
+        ]
+      },
+      "note": "A design stage is acknowledged only with its pattern decision recorded"
+    },
     {
       "actor": "user",
       "action": "post",
@@ -60,18 +133,18 @@
         "phase": "implement",
         "role": "engineer",
         "work": "Build with approach A",
-        "acknowledgmentEntryId": "$step1"
+        "acknowledgmentEntryId": "$step5"
       }
     }
   ],
   "expect": {
     "state": [
       {
-        "afterStep": 2,
+        "afterStep": 6,
         "label": "awaiting assignment"
       },
       {
-        "afterStep": 4,
+        "afterStep": 8,
         "label": "assigned"
       }
     ],
@@ -79,8 +152,9 @@
       {
         "phase": "implement",
         "allowed": true,
-        "afterStep": 4
+        "afterStep": 8
       }
     ]
-  }
+  },
+  "runner": "stage"
 }
