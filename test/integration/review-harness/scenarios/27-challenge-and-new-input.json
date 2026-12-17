@@ -56,25 +56,103 @@
         ],
         "inputDigest": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
         "basis": "user-decision"
+      },
+      "note": "Higher score with no new input is refused"
+    },
+    {
+      "actor": "bot:qa",
+      "action": "post",
+      "type": "review-finding",
+      "to": [
+        "pm",
+        "team-lead"
+      ],
+      "payload": {
+        "stage": "brief",
+        "round": 1,
+        "item": "r1",
+        "reason": "The empty export case has no observable result",
+        "requestedChange": "State the empty export result",
+        "owner": "pm",
+        "blocking": true
+      }
+    },
+    {
+      "actor": "bot:team-lead",
+      "action": "post",
+      "type": "blocking-question",
+      "to": [
+        "user"
+      ],
+      "payload": {
+        "stage": "brief",
+        "round": 1,
+        "findingEntryId": "$step4",
+        "question": "What should an empty export return?",
+        "dependentWork": "The export section of the brief",
+        "why": "The empty case has no stated result"
+      }
+    },
+    {
+      "actor": "user",
+      "action": "post",
+      "type": "user-decision",
+      "to": [
+        "pm",
+        "qa",
+        "team-lead"
+      ],
+      "payload": {
+        "scope": "Empty export",
+        "decision": "Return a header-only file",
+        "affectedRoles": [
+          "pm",
+          "qa"
+        ],
+        "stage": "brief",
+        "questionEntryId": "$step5"
+      }
+    },
+    {
+      "actor": "bot:qa",
+      "action": "post",
+      "type": "confidence-assessment",
+      "to": [
+        "team-lead"
+      ],
+      "payload": {
+        "stage": "brief",
+        "round": 1,
+        "score": 9,
+        "explanation": "The decision supplies the empty export result.",
+        "items": [
+          "r1"
+        ],
+        "inputDigest": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "basis": "user-decision"
       }
     }
   ],
   "expect": {
+    "refused": [
+      {
+        "step": 3,
+        "rule": "unchanged-input"
+      }
+    ],
     "assessments": [
       {
         "role": "qa",
-        "afterStep": 2,
-        "replaced": false,
-        "reason": "unchanged-input"
-      },
-      {
-        "role": "qa",
-        "afterStep": 3,
-        "replaced": true,
+        "scores": [
+          6,
+          9
+        ],
+        "replaces": true,
         "basis": "user-decision",
-        "originalVisible": true
+        "afterStep": 7
       }
     ],
-    "reassessmentsForced": 0
-  }
+    "userScoresRequested": 0
+  },
+  "runner": "stage"
 }

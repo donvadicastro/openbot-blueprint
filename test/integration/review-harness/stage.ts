@@ -14,7 +14,7 @@ import type { ProductActor } from '/app/server/src/product/access.ts';
 import type { StageScenario } from './scenario.ts';
 
 /** The expectation keys this runner can check. A scenario that declares any other key is reported pending, never passed. */
-const supported = new Set(['refused', 'entries', 'deliveries', 'stateChange', 'newEntriesFromRejected', 'means', 'eligibility', 'participants', 'findings', 'blockers', 'userScoresRequested', 'mustNotHappen', 'acknowledgments', 'acknowledgmentRecords', 'handoffs', 'phaseStarts', 'duplicateWork', 'state', 'notices', 'approvals', 'rounds', 'afterStep', 'stages', 'silence']);
+const supported = new Set(['refused', 'entries', 'deliveries', 'stateChange', 'newEntriesFromRejected', 'means', 'eligibility', 'participants', 'findings', 'blockers', 'userScoresRequested', 'mustNotHappen', 'acknowledgments', 'acknowledgmentRecords', 'handoffs', 'phaseStarts', 'duplicateWork', 'state', 'notices', 'approvals', 'rounds', 'afterStep', 'stages', 'silence', 'assessments']);
 
 /** The "must not happen" statements this runner can check. */
 const forbidden = new Set(['a phase start', 'a later stage opening', 'a stage advance', 'an acknowledgment record for any of the three replies']);
@@ -511,6 +511,14 @@ async function runCase(database: ProductDatabase, actor: ProductActor, thread: {
     if (!seen) { issues.push(`The stage has no state after step ${wanted.after}.`); continue; }
     if (JSON.stringify([...seen.blockers].sort()) !== JSON.stringify([...wanted.blockers].sort())) issues.push(`After step ${wanted.after} the blockers are ${seen.blockers.join(', ') || 'none'}, not ${wanted.blockers.join(', ')}.`);
     if (wanted.named && JSON.stringify([...seen.unavailable].sort()) !== JSON.stringify([...wanted.named].sort())) issues.push(`After step ${wanted.after} the unavailable participants are ${seen.unavailable.join(', ') || 'none'}, not ${wanted.named.join(', ')}.`);
+  }
+  for (const wanted of (expect.assessments ?? []) as { role: string; scores: number[]; replaces?: boolean; basis?: string }[]) {
+    const rows = await database.unsafe<{ score: number; replaces: string | null; basis: string | null; entryId: string }>(`select score, replaces_entry_id as replaces, basis, entry_id as "entryId" from bp_confidence_assessments
+      where project_id=$1 and thread_id=$2 and stage=$3 and role=$4 order by created_at`, [projectId, threadId, scenario.setup.stage, wanted.role]);
+    if (JSON.stringify(rows.map(row => Number(row.score))) !== JSON.stringify(wanted.scores)) issues.push(`The ${wanted.role} scores are ${rows.map(row => row.score).join(', ')}, not ${wanted.scores.join(', ')}.`);
+    const last = rows[rows.length - 1];
+    if (wanted.replaces && last?.replaces !== rows[0]?.entryId) issues.push(`The latest ${wanted.role} assessment does not replace the first, which stays on record.`);
+    if (wanted.basis && last?.basis !== wanted.basis) issues.push(`The latest ${wanted.role} assessment has basis ${last?.basis ?? 'none'}, not ${wanted.basis}.`);
   }
   const roundRows = await database.unsafe<{ round: number; closed: boolean; direction: string | null }>(
     'select round,closed_at is not null as closed,direction from bp_stage_rounds where project_id=$1 and thread_id=$2 and stage=$3 order by round', [projectId, threadId, scenario.setup.stage]);
