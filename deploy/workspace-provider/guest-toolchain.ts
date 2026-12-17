@@ -93,6 +93,11 @@ ${specKitLock}OPENBOT_LOCK
 printf '%s  %s\\n' "$lock_sha" "$tmp/lock.txt" | sha256sum -c - >/dev/null
 rm -rf "$prefix"
 mkdir -p "$prefix"
+# A minimal Ubuntu guest ships Python without ensurepip, so the venv would have no pip
+if ! python3 -c 'import ensurepip' >/dev/null 2>&1; then
+  DEBIAN_FRONTEND=noninteractive apt-get update -qq >/dev/null
+  DEBIAN_FRONTEND=noninteractive apt-get install -y -qq python3-venv >/dev/null
+fi
 python3 -m venv "$prefix"
 "$prefix/bin/python" -m pip install --disable-pip-version-check --no-cache-dir --require-hashes --only-binary=:all: --no-deps -r "$tmp/lock.txt" >/dev/null
 chown -R root:root "$prefix"
