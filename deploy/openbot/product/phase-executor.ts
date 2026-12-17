@@ -2,6 +2,7 @@ import { parseSpecialistJson } from './specialist-json.js';
 import type { ProductModule } from './module.js';
 import { contentDigest, type JsonValue } from './store.js';
 import { ProductError } from './access.js';
+import { noticeOnGateRefusal } from './phase-gate-notice.js';
 import { claimPhaseActivity, reconcilePhaseActivity, resolvePhaseActivity, type PhaseRequest } from './phase-activity.js';
 import { savePhaseOutput } from './phase-output.js';
 import { recordPhaseResult } from './phase-result.js';
@@ -108,7 +109,7 @@ export function createPhaseExecutor(module: ProductModule, runTurn: RunTurn): Wo
       }
       // Fail with memory_unavailable before the claim, so nothing has started when memory cannot be loaded
       await module.database.begin(tx => loadBotMemory(tx, request.projectId, preliminary.assignmentId));
-      const claim = await module.database.begin(tx => claimPhaseActivity(tx, request));
+      const claim = await noticeOnGateRefusal(module.database, request, () => module.database.begin(tx => claimPhaseActivity(tx, request)));
       if (claim.status === 'uncertain') return { kind: 'uncertain', reason: 'The specialist turn was already started and must be reconciled.' };
       if (claim.status === 'completed') return claim.outcome as ReturnType<WorkflowActivityHandler['execute']> extends Promise<infer T> ? T : never;
       const phase = claim.phase;

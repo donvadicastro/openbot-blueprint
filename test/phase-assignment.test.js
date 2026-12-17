@@ -56,6 +56,8 @@ test('an awaiting phase requires a matching delivery, review revision, and curre
     if (/\/\*gate:/.test(sql)) return [];
     if (sql.includes('join bp_thread_deliveries')) return activeDelivery ? [activeDelivery] : [];
     if (sql.includes('from bp_phase_assignments')) return postedAssignment ? [postedAssignment] : [];
+    // The lookup of the thread a run belongs to, used to name an unmet stage when no assignment exists
+    if (sql.includes('t.thread_id as "threadId"')) return [];
     throw Error('Unexpected fixture query');
   } };
   const prepare = (acknowledgmentEntryId) => preparePhaseAssignment(tx, thread, 'pm', ['architect'], { ...record, acknowledgmentEntryId });

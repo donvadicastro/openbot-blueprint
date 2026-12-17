@@ -1,5 +1,6 @@
 import { ProductError, type ProductQuery } from './access.js';
 import type { ProductModule } from './module.js';
+import { noticeOnGateRefusal } from './phase-gate-notice.js';
 import { claimPhaseActivity, resolvePhaseActivity, type PhaseRequest } from './phase-activity.js';
 import { requireApprovedRelease } from './release-effect.js';
 import { createStagingTarget, type StagingOperation, type StagingReceipt } from './staging-target.js';
@@ -173,7 +174,7 @@ export async function executeReleaseDeployment(module: ProductModule, request: P
   try {
     const destination = await module.database.begin(tx => reserveDeploymentDestination(tx,request,config));
     if (destination?.kind === 'coordination-wait' || destination?.kind === 'uncertain') return destination;
-    const claim = await module.database.begin(tx => claimPhaseActivity(tx, request));
+    const claim = await noticeOnGateRefusal(module.database, request, () => module.database.begin(tx => claimPhaseActivity(tx, request)));
     if (claim.status === 'completed') return claim.outcome as PhaseOutcome;
     if (claim.status !== 'claimed') return held('The deployment was already started; reconcile it before continuing.');
     const reservation = await reserve(module, request, config);

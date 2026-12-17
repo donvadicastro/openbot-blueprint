@@ -104,5 +104,6 @@
       "toTeamLead": true,
       "namesUnmetStage": true
     }
-  }
+  },
+  "runner": "stage"
 }

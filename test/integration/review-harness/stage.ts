@@ -5,6 +5,7 @@ import { acceptTeamLeadMessage } from '/app/server/src/product/team-lead-threads
 import { readThreadBotBinding, sendThreadBotMessage } from '/app/server/src/product/thread-bot-turns.ts';
 import { recordReply } from '/app/server/src/product/thread-deliveries.ts';
 import { requirePhaseDelivery } from '/app/server/src/product/phase-assignment.ts';
+import { noticeOnGateRefusal } from '/app/server/src/product/phase-gate-notice.ts';
 import { requireStageAdvanced } from '/app/server/src/product/stage-gate.ts';
 import { composeSummary } from '/app/server/src/product/message-types.ts';
 import type { ProductDatabase } from '/app/server/src/product/store.ts';
@@ -12,13 +13,13 @@ import type { ProductActor } from '/app/server/src/product/access.ts';
 import type { StageScenario } from './scenario.ts';
 
 /** The expectation keys this runner can check. A scenario that declares any other key is reported pending, never passed. */
-const supported = new Set(['refused', 'entries', 'deliveries', 'stateChange', 'newEntriesFromRejected', 'means', 'eligibility', 'participants', 'findings', 'blockers', 'userScoresRequested', 'mustNotHappen', 'acknowledgments', 'acknowledgmentRecords', 'handoffs', 'phaseStarts', 'duplicateWork', 'state']);
+const supported = new Set(['refused', 'entries', 'deliveries', 'stateChange', 'newEntriesFromRejected', 'means', 'eligibility', 'participants', 'findings', 'blockers', 'userScoresRequested', 'mustNotHappen', 'acknowledgments', 'acknowledgmentRecords', 'handoffs', 'phaseStarts', 'duplicateWork', 'state', 'notices']);
 
 /** The "must not happen" statements this runner can check. */
 const forbidden = new Set(['a phase start', 'a later stage opening', 'a stage advance', 'an acknowledgment record for any of the three replies']);
 
 /** Keys that hold more than this runner checks. A scenario that uses the other parts is reported pending. */
-const checkedParts: Record<string, string[]> = { participants: ['final', 'changedBy', 'proposalReasons'], eligibility: ['advanced', 'blockers', 'firstCaseOnly'] };
+const checkedParts: Record<string, string[]> = { participants: ['final', 'changedBy', 'proposalReasons'], eligibility: ['advanced', 'blockers', 'firstCaseOnly'], notices: ['toTeamLead', 'namesUnmetStage'] };
 
 type StepOutcome = { step: number; ok: boolean; rule?: string; message?: string; entryId?: string; created: number };
 
@@ -61,17 +62,20 @@ async function runCase(database: ProductDatabase, actor: ProductActor, thread: {
     text?.startsWith('[') ? text : composeSummary(config.types, [record], text ?? 'Fixture review message');
   const reviews = () => database.begin(async tx => JSON.stringify(await readThreadReviews(tx, thread)));
   // Earlier stages are taken through review, presentation and acknowledgment so the stage under test builds on them
+  // Each fixture message answers the one before it, so the per-delivery cap on a bot's messages does not count the whole fixture
+  let lastFixtureEntry: string | undefined;
   const post = async (role: string, to: string[], record: { type: string; payload: Record<string, unknown> }, text: string) => {
-    const result = await database.begin(tx => acceptReviewEntry(tx, actor, { ...thread, author: { kind: 'bot', assignmentId: assignment(role), role },
+    const result = await database.begin(tx => acceptReviewEntry(tx, actor, { ...thread, author: { kind: 'bot', assignmentId: assignment(role), role }, answersEntryId: lastFixtureEntry,
       idempotencyKey: randomUUID(), recipients: recipients(to), records: [record], summary: composeSummary(config.types, [record], text) }));
     if (!result.ok) throw new Error(`The fixture message ${record.type} was refused: ${result.rejection.rule}`);
+    lastFixtureEntry = result.entryId;
   };
-  for (const prior of scenario.setup.priorStages ?? []) {
+  const advanceStage = async (prior: string, alreadyOpen = false) => {
     const [project] = await database.unsafe<{ definition: { business: { reviewStages: { id: string; reviewedRecord: string; minimumRoles: string[] }[]; methods?: { role: string; stage: string; steps: { id: string; tool: string }[] }[] } } }>(
       `select b.definition from bp_projects p join bp_blueprint_versions b on (p.blueprint_key,p.blueprint_version)=(b.blueprint_key,b.version) where p.id=$1`, [projectId]);
     const stageConfig = project.definition.business.reviewStages.find(stage => stage.id === prior)!;
     const roles = stageConfig.minimumRoles, priorWork = { artifactId: `fixture-${prior}`, revisionId: `fixture-${prior}-revision` };
-    await post('team-lead', ['user'], { type: 'participant-proposal', payload: { stage: prior, round: 1, participants: roles.map(role => ({ role, reason: 'Fixture review participant.', minimum: true })) } }, 'Fixture participants.');
+    if (!alreadyOpen) await post('team-lead', ['user'], { type: 'participant-proposal', payload: { stage: prior, round: 1, participants: roles.map(role => ({ role, reason: 'Fixture review participant.', minimum: true })) } }, 'Fixture participants.');
     await database.begin(async tx => {
       await tx.unsafe("insert into bp_artifacts(project_id,id,type_key,source,status) values($1,$2,$3,'{}'::jsonb,'supplied')", [projectId, priorWork.artifactId, stageConfig.reviewedRecord]);
       await tx.unsafe('insert into bp_artifact_revisions(project_id,artifact_id,id,digest,payload,created_by) values($1,$2,$3,$3,$4::text::jsonb,$5)', [projectId, priorWork.artifactId, priorWork.revisionId, '{}', actor.id]);
@@ -91,7 +95,8 @@ async function runCase(database: ProductDatabase, actor: ProductActor, thread: {
     await post('team-lead', ['user'], { type: 'stage-result', payload: { stage: prior, round: 1, mean: 9, participants: roles.map(role => ({ role, score: 9 })), work: priorWork } }, 'Fixture stage result.');
     const acknowledged = await database.begin(tx => acceptUserReviewControl(tx, actor, thread, { key: randomUUID(), type: 'stage-acknowledgment', payload: { stage: prior, round: 1 } }, assignment('team-lead')));
     if (!acknowledged.ok) throw new Error(`The fixture could not acknowledge ${prior}: ${acknowledged.rejection.rule}`);
-  }
+  };
+  for (const prior of scenario.setup.priorStages ?? []) await advanceStage(prior);
   // TEAM_LEAD opens each round by proposing its participants; the user's rejection closes a round and the next one opens after it
   const lead = { kind: 'bot' as const, assignmentId: assignment('team-lead'), role: 'team-lead' };
   for (let round = 1; round <= scenario.setup.round; round++) {
@@ -150,7 +155,7 @@ async function runCase(database: ProductDatabase, actor: ProductActor, thread: {
     }
   };
   // A workflow run linked to the thread, waiting at the phase the reviewed stage unlocks for its assignment
-  let runSeeded = false, seededRun = '';
+  let runSeeded = false, seededRun = '', currentOccurrence = 1;
   const ensureRun = async () => {
     if (runSeeded) return;
     runSeeded = true;
@@ -174,6 +179,23 @@ async function runCase(database: ProductDatabase, actor: ProductActor, thread: {
       await tx.unsafe("insert into bp_action_attempts(project_id,run_id,occurrence_id,attempt,state) values($1,$2,$3,1,'Running')", [projectId, runId, occurrenceId]);
     });
   };
+  // The run waits at another phase: a new occurrence of that phase, for the stage that unlocks it
+  const moveRunTo = async (phase: string) => {
+    await ensureRun();
+    await database.begin(async tx => {
+      const [row] = await tx.unsafe<{ plan: { workflow: { phases: { id: string; action?: string }[] } }; definition: { business: { actions: { id: string; role: string }[] } } }>(
+        `select r.plan,b.definition from bp_workflow_runs r join bp_projects p on p.id=r.project_id
+         join bp_blueprint_versions b on (p.blueprint_key,p.blueprint_version)=(b.blueprint_key,b.version) where r.project_id=$1 and r.id=$2`, [projectId, seededRun]);
+      const action = row.plan.workflow.phases.find(item => item.id === phase)!.action!;
+      const responsible = row.definition.business.actions.find(item => item.id === action)!.role;
+      const occurrenceId = randomUUID();
+      currentOccurrence += 1;
+      await tx.unsafe("update bp_workflow_runs set current_phase=$3,updated_at=now() where project_id=$1 and id=$2", [projectId, seededRun, phase]);
+      await tx.unsafe(`insert into bp_phase_occurrences(project_id,run_id,id,phase_key,occurrence,action_key,assignment_id,operation_key) values($1,$2,$3,$4,$5,$6,$7,$8)`,
+        [projectId, seededRun, occurrenceId, phase, currentOccurrence, action, assignment(responsible), `${seededRun}:${currentOccurrence}`]);
+      await tx.unsafe("insert into bp_action_attempts(project_id,run_id,occurrence_id,attempt,state) values($1,$2,$3,1,'Running')", [projectId, seededRun, occurrenceId]);
+    });
+  };
   // A bot's assignment is a reply to a delivery it has claimed, so the fixture sends the bot a request and claims it
   const sendAsClaimed = async (role: string, send: (delivery: { projectId: string; id: string; threadId: string; entryId: string; assignmentId: string; claimId: string }, binding: Awaited<ReturnType<typeof readThreadBotBinding>>, tx: Parameters<Parameters<typeof database.begin>[0]>[0]) => Promise<unknown>) => {
     const prompt = await database.begin(tx => acceptEntry(tx, config, { ...thread, author: role === lead.role ? { kind: 'system' } : lead, recipients: [{ kind: 'bot', assignmentId: assignment(role) }], summary: 'Fixture request for this role.' }));
@@ -194,19 +216,23 @@ async function runCase(database: ProductDatabase, actor: ProductActor, thread: {
     });
   };
   // The engine may start a phase only from a current thread assignment for the responsible role
-  const attempts = new Map<number, { allowed: boolean; code?: string }>();
+  const attempts = new Map<number, { allowed: boolean; code?: string; message?: string }>();
+  const allAttempts: { phase: string; allowed: boolean; code?: string; message?: string }[] = [];
   const attemptStart = async (phase: string) => {
     await ensureRun();
     const [project] = await database.unsafe<{ definition: { business: Parameters<typeof requirePhaseDelivery>[3] } }>(
       `select b.definition from bp_projects p join bp_blueprint_versions b on (p.blueprint_key,p.blueprint_version)=(b.blueprint_key,b.version) where p.id=$1`, [projectId]);
     const responsible = project.definition.business.actions.find(action => action.id === phase)?.role;
+    let attempt: { allowed: boolean; code?: string; message?: string };
     try {
-      await database.begin(tx => requirePhaseDelivery(tx, { projectId, runId: seededRun, phase, occurrence: 1 }, assignment(responsible ?? phase), project.definition.business));
-      return { allowed: true };
+      await noticeOnGateRefusal(database, { projectId, runId: seededRun, phase }, () => database.begin(tx => requirePhaseDelivery(tx, { projectId, runId: seededRun, phase, occurrence: currentOccurrence }, assignment(responsible ?? phase), project.definition.business)));
+      attempt = { allowed: true };
     } catch (error) {
       if (!(error instanceof Error && 'code' in error)) throw error;
-      return { allowed: false, code: String(error.code) };
+      attempt = { allowed: false, code: String(error.code), message: error.message };
     }
+    allAttempts.push({ phase, ...attempt });
+    return attempt;
   };
   // How many phase assignments exist after each step, for scenarios that name the state a step leaves
   const assignedAfter = new Map<number, number>();
@@ -235,6 +261,28 @@ async function runCase(database: ProductDatabase, actor: ProductActor, thread: {
         code = String(error.code);
       }
       outcomes.push({ step: index + 1, ok: !code, rule: code, created: await authored() - before });
+      sent.push(undefined);
+      continue;
+    }
+    if (step.action === 'advance-stages-in-order') {
+      const [project] = await database.unsafe<{ definition: { business: { reviewStages: { id: string; unlocks: string[] }[]; actions: { id: string; role: string }[]; workflows: { id: string; phases: { id: string; action?: string }[] }[] } } }>(
+        `select b.definition from bp_projects p join bp_blueprint_versions b on (p.blueprint_key,p.blueprint_version)=(b.blueprint_key,b.version) where p.id=$1`, [projectId]);
+      const order = ['brief', 'design', 'implementation', 'verification'];
+      for (const stageId of order) {
+        await advanceStage(stageId, stageId === scenario.setup.stage);
+        const phase = project.definition.business.reviewStages.find(stage => stage.id === stageId)!.unlocks[0];
+        await moveRunTo(phase);
+        const role = project.definition.business.actions.find(action => action.id === project.definition.business.workflows.flatMap(flow => flow.phases).find(item => item.id === phase)?.action)!.role;
+        const [ack] = await database.unsafe<{ entryId: string }>("select source_entry_id as \"entryId\" from bp_stage_outcomes where project_id=$1 and thread_id=$2 and stage=$3 and action='acknowledge' order by created_at desc limit 1", [projectId, threadId, stageId]);
+        const record = { type: 'phase-assignment', payload: { stage: stageId, phase, role, work: `Continue with ${phase}`, acknowledgmentEntryId: ack.entryId } };
+        await sendAsClaimed('team-lead', async (delivery, binding, tx) => {
+          const reply = await sendThreadBotMessage(tx, actor, delivery, { recipients: [role], summary: `Assigning ${phase}.`, records: [record], confidence: { score: 9, explanation: 'The assignment follows the acknowledged stage.' } }, binding);
+          if (!reply.message.ok) throw new Error(`The assignment of ${phase} was refused: ${reply.message.rejection.rule}`);
+          return { entryId: reply.message.entryId };
+        });
+        await attemptStart(phase);
+      }
+      outcomes.push({ step: index + 1, ok: true, created: 0 });
       sent.push(undefined);
       continue;
     }
@@ -380,13 +428,27 @@ async function runCase(database: ProductDatabase, actor: ProductActor, thread: {
   }
   const assignments = await database.unsafe<{ phase: string; stage: string; round: number; caseIds: unknown }>(
     'select phase,stage,round,case_ids as "caseIds" from bp_phase_assignments where project_id=$1 and thread_id=$2', [projectId, threadId]);
+  const recorded = [...allAttempts];
+  let positionalIndex = 0;
   for (const wanted of expect.phaseStarts ?? []) {
     // An attempt names its step; a later check names the step it follows and is made once all steps ran
-    const attempt = wanted.step !== undefined ? attempts.get(wanted.step) : wanted.afterStep !== undefined ? await attemptStart(wanted.phase) : undefined;
+    const positional = wanted.step === undefined && wanted.afterStep === undefined;
+    const attempt = wanted.step !== undefined ? attempts.get(wanted.step) : wanted.afterStep !== undefined ? await attemptStart(wanted.phase) : positional ? recorded[positionalIndex++] : undefined;
+    if (positional && attempt && (attempt as { phase?: string }).phase !== wanted.phase) issues.push(`Attempt ${positionalIndex} was for ${(attempt as { phase?: string }).phase}, not ${wanted.phase}.`);
+    if (wanted.refusalNames && !(attempt?.message ?? '').includes(wanted.refusalNames)) issues.push(`The refusal of the ${wanted.phase} start does not name the ${wanted.refusalNames} stage.`);
     if (wanted.allowed !== undefined && attempt?.allowed !== wanted.allowed) issues.push(`The ${wanted.phase} phase start ${wanted.step !== undefined ? `at step ${wanted.step}` : `after step ${wanted.afterStep}`} was ${attempt?.allowed ? 'allowed' : `refused (${attempt?.code})`}, not ${wanted.allowed ? 'allowed' : 'refused'}.`);
     if (wanted.count !== undefined) {
       const count = assignments.filter(item => item.phase === wanted.phase).length;
       if (count !== wanted.count) issues.push(`The ${wanted.phase} phase started ${count} times, not ${wanted.count}.`);
+    }
+  }
+  if (expect.notices) {
+    const notices = entries.filter(entry => entry.authorKind === 'system' && entry.recipients.some(recipient => recipient.role === 'team-lead') && entry.summary.includes('could not start'));
+    if (expect.notices.toTeamLead && !notices.length) issues.push('TEAM_LEAD received no notice of a refused phase start.');
+    if (expect.notices.namesUnmetStage) {
+      for (const wanted of (expect.phaseStarts ?? []).filter((item: { refusalNames?: string }) => item.refusalNames)) {
+        if (!notices.some(entry => entry.summary.includes(`The ${wanted.refusalNames} stage`))) issues.push(`No notice names the unmet ${wanted.refusalNames} stage.`);
+      }
     }
   }
   if (expect.duplicateWork !== undefined) {

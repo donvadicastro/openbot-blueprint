@@ -1,5 +1,6 @@
 import { ProductError, type ProductQuery } from './access.js';
 import type { ProductModule } from './module.js';
+import { noticeOnGateRefusal } from './phase-gate-notice.js';
 import { claimPhaseActivity, resolvePhaseActivity, type PhaseRequest } from './phase-activity.js';
 import { applyPhaseResult } from './phase-transition.js';
 import { recordPhaseResult } from './phase-result.js';
@@ -94,7 +95,7 @@ export async function executeGitIntegration(module: ProductModule, request: Phas
     const gitOperation = { id:operation.id,expected:operation.expectedState,candidate:inputs.candidate };
     if (operation.state !== 'Verified') {
       if (operation.state === 'Reserved') {
-        const claim = await module.database.begin(tx => claimPhaseActivity(tx,request));
+        const claim = await noticeOnGateRefusal(module.database, request, () => module.database.begin(tx => claimPhaseActivity(tx,request)));
         if (claim.status === 'completed') return claim.outcome as PhaseOutcome;
         if (claim.status !== 'claimed' && !reconcile) return uncertain('The Git integration claim needs reconciliation.');
         if (!await module.database.begin(tx => startSharedOperation(tx,request,operation.id))) return uncertain('The Git integration operation needs reconciliation.');

@@ -128,7 +128,15 @@ export async function requirePhaseDelivery(tx: ProductQuery, request: ReviewedOc
       and not exists (select 1 from bp_thread_withdrawals w where (w.project_id,w.thread_id)=(a.project_id,a.thread_id))
     order by a.created_at desc limit 1 for share of a,r,d`,
   [request.projectId, request.runId, request.phase, request.occurrence, assignmentId, request.assignmentKey ?? null]);
-  if (!assignment) throw new ProductError(409, 'assignment_required', 'This phase is waiting for a current thread assignment.');
+  if (!assignment) {
+    // Without an assignment, an unmet stage is the refusal that matters, so it is named before the missing assignment
+    const [link] = await tx.unsafe<{ threadId: string }>(`select t.thread_id as "threadId" from bp_workflow_runs r
+      join bp_team_lead_thread_work t on (t.project_id,t.work_item_id)=(r.project_id,r.work_item_id) where r.project_id=$1 and r.id=$2`, [request.projectId, request.runId]);
+    if (link) for (const stage of business.reviewStages?.filter(stage => stage.unlocks.includes(request.phase)) ?? []) {
+      await requireStageAdvanced(tx, { projectId: request.projectId, threadId: link.threadId }, stage.id);
+    }
+    throw new ProductError(409, 'assignment_required', 'This phase is waiting for a current thread assignment.');
+  }
   const thread = { projectId: request.projectId, threadId: assignment.threadId };
   for (const stage of business.reviewStages?.filter(stage => stage.unlocks.includes(request.phase)) ?? []) {
     const review = await requireStageAdvanced(tx, thread, stage.id);

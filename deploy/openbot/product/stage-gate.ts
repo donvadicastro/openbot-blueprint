@@ -160,10 +160,10 @@ export async function readStageFacts(tx: ProductQuery, thread: { projectId: stri
  */
 export async function requireStageAdvanced(tx: ProductQuery, thread: { projectId: string; threadId: string }, stage: string): Promise<StageAdvance> {
   const read = await readStageFacts(tx, thread, stage);
-  if (!read) throw new ProductError(409, "stage_not_open", "This stage has no open review round.");
+  if (!read) throw new ProductError(409, "stage_not_open", `The ${stage} stage has no open review round.`);
   const evaluation = evaluateStage(read.facts);
   if (!evaluation.advanced) {
-    throw new ProductError(409, "stage_not_advanced", `The stage cannot advance: ${evaluation.blockers.map(b => BLOCKER_TEXT[b]).join(" ")}`);
+    throw new ProductError(409, "stage_not_advanced", `The ${stage} stage cannot advance: ${evaluation.blockers.map(b => BLOCKER_TEXT[b]).join(" ")}`);
   }
   return {
     stage, round: read.round.round, artifactId: read.round.artifactId, artifactRevisionId: read.round.artifactRevisionId,
