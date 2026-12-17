@@ -117,6 +117,10 @@ export function workspaceServer(options: {
       } else { response.writeHead(404).end(); return; }
       response.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify(result));
     } catch (error) {
+      // Host-local diagnostic: operation, error class and a short sanitized reason. No request body or token.
+      console.warn(JSON.stringify({ event: "workspace-operation-failed", operation: String(request.url).slice(0, 30),
+        errorName: error instanceof Error ? error.name.replace(/[^A-Za-z0-9]/g, "").slice(0, 60) : typeof error,
+        reason: error instanceof Error ? error.message.replace(/[^A-Za-z0-9 .,:_()\/-]/g, "").slice(0, 300) : undefined }));
       if (error instanceof LimaPathError) {
         response.writeHead(422, { "content-type": "application/json" }).end(JSON.stringify({ code: "workspace_path_too_long" }));
         return;

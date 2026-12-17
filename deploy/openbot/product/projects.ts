@@ -159,6 +159,10 @@ export function projectOperations(module: ProductModule, createConversation?: Pr
           );
           return { project: { ...current, state: "Initializing" as const, revision: current.revision + 1 }, sourceRevision: revision, excludesUncommittedChanges, excludedPaths, sourceChanged };
         } catch (error) {
+          // Record the failure class and code only; the message can carry host paths
+          console.warn(JSON.stringify({ event: "workspace-setup-failed", projectId,
+            errorName: error instanceof Error ? error.name.replace(/[^A-Za-z0-9]/g, "").slice(0, 60) : typeof error,
+            ...(error instanceof ProductError ? { code: error.code } : {}) }));
           const affected = business.roles.filter(role => role.startupChecks.some(
             check => check.kind === "workspace-ready",
           )).map(role => role.id);
