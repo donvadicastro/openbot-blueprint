@@ -1,6 +1,7 @@
 {
   "id": "S43",
   "number": 43,
+  "runner": "stage",
   "title": "Concision and limits",
   "covers": [
     "FR-031"
@@ -16,57 +17,96 @@
   },
   "steps": [
     {
-      "actor": "bot:pm",
-      "action": "post",
-      "type": "memory-statement",
+      "actor": "user",
+      "action": "post-text-to",
       "to": [
-        "user"
+        "pm"
       ],
+      "text": "Keep every brief short."
+    },
+    {
+      "actor": "bot:pm",
+      "action": "remember",
+      "role": "pm",
       "payload": {
-        "entryId": "m1",
-        "problem": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+        "source": "$step1",
+        "problem": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
         "resolution": "y",
-        "appliesWhen": "z",
-        "sourceEntryId": "$user1"
-      },
-      "note": "A long entry"
+        "appliesWhen": "z"
+      }
     },
     {
       "actor": "engine",
       "action": "fill-memory",
       "role": "pm",
-      "entries": 50
+      "payload": {
+        "entries": 50
+      }
+    },
+    {
+      "actor": "user",
+      "action": "post-text-to",
+      "to": [
+        "pm"
+      ],
+      "text": "One more rule: name the owner of every case."
     },
     {
       "actor": "bot:pm",
-      "action": "post",
-      "type": "memory-statement",
-      "to": [
-        "user"
-      ],
+      "action": "remember",
+      "role": "pm",
       "payload": {
-        "entryId": "m51",
+        "source": "$step4",
         "problem": "One more rule",
-        "resolution": "Apply it",
-        "appliesWhen": "Always",
-        "sourceEntryId": "$user2"
+        "resolution": "Name the owner of every case",
+        "appliesWhen": "Writing any brief"
       }
+    },
+    {
+      "actor": "bot:pm",
+      "action": "remember",
+      "role": "pm",
+      "payload": {
+        "source": "$step4",
+        "problem": "Rules about case order",
+        "resolution": "Apply the rules in order",
+        "appliesWhen": "Writing any brief",
+        "consolidate": 2,
+        "reason": "Two earlier rules said the same thing."
+      }
+    },
+    {
+      "actor": "engine",
+      "action": "check-memory",
+      "role": "pm"
     }
   ],
   "expect": {
     "refused": [
       {
-        "step": 1,
-        "rule": "memory-too-long",
-        "requestsRewrite": true
+        "step": 2,
+        "rule": "invalid_memory",
+        "instruction": "500 characters"
+      },
+      {
+        "step": 5,
+        "rule": "invalid_memory",
+        "instruction": "Consolidate"
       }
     ],
-    "consolidation": {
-      "statedInThreadBefore": "adding the 51st entry"
-    },
-    "limits": {
-      "entryChars": 500,
-      "entries": 50
-    }
+    "memoryStatements": [
+      {
+        "step": 6,
+        "reasonIncludes": "Two earlier rules"
+      }
+    ],
+    "memory": [
+      {
+        "step": 7,
+        "count": 49,
+        "includes": "Rules about case order",
+        "excludes": "Problem 1 "
+      }
+    ]
   }
 }

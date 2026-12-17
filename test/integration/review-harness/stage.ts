@@ -272,6 +272,7 @@ async function runCase(database: ProductDatabase, actor: ProductActor, thread: {
   const memoryCounts = new Map<number, number>();
   const memoryGuidance = new Map<number, string>();
   const memoryIds = new Map<number, string>();
+  const filled: string[] = [];
   const migrations = new Map<number, { migrated: number; flagged: number }>();
   const turnResults = new Map<number, { memoryEntries?: number; state?: string; errorClass?: string | null; noticeTo: string[] }>();
   let beforeRejection: string | undefined, afterRejection: string | undefined;
@@ -427,7 +428,7 @@ async function runCase(database: ProductDatabase, actor: ProductActor, thread: {
       try {
         const saved = await database.begin(tx => changeBotMemory(tx, { ...thread, assignmentId: assignment(step.role!), channelId: thread.channelId ?? '' },
           { action: 'remember', sourceEntryId: source, problem: String(step.payload?.problem), resolution: String(step.payload?.resolution), appliesWhen: String(step.payload?.appliesWhen),
-            ...(replaced ? { replace: replaced } : {}), ...(step.payload?.reason ? { reason: String(step.payload.reason) } : {}) }));
+            ...(replaced ? { replace: replaced } : {}), ...(step.payload?.consolidate ? { consolidate: filled.slice(0, Number(step.payload.consolidate)) } : {}), ...(step.payload?.reason ? { reason: String(step.payload.reason) } : {}) }));
         entryId = saved.statementEntryId;
         memoryIds.set(index + 1, saved.entryId);
       } catch (error) {
@@ -435,6 +436,17 @@ async function runCase(database: ProductDatabase, actor: ProductActor, thread: {
         rule = String(error.code); message = error.message;
       }
       outcomes.push({ step: index + 1, ok: !rule, rule, message, entryId, created: rule ? 0 : 1 }); sent.push(entryId); continue;
+    }
+    if (step.action === 'fill-memory') {
+      // Feedback to the role one rule at a time until its memory holds the stated number of entries
+      for (let position = 1; position <= Number(step.payload?.entries); position++) {
+        const origin = await database.begin(tx => acceptEntry(tx, config, { ...thread, author: { kind: 'user', userId: actor.id }, recipients: recipients([step.role!]), summary: `Rule ${position} for the ${step.role}.` }));
+        if (!origin.ok) throw new Error(`The fixture message was refused: ${origin.rejection.rule}`);
+        const saved = await database.begin(tx => changeBotMemory(tx, { ...thread, assignmentId: assignment(step.role!), channelId: thread.channelId ?? '' },
+          { action: 'remember', sourceEntryId: origin.entryId, problem: `Problem ${position}`, resolution: `Apply rule ${position}`, appliesWhen: `Case ${position}` }));
+        filled.push(saved.entryId);
+      }
+      outcomes.push({ step: index + 1, ok: true, created: 0 }); sent.push(undefined); continue;
     }
     if (step.action === 'check-memory') {
       // What the role's bot loads for this project, or for another project that has the same role
@@ -614,7 +626,7 @@ async function runCase(database: ProductDatabase, actor: ProductActor, thread: {
     // The thread statement for a replacement names the entry it replaced and gives the reason
     const statement = entries.find(entry => entry.id === sent[wanted.step - 1]);
     const record = statement?.records.find(item => item.type === 'memory-statement');
-    if (!record || record.payload.replacedEntryId !== memoryIds.get(wanted.replaces)) issues.push(`The statement at step ${wanted.step} does not name the entry it replaced.`);
+    if (!record || (wanted.replaces !== undefined && record.payload.replacedEntryId !== memoryIds.get(wanted.replaces))) issues.push(`The statement at step ${wanted.step} does not name the entry it replaced.`);
     else if (wanted.reasonIncludes && !statement!.summary.includes(wanted.reasonIncludes)) issues.push(`The statement at step ${wanted.step} does not give the reason.`);
   }
   for (const wanted of expect.turns ?? []) {
