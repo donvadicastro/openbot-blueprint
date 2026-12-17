@@ -184,12 +184,12 @@
 
 ### Tests for User Story 3
 
-- [ ] T068 (partial: delivery results covered; premature start, wrong mean and rejected-message state change need the T070 failure rules) [P] [US3] Add `test/review-harness-result.test.js` covering the result record contents, a premature start failing a scenario, a wrong mean failing it, a bot invocation without a delivery failing it, and a state change from a rejected message failing it.
+- [X] T068 [P] [US3] Add `test/review-harness-result.test.js` covering the result record contents, a premature start failing a scenario, a wrong mean failing it, a bot invocation without a delivery failing it, and a state change from a rejected message failing it.
 
 ### Implementation for User Story 3
 
 - [ ] T069 [US3] Complete the scenario set under `test/integration/review-harness/scenarios/` for every scenario listed in `specs/004-review-team-decisions/contracts/confidence-and-harness.md`, with expected entries, stage state, mean, and eligibility in each. Add a completeness check in `test/integration/review-harness/run.ts` that fails the run unless FR-009's required scenarios are all present: a clear request, an ambiguous request, PM–QA rework, conflicting specialist findings, a missing required review, a user correction, a stale acknowledgment, and resumption after a material revision.
-- [ ] T070 [US3] Implement the message-only invariant and the failure rules in `test/integration/review-harness/run.ts` and `test/integration/review-harness/result.ts`, and write a per-scenario result with the observed entries, deliveries, scores, participant changes, decisions, acknowledgments, and phase start attempts.
+- [ ] T070 (partial: the failure rules are implemented and tested in `result.ts`; `run.ts` does not yet populate the observations for phase starts, means, scores or rejected messages) [US3] Implement the message-only invariant and the failure rules in `test/integration/review-harness/run.ts` and `test/integration/review-harness/result.ts`, and write a per-scenario result with the observed entries, deliveries, scores, participant changes, decisions, acknowledgments, and phase start attempts.
 - [ ] T071 [US3] Add the live-model mode in `test/integration/review-harness/run.ts` behind `LIVE_REVIEW_MODEL=1`, reusing the approach in `test/integration/live-model-turn.ts` and `test/integration/live-workflow-turn.ts`.
 - [ ] T072 [US3] Add the confidence and escalation checks in `test/integration/review-harness/run.ts` for threshold 7 and 8, a challenge on unchanged input, follow-up with new input, an answer from authorized evidence, an answer that needs the user, and an unsupported answer.
 

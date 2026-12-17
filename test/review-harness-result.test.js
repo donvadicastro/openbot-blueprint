@@ -62,3 +62,41 @@ test('a failed delivery needs a safe failure notice', () => {
 test('an unexpected correction request fails the scenario', () => {
   assert.equal(deliveryResult(scenario, observed({ corrections: ['Send a score from 0 to 10.'] })).status, 'fail');
 });
+
+const reviewScenario = { ...scenario };
+const start = (extra = {}) => ({ phase: 'design', started: true, stageAdvanced: true, noBlockingFinding: true, reviewComplete: true, assignmentPresent: true, acknowledgmentCurrent: true, ...extra });
+
+test('a phase start before the stage advanced, with a blocking finding, incomplete review, no assignment or no acknowledgment fails the scenario', () => {
+  assert.equal(deliveryResult(reviewScenario, observed({ phaseStarts: [start()] })).status, 'pass');
+  for (const [key, text] of [['stageAdvanced', /preceding stage/], ['noBlockingFinding', /blocking finding/], ['reviewComplete', /incomplete/], ['assignmentPresent', /assignment is missing/], ['acknowledgmentCurrent', /acknowledgment/]]) {
+    const result = deliveryResult(reviewScenario, observed({ phaseStarts: [start({ [key]: false })] }));
+    assert.equal(result.status, 'fail');
+    assert.ok(result.issues.some(issue => text.test(issue)), key);
+  }
+});
+
+test('a refused phase start is not a failure', () => {
+  assert.equal(deliveryResult(reviewScenario, observed({ phaseStarts: [start({ started: false, stageAdvanced: false })] })).status, 'pass');
+});
+
+test('a wrong stage mean fails and the threshold cases pass', () => {
+  assert.equal(deliveryResult(reviewScenario, observed({ means: [{ stage: 'brief', expected: 8, actual: 8 }, { stage: 'design', expected: 7.67, actual: 7.67 }, { stage: 'release', expected: null, actual: null }] })).status, 'pass');
+  const wrong = deliveryResult(reviewScenario, observed({ means: [{ stage: 'brief', expected: 7.67, actual: 8 }] }));
+  assert.equal(wrong.status, 'fail');
+  assert.match(wrong.issues[0], /brief stage mean is 8, not 7.67/);
+});
+
+test('a missing expected entry or missing evidence fails the scenario', () => {
+  assert.equal(deliveryResult(reviewScenario, observed({ expectedEntries: [{ type: 'stage-result', found: false }] })).status, 'fail');
+  assert.equal(deliveryResult(reviewScenario, observed({ evidence: [{ claim: 'the finding names its source', present: false }] })).status, 'fail');
+});
+
+test('a forced score change fails the scenario whoever forced it', () => {
+  for (const forcedBy of ['team-lead', 'user', 'system']) assert.equal(deliveryResult(reviewScenario, observed({ scoreChanges: [{ role: 'qa', forcedBy }] })).status, 'fail', forcedBy);
+  assert.equal(deliveryResult(reviewScenario, observed({ scoreChanges: [{ role: 'qa', forcedBy: null }] })).status, 'pass');
+});
+
+test('a rejected message that changed state fails the scenario', () => {
+  assert.equal(deliveryResult(reviewScenario, observed({ rejectedMessages: [{ entryId: 'e9', stateBefore: 'a', stateAfter: 'a' }] })).status, 'pass');
+  assert.equal(deliveryResult(reviewScenario, observed({ rejectedMessages: [{ entryId: 'e9', stateBefore: 'a', stateAfter: 'b' }] })).status, 'fail');
+});
