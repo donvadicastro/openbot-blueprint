@@ -17,6 +17,9 @@
     ],
     "extraRoles": [
       "architect"
+    ],
+    "priorStages": [
+      "brief"
     ]
   },
   "steps": [
@@ -34,18 +37,17 @@
     }
   ],
   "expect": {
-    "phaseStarts": [],
-    "timersFired": 0,
     "state": [
       {
+        "afterStep": 2,
         "label": "awaiting assignment"
       }
     ],
-    "botRuns": [
-      {
-        "fromTimer": 0,
-        "fromWorkflowTransition": 0
-      }
-    ]
-  }
+    "quiet": {
+      "cannotStart": [
+        "implement"
+      ]
+    }
+  },
+  "runner": "stage"
 }

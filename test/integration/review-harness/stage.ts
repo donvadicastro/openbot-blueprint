@@ -14,7 +14,7 @@ import type { ProductActor } from '/app/server/src/product/access.ts';
 import type { StageScenario } from './scenario.ts';
 
 /** The expectation keys this runner can check. A scenario that declares any other key is reported pending, never passed. */
-const supported = new Set(['refused', 'entries', 'deliveries', 'stateChange', 'newEntriesFromRejected', 'means', 'eligibility', 'participants', 'findings', 'blockers', 'userScoresRequested', 'mustNotHappen', 'acknowledgments', 'acknowledgmentRecords', 'handoffs', 'phaseStarts', 'duplicateWork', 'state', 'notices', 'approvals', 'rounds', 'afterStep', 'stages', 'silence', 'assessments', 'stageRounds']);
+const supported = new Set(['refused', 'entries', 'deliveries', 'stateChange', 'newEntriesFromRejected', 'means', 'eligibility', 'participants', 'findings', 'blockers', 'userScoresRequested', 'mustNotHappen', 'acknowledgments', 'acknowledgmentRecords', 'handoffs', 'phaseStarts', 'duplicateWork', 'state', 'notices', 'approvals', 'rounds', 'afterStep', 'stages', 'silence', 'assessments', 'stageRounds', 'quiet']);
 
 /** The "must not happen" statements this runner can check. */
 const forbidden = new Set(['a phase start', 'a later stage opening', 'a stage advance', 'an acknowledgment record for any of the three replies']);
@@ -249,6 +249,8 @@ async function runCase(database: ProductDatabase, actor: ProductActor, thread: {
   // The assignments counted after each step, for scenarios that name the state a step leaves
   const assignedAfter = new Map<number, number>();
   const countAssigned = async () => Number((await database.unsafe<{ count: string }>('select count(*) from bp_phase_assignments where project_id=$1 and thread_id=$2', [projectId, threadId]))[0].count);
+  const countDeliveries = async () => Number((await database.unsafe<{ count: string }>('select count(*) from bp_thread_deliveries where project_id=$1 and thread_id=$2', [projectId, threadId]))[0].count);
+  let quietBaseline: number | undefined;
   const outcomes: StepOutcome[] = [];
   let beforeRejection: string | undefined, afterRejection: string | undefined;
   const authored = async () => (await database.begin(tx => readThreadEntries(tx, projectId, threadId))).filter(entry => entry.authorKind !== 'system').length;
@@ -297,6 +299,17 @@ async function runCase(database: ProductDatabase, actor: ProductActor, thread: {
       outcomes.push({ step: index + 1, ok: true, created: 0 });
       sent.push(undefined);
       continue;
+    }
+    if (step.action === 'finish-phase') {
+      // The stage is acknowledged and nothing else is posted
+      await advanceStage(scenario.setup.stage, true);
+      quietBaseline = await countDeliveries();
+      outcomes.push({ step: index + 1, ok: true, created: 0 }); sent.push(undefined); continue;
+    }
+    if (step.action === 'advance-clock') {
+      // Pending work ages by the stated minutes, as if time had passed with no one acting
+      await database.unsafe(`update bp_thread_deliveries set created_at=created_at - ($2::integer * interval '1 minute') where project_id=$1`, [projectId, Number(step.minutes ?? 0)]);
+      outcomes.push({ step: index + 1, ok: true, created: 0 }); sent.push(undefined); continue;
     }
     if (step.action === 'attempt-release-actions') {
       await ensureRun();
@@ -528,6 +541,17 @@ async function runCase(database: ProductDatabase, actor: ProductActor, thread: {
     if (wanted.closed !== undefined && row.closed !== wanted.closed) issues.push(`Round ${wanted.round} closed is ${row.closed}, not ${wanted.closed}.`);
     if (wanted.open !== undefined && row.closed === wanted.open) issues.push(`Round ${wanted.round} open is ${!row.closed}, not ${wanted.open}.`);
     if (wanted.direction !== undefined && row.direction !== wanted.direction) issues.push(`Round ${wanted.round} direction is "${row.direction}", not "${wanted.direction}".`);
+  }
+  if (expect.quiet) {
+    const total = await countDeliveries();
+    if (quietBaseline === undefined) issues.push('The scenario never finished the phase.');
+    else if (total !== quietBaseline) issues.push(`${total - quietBaseline} deliveries were created after the phase finished, with no one acting.`);
+    const [runs] = await database.unsafe<{ count: string }>('select count(*) from bp_phase_assignments where project_id=$1 and thread_id=$2', [projectId, threadId]);
+    if (Number(runs.count) !== 0) issues.push(`${runs.count} phase assignments exist, though no one posted one.`);
+    for (const phase of (expect.quiet.cannotStart ?? []) as string[]) {
+      const attempt = await attemptStart(phase);
+      if (attempt.allowed) issues.push(`The ${phase} phase started without an assignment.`);
+    }
   }
   for (const wanted of (expect.stageRounds ?? []) as { stage: string; round: number; open?: boolean; closed?: boolean }[]) {
     const [row] = await database.unsafe<{ closed: boolean }>('select closed_at is not null as closed from bp_stage_rounds where project_id=$1 and thread_id=$2 and stage=$3 and round=$4', [projectId, threadId, wanted.stage, wanted.round]);
