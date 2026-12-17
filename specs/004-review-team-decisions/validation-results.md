@@ -267,3 +267,26 @@ Against the throwaway cluster (migrations 001 to 049, stand-in `channel_membersh
 - `test/integration/review-harness/result.ts` now evaluates the contract's failure rules from optional observations: a phase start while the preceding stage has not advanced, a blocking finding is open, review is incomplete, an assignment is missing or the acknowledgment is not current; a wrong stage mean; a missing expected entry or evidence; a forced score change by TEAM_LEAD, the user or the system; and a state change from a rejected message. A refused start is not a failure.
 - `test/review-harness-result.test.js` covers each rule (12 tests pass), which completes T068.
 - T070 stays open: the runner (`run.ts`) does not yet collect these observations from the database, and the executed scenarios (S01, S05, S10, S28, S39, S41) do not report them. The 39 data-only scenarios still have no executor (T069).
+
+## T080 and T081 method tools and declared methods
+
+Confirmed by the user: Spec Kit 1.5.1, ripgrep 15.2.0, and `npm audit` through the npm bundled with the pinned Node.js. No tool was declined.
+
+| Tool | Version | License | Source and pin | Audit |
+| --- | --- | --- | --- | --- |
+| Spec Kit (`specify-cli`) | 1.5.1, released 2026-12-15, not a prerelease | MIT (stated in its README; the PyPI license field is empty) | PyPI wheel `specify_cli-1.5.1-py3-none-any.whl`, installed from a universal hash lock of 42 packages generated with `uv pip compile --universal --generate-hashes` for Python 3.12; lock sha256 `d8ea16df...d453` | The locked install was run locally with hash enforcement, wheels only and no resolution, and `specify --version` printed 1.5.1. No vulnerability scan of the 42 dependencies was run. |
+| ripgrep | 15.2.0, released 2026-07-15, not a prerelease | MIT or Unlicense (upstream dual license; not re-checked here) | Release tarballs: `aarch64-unknown-linux-gnu` sha256 `a740b91c...c90d`, `x86_64-unknown-linux-musl` sha256 `33e15bcf...149c`. Both digests were recomputed from downloaded files and match the GitHub API digests. | Single static binary, no dependencies. |
+| `npm audit` | npm bundled with Node v22.23.5 (already pinned) | Artistic-2.0 (npm) | No new install. | Reads the registry at run time, so `registry.npmjs.org:443` must be allowed while a method runs. |
+
+What changed:
+- `src/types.ts`, `schemas/blueprint.schema.json`: the VM `toolchain` may declare `tools.ripgrep` and `tools.specKit`.
+- `deploy/workspace-provider/guest-toolchain.ts`, `spec-kit-lock.ts`, `lima.ts`: root-owned idempotent installs that check the checksum before extracting or installing. Spec Kit installs into its own virtual environment from the lock with `--require-hashes --only-binary=:all: --no-deps`.
+- `deploy/workspace-provider/egress-policy.ts`: `methodToolDestinations` lists the provisioning and run destinations for an operator to allow.
+- `deploy/workspace-provider/method-run.ts`, `server.ts`, `scripts/start-all.sh`: the provider now installs its methods from the blueprint named by `WORKSPACE_BLUEPRINT_FILE`, with the version the toolchain pins. Before this the `/method` endpoint had no installed methods outside tests.
+- Both blueprints declare the tools `spec-workflow` (`specify check`), `dependency-audit` (`npm audit --json --audit-level={level}`) and `pattern-scan` (`rg --fixed-strings ... {concern}`), and these methods: PM at brief (evidence `specification`), Architect at design (`pattern-references`), Software Engineer at implementation (`audit-result`).
+- Tests: `test/workspace-toolchain.test.js` (arguments, invalid declarations, check-before-extract ordering, lock matches the declared checksum, blueprints pin the same checksums, destinations parse), `test/method-run.test.js` and `test/blueprints.test.js`. `npm run check`: 399 tests, 394 pass, 0 fail.
+
+Not verified:
+- The installs have not run in a real Lima guest. Spec Kit needs `python3 -m venv` in the guest image; Ubuntu cloud images may need the `python3-venv` package, which this change does not install. A guest without it fails the toolchain step with the generic toolchain error.
+- `specify check` only proves the tool is installed and runs; the PM's specification evidence is therefore a tool-run record, not a check of the specification content.
+- The Spec Kit lock covers Python 3.12 (Ubuntu 24.04). A different guest Python needs a new lock.

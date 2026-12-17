@@ -17,7 +17,7 @@ await copyFile(resolve('src/readiness.ts'), join(dir, 'src', 'readiness.ts'));
 execFileSync(resolve('node_modules/.bin/tsc'), ['--ignoreConfig', '--strict', '--skipLibCheck', '--types', 'node',
   '--target', 'ES2022', '--module', 'NodeNext', '--moduleResolution', 'NodeNext',
   '--rootDir', dir, '--outDir', join(dir, 'out'), join(source, 'method-run.ts')], { stdio: 'pipe' });
-const { materializeMethod, runInstalledMethod } =
+const { materializeMethod, runInstalledMethod, installedMethodsFromBlueprint } =
   await import(pathToFileURL(join(dir, 'out', 'deploy', 'workspace-provider', 'method-run.js')).href);
 test.after(() => rm(dir, { recursive: true, force: true }));
 
@@ -46,4 +46,16 @@ test('a completed run returns the tool, version and digests; an incomplete run r
   const other = await runInstalledMethod(method, { path: 'app' }, async () => ({ status: 'completed', exitCode: 1, stdout: 'ok', stderr: '' }));
   assert.notEqual(other.resultDigest, done.resultDigest);
   assert.deepEqual(await runInstalledMethod(method, { path: 'app' }, async () => ({ status: 'timeout' })), { status: 'timeout' });
+});
+
+test('installed methods come from the blueprint with the version the toolchain pins', async () => {
+  const { readFile } = await import('node:fs/promises');
+  const blueprint = JSON.parse(await readFile('blueprints/software-development/blueprint.json', 'utf8'));
+  const installed = installedMethodsFromBlueprint(blueprint);
+  assert.deepEqual(installed.map(method => [method.tool, method.version]).sort(),
+    [['dependency-audit', blueprint.business.initialization.workspace.toolchain.node.version], ['pattern-scan', '15.2.0'], ['spec-workflow', '1.5.1']]);
+  for (const method of installed) assert.ok(method.template.argv[0].startsWith('/'));
+  const noToolchain = structuredClone(blueprint);
+  delete noToolchain.business.initialization.workspace.toolchain.tools;
+  assert.throws(() => installedMethodsFromBlueprint(noToolchain), /no pinned toolchain entry/);
 });

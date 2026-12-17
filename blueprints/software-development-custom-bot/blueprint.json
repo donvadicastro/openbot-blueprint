@@ -897,6 +897,75 @@
       ],
       "access": "write",
       "setup": "Provide a request-scoped artifact store; prevent cross-request access."
+    },
+    {
+      "id": "spec-workflow",
+      "description": "Run the Spec Kit specification workflow check in the project workspace and record its version.",
+      "transport": "method",
+      "capabilities": [
+        "specification"
+      ],
+      "access": "execute",
+      "setup": "Spec Kit 1.5.1 is installed in the workspace guest from a hash-locked requirements file.",
+      "commandTemplate": {
+        "argv": [
+          "/usr/local/bin/specify",
+          "check"
+        ],
+        "parameters": []
+      }
+    },
+    {
+      "id": "dependency-audit",
+      "description": "Audit the project dependencies for known vulnerabilities with the bundled npm.",
+      "transport": "method",
+      "capabilities": [
+        "dependency-audit"
+      ],
+      "access": "execute",
+      "setup": "npm ships with the pinned Node.js install in the workspace guest.",
+      "commandTemplate": {
+        "argv": [
+          "/usr/bin/npm",
+          "audit",
+          "--json",
+          "--audit-level={level}"
+        ],
+        "parameters": [
+          {
+            "id": "level",
+            "pattern": "^(low|moderate|high|critical)$"
+          }
+        ]
+      }
+    },
+    {
+      "id": "pattern-scan",
+      "description": "List where the repository already uses a named pattern, with file and line references.",
+      "transport": "method",
+      "capabilities": [
+        "pattern-scan"
+      ],
+      "access": "execute",
+      "setup": "ripgrep 15.2.0 is installed in the workspace guest.",
+      "commandTemplate": {
+        "argv": [
+          "/usr/local/bin/rg",
+          "--fixed-strings",
+          "--line-number",
+          "--max-count=5",
+          "--no-messages",
+          "--",
+          "{concern}",
+          "."
+        ],
+        "parameters": [
+          {
+            "id": "concern",
+            "pattern": "^[A-Za-z0-9_.-]{1,80}$"
+          }
+        ]
+      }
     }
   ],
   "resources": [
@@ -2348,6 +2417,19 @@
             "sha256": {
               "arm64": "2babb9eb5264860d540849f4b064a6fbdebcdc323657d9d382ce23d313fd5e09",
               "x64": "cdeb8670a0c81f51b4dc4ac61919f9b1ad917b304bf8221eb939570663d240f8"
+            }
+          },
+          "tools": {
+            "ripgrep": {
+              "version": "15.2.0",
+              "sha256": {
+                "arm64": "a740b91c82eaf9914cfedd353572f2791cbe0162c84101ee0951058f4dcbc90d",
+                "x64": "33e15bcf1624b25cdd2a55813a47a2f95dbe126268203e76aa6a585d1e7b149c"
+              }
+            },
+            "specKit": {
+              "version": "1.5.1",
+              "lockSha256": "d8ea16dfcabc9b35a68138dd853b341cc31696b6829528b572933c9e2efed453"
             }
           }
         }
@@ -4671,6 +4753,44 @@
         "role": "team-lead",
         "directReports": [
           "pm"
+        ]
+      }
+    ],
+    "methods": [
+      {
+        "role": "pm",
+        "stage": "brief",
+        "steps": [
+          {
+            "id": "specify",
+            "tool": "spec-workflow",
+            "evidence": "specification",
+            "required": true
+          }
+        ]
+      },
+      {
+        "role": "architect",
+        "stage": "design",
+        "steps": [
+          {
+            "id": "pattern-scan",
+            "tool": "pattern-scan",
+            "evidence": "pattern-references",
+            "required": true
+          }
+        ]
+      },
+      {
+        "role": "engineer",
+        "stage": "implementation",
+        "steps": [
+          {
+            "id": "dependency-audit",
+            "tool": "dependency-audit",
+            "evidence": "audit-result",
+            "required": true
+          }
         ]
       }
     ]

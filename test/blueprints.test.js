@@ -152,6 +152,7 @@ const review = () => ({
 });
 const withReview = (extra = {}) => {
   const { tools, ...rest } = extra, b = copy();
+  delete b.business.methods;
   Object.assign(b.business, review(), rest);
   if (tools) b.tools = tools;
   return b;
@@ -176,7 +177,7 @@ test('review stages reject bad order, unknown roles, unknown records and a phase
 });
 test('method tools run only a fixed command template and methods name declared method tools', async () => {
   const method = () => ({
-    tools: [...copy().tools, { id: 'spec-workflow', description: 'Run the specification workflow.', transport: 'method', capabilities: ['specification'], access: 'execute', setup: 'Installed in the workspace.', commandTemplate: { argv: ['spec-tool', 'run', '{topic}'], parameters: [{ id: 'topic', pattern: '^[a-z0-9-]{1,60}$' }] } }],
+    tools: [...copy().tools.filter(tool => tool.transport !== 'method'), { id: 'spec-workflow', description: 'Run the specification workflow.', transport: 'method', capabilities: ['specification'], access: 'execute', setup: 'Installed in the workspace.', commandTemplate: { argv: ['spec-tool', 'run', '{topic}'], parameters: [{ id: 'topic', pattern: '^[a-z0-9-]{1,60}$' }] } }],
     methods: [{ role: 'pm', stage: 'brief', steps: [{ id: 'specify', tool: 'spec-workflow', evidence: 'specification', required: true }] }]
   });
   assert.deepEqual(await validate(withReview(method()), directory), []);

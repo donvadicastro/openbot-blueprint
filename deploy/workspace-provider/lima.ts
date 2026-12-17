@@ -12,7 +12,7 @@ import { guestIsolationSetup, guestIsolationVerify, guestProjectAccess } from ".
 import { guestQaAction } from "./qa-sandbox.js";
 import { draftBindingPattern, draftGuestEnvironment, gitRevisionPattern, prepareGuestDraft } from "./draft-workspace.js";
 import { GitIntegration, type GitOperation } from "./git-integration.js";
-import { guestNodeInstall, nodeInstallArguments } from "./guest-toolchain.js";
+import { guestNodeInstall, guestRipgrepInstall, guestSpecKitInstall, nodeInstallArguments, ripgrepInstallArguments, specKitInstallArguments } from "./guest-toolchain.js";
 import { startWorkspaceEgressGateway, type WorkspaceEgressConfig, type WorkspaceEgressGateway } from "./egress-runtime.js";
 const execute = promisify(execFile);
 
@@ -67,7 +67,15 @@ export class LimaWorkspaceProvider {
   private async ensureToolchain(id: string, profile: Extract<BusinessWorkspace, { kind: "vm" }>) {
     const args = nodeInstallArguments(profile);
     if (!args) return;
-    try { await this.command(["shell", id, "--", "sudo", "-n", "sh", "-eu", "-c", guestNodeInstall, "openbot-node", ...args]); }
+    const install = (script: string, name: string, values: string[]) =>
+      this.command(["shell", id, "--", "sudo", "-n", "sh", "-eu", "-c", script, name, ...values]);
+    try {
+      await install(guestNodeInstall, "openbot-node", args);
+      const ripgrep = ripgrepInstallArguments(profile);
+      if (ripgrep) await install(guestRipgrepInstall, "openbot-ripgrep", ripgrep);
+      const specKit = specKitInstallArguments(profile);
+      if (specKit) await install(guestSpecKitInstall, "openbot-spec-kit", specKit);
+    }
     catch (error) {
       if (error instanceof LimaPathError) throw error;
       throw new Error("The VM toolchain could not be installed or verified.");

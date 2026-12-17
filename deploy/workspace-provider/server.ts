@@ -1,4 +1,5 @@
 import { createServer } from "node:http";
+import { readFileSync } from "node:fs";
 import { timingSafeEqual } from "node:crypto";
 import { pathToFileURL } from "node:url";
 import { join, resolve } from "node:path";
@@ -6,7 +7,7 @@ import type { BusinessWorkspace } from "../../src/types.js";
 import { workspaceEgressFromEnv } from "./egress-runtime.js";
 import { LimaPathError, LimaWorkspaceProvider } from "./lima.js";
 import { draftBindingPattern, gitRevisionPattern } from "./draft-workspace.js";
-import { runInstalledMethod, type InstalledMethod } from "./method-run.js";
+import { installedMethodsFromBlueprint, runInstalledMethod, type InstalledMethod } from "./method-run.js";
 
 export function workspaceServer(options: {
   token: string;
@@ -141,8 +142,11 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
     throw new Error("Cannot find limactl. Install Lima on the host or set LIMACTL_PATH to its executable before starting the workspace provider.");
   }
+  // The blueprint file names the method tools this installation runs; without it no method is installed.
+  const methods = process.env.WORKSPACE_BLUEPRINT_FILE
+    ? installedMethodsFromBlueprint(JSON.parse(readFileSync(process.env.WORKSPACE_BLUEPRINT_FILE, "utf8"))) : undefined;
   const server = workspaceServer({
-    provider, token: WORKSPACE_PROVIDER_TOKEN, installationId: BLUEPRINT_INSTALLATION_ID, sourceRoot,
+    provider, token: WORKSPACE_PROVIDER_TOKEN, installationId: BLUEPRINT_INSTALLATION_ID, sourceRoot, ...(methods ? { methods } : {}),
   }).listen(Number(process.env.WORKSPACE_PROVIDER_PORT ?? 4511), "127.0.0.1");
   process.on("SIGTERM", () => { void provider.close().finally(() => server.close()); });
   process.on("SIGINT", () => { void provider.close().finally(() => server.close()); });

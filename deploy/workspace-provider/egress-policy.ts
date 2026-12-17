@@ -93,3 +93,17 @@ export function discoverProtectedAddresses(externalAddresses: readonly string[],
   if (!count) throw new Error('Host interface discovery failed.');
   return [...addresses].sort();
 }
+
+/**
+ * HTTPS destinations the method tools need. Provisioning runs once as root in the guest. The audit tool reaches the npm
+ * registry while a method runs. An operator adds these to the dependency egress policy only for the tools a blueprint declares.
+ */
+export const methodToolDestinations = {
+  provisioning: [
+    { hostname: 'github.com', port: 443 },
+    { hostname: 'release-assets.githubusercontent.com', port: 443 },
+    { hostname: 'pypi.org', port: 443 },
+    { hostname: 'files.pythonhosted.org', port: 443 },
+  ],
+  run: [{ hostname: 'registry.npmjs.org', port: 443 }],
+} as const;

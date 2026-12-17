@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import type { CommandTemplate } from '../../src/types.js';
+import type { Blueprint, CommandTemplate } from '../../src/types.js';
 
 export type InstalledMethod = { tool: string; version: string; template: CommandTemplate };
 const digest = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex');
@@ -32,4 +32,26 @@ export async function runInstalledMethod(method: InstalledMethod, parameters: un
   if (result.status !== 'completed') return { status: result.status };
   return { status: result.status, exitCode: result.exitCode, tool: method.tool, version: method.version, parameterDigest,
     resultDigest: digest([result.exitCode, result.stdout, result.stderr]) };
+}
+
+/** The toolchain entry that provides each fixed executable, so a method always records the version that was installed. */
+const executables: Record<string, (toolchain: NonNullable<Extract<NonNullable<Blueprint['business']>['initialization']['workspace'], { kind: 'vm' }>['toolchain']>) => string | undefined> = {
+  '/usr/local/bin/specify': toolchain => toolchain.tools?.specKit?.version,
+  '/usr/local/bin/rg': toolchain => toolchain.tools?.ripgrep?.version,
+  '/usr/bin/npm': toolchain => toolchain.node.version,
+};
+
+/**
+ * The method tools a workspace provider will run, taken from the blueprint. A tool whose executable the toolchain does not
+ * provide is refused, because its evidence could not name the version that ran.
+ */
+export function installedMethodsFromBlueprint(blueprint: Blueprint): InstalledMethod[] {
+  const workspace = blueprint.business?.initialization.workspace;
+  const toolchain = workspace?.kind === 'vm' ? workspace.toolchain : undefined;
+  return blueprint.tools.filter(tool => tool.transport === 'method').map(tool => {
+    const template = tool.commandTemplate;
+    const version = template && toolchain ? executables[template.argv[0]]?.(toolchain) : undefined;
+    if (!template || !version) throw new Error(`The method tool ${tool.id} has no pinned toolchain entry.`);
+    return { tool: tool.id, version, template };
+  });
 }

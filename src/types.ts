@@ -330,7 +330,14 @@ export type BusinessWorkspace =
       memoryMb: number;
       diskGb: number;
       /** Pinned tools installed in the guest by the provider, never by project commands. */
-      toolchain?: { node: { version: string; sha256: { arm64: string; x64: string } } };
+      toolchain?: {
+        node: { version: string; sha256: { arm64: string; x64: string } };
+        /** Method tools, each pinned and verified before it is installed. */
+        tools?: {
+          ripgrep?: { version: string; sha256: { arm64: string; x64: string } };
+          specKit?: { version: string; lockSha256: string };
+        };
+      };
     };
 
 export interface BusinessContract {

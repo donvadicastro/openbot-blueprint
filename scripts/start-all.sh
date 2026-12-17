@@ -21,6 +21,8 @@ fi
 # Start the provider in the background with the repository environment
 set -a; . ./.env; set +a
 export BLUEPRINT_INSTALLATION_ID="${WORKSPACE_PROVIDER_INSTALLATION_ID:-openbot-blueprint}"
+# The provider installs the method tools this blueprint declares
+export WORKSPACE_BLUEPRINT_FILE="${WORKSPACE_BLUEPRINT_FILE:-blueprints/software-development/blueprint.json}"
 nohup node dist/deploy/workspace-provider/server.js >.provider.log 2>&1 &
 new=$!
 sleep 2
