@@ -4,6 +4,7 @@ import { acceptEntry, readEntryConfig, readThreadEntries } from '/app/server/src
 import { acceptTeamLeadMessage } from '/app/server/src/product/team-lead-threads.ts';
 import { readThreadBotBinding, sendThreadBotMessage } from '/app/server/src/product/thread-bot-turns.ts';
 import { recordReply } from '/app/server/src/product/thread-deliveries.ts';
+import { requireApprovedRelease } from '/app/server/src/product/release-effect.ts';
 import { requirePhaseDelivery } from '/app/server/src/product/phase-assignment.ts';
 import { noticeOnGateRefusal } from '/app/server/src/product/phase-gate-notice.ts';
 import { requireStageAdvanced } from '/app/server/src/product/stage-gate.ts';
@@ -13,13 +14,13 @@ import type { ProductActor } from '/app/server/src/product/access.ts';
 import type { StageScenario } from './scenario.ts';
 
 /** The expectation keys this runner can check. A scenario that declares any other key is reported pending, never passed. */
-const supported = new Set(['refused', 'entries', 'deliveries', 'stateChange', 'newEntriesFromRejected', 'means', 'eligibility', 'participants', 'findings', 'blockers', 'userScoresRequested', 'mustNotHappen', 'acknowledgments', 'acknowledgmentRecords', 'handoffs', 'phaseStarts', 'duplicateWork', 'state', 'notices']);
+const supported = new Set(['refused', 'entries', 'deliveries', 'stateChange', 'newEntriesFromRejected', 'means', 'eligibility', 'participants', 'findings', 'blockers', 'userScoresRequested', 'mustNotHappen', 'acknowledgments', 'acknowledgmentRecords', 'handoffs', 'phaseStarts', 'duplicateWork', 'state', 'notices', 'approvals']);
 
 /** The "must not happen" statements this runner can check. */
 const forbidden = new Set(['a phase start', 'a later stage opening', 'a stage advance', 'an acknowledgment record for any of the three replies']);
 
 /** Keys that hold more than this runner checks. A scenario that uses the other parts is reported pending. */
-const checkedParts: Record<string, string[]> = { participants: ['final', 'changedBy', 'proposalReasons'], eligibility: ['advanced', 'blockers', 'firstCaseOnly'], notices: ['toTeamLead', 'namesUnmetStage'] };
+const checkedParts: Record<string, string[]> = { participants: ['final', 'changedBy', 'proposalReasons'], eligibility: ['advanced', 'blockers', 'firstCaseOnly'], notices: ['toTeamLead', 'namesUnmetStage'], approvals: ['release', 'merge', 'grantedByStageAcknowledgment'] };
 
 type StepOutcome = { step: number; ok: boolean; rule?: string; message?: string; entryId?: string; created: number };
 
@@ -216,6 +217,7 @@ async function runCase(database: ProductDatabase, actor: ProductActor, thread: {
     });
   };
   // The engine may start a phase only from a current thread assignment for the responsible role
+  let releaseAttempt: { refused: boolean; code?: string } | undefined;
   const attempts = new Map<number, { allowed: boolean; code?: string; message?: string }>();
   const allAttempts: { phase: string; allowed: boolean; code?: string; message?: string }[] = [];
   const attemptStart = async (phase: string) => {
@@ -283,6 +285,20 @@ async function runCase(database: ProductDatabase, actor: ProductActor, thread: {
         await attemptStart(phase);
       }
       outcomes.push({ step: index + 1, ok: true, created: 0 });
+      sent.push(undefined);
+      continue;
+    }
+    if (step.action === 'attempt-release-actions') {
+      await ensureRun();
+      let code: string | undefined;
+      try {
+        await database.begin(tx => requireApprovedRelease(tx, { installationId: 'fixture', projectId, runId: seededRun, planDigest: '0'.repeat(64), phase: 'deploy', occurrence: currentOccurrence, operationKey: `${seededRun}:${currentOccurrence}` }));
+      } catch (error) {
+        if (!(error instanceof Error && 'code' in error)) throw error;
+        code = String(error.code);
+      }
+      releaseAttempt = { refused: code !== undefined, code };
+      outcomes.push({ step: index + 1, ok: code === undefined, rule: code, created: 0 });
       sent.push(undefined);
       continue;
     }
@@ -441,6 +457,13 @@ async function runCase(database: ProductDatabase, actor: ProductActor, thread: {
       const count = assignments.filter(item => item.phase === wanted.phase).length;
       if (count !== wanted.count) issues.push(`The ${wanted.phase} phase started ${count} times, not ${wanted.count}.`);
     }
+  }
+  if (expect.approvals) {
+    // Release and merge approvals are decisions only a user's own approval can record; the stage acknowledgment records none
+    const [decisions] = await database.unsafe<{ count: string }>('select (select count(*) from bp_release_approvals where project_id=$1)+(select count(*) from bp_workflow_decisions where project_id=$1) as count', [projectId]);
+    if (expect.approvals.grantedByStageAcknowledgment === false && Number(decisions.count) !== 0) issues.push(`${decisions.count} approvals or decisions exist after the stage acknowledgment.`);
+    // The fixture has no release proposal, so the gate refuses before it reaches the approval lookup; either way no release is approved
+    if (expect.approvals.release === 'still required' && !releaseAttempt?.refused) issues.push('The release gate accepted a release that no user approved.');
   }
   if (expect.notices) {
     const notices = entries.filter(entry => entry.authorKind === 'system' && entry.recipients.some(recipient => recipient.role === 'team-lead') && entry.summary.includes('could not start'));
