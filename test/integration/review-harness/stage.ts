@@ -11,6 +11,7 @@ import { requireApprovedRelease } from '/app/server/src/product/release-effect.t
 import { requirePhaseDelivery } from '/app/server/src/product/phase-assignment.ts';
 import { noticeOnGateRefusal } from '/app/server/src/product/phase-gate-notice.ts';
 import { requireStageAdvanced } from '/app/server/src/product/stage-gate.ts';
+import { reviewFailures, type PhaseStartAttempt } from './result.ts';
 import { composeSummary } from '/app/server/src/product/message-types.ts';
 import type { ProductDatabase } from '/app/server/src/product/store.ts';
 import type { ProductActor } from '/app/server/src/product/access.ts';
@@ -236,9 +237,23 @@ async function runCase(database: ProductDatabase, actor: ProductActor, thread: {
   // The engine may start a phase only from a current thread assignment for the responsible role
   let releaseAttempt: { refused: boolean; code?: string } | undefined;
   const attempts = new Map<number, { allowed: boolean; code?: string; message?: string }>();
-  const allAttempts: { phase: string; allowed: boolean; code?: string; message?: string }[] = [];
+  const allAttempts: { phase: string; allowed: boolean; code?: string; message?: string; conditions: Omit<PhaseStartAttempt, 'phase' | 'started'> }[] = [];
+  // What held when a start was attempted, read from the review state and not from the gate that is being tested
+  const startConditions = async (phase: string): Promise<Omit<PhaseStartAttempt, 'phase' | 'started'>> => {
+    const [row] = await database.unsafe<{ definition: { business: { reviewStages: { id: string; unlocks: string[] }[] } } }>(
+      `select b.definition from bp_projects p join bp_blueprint_versions b on (p.blueprint_key,p.blueprint_version)=(b.blueprint_key,b.version) where p.id=$1`, [projectId]);
+    const preceding = row.definition.business.reviewStages.find(item => item.unlocks.includes(phase));
+    const review = preceding && (await database.begin(tx => readThreadReviews(tx, thread))).find(item => item.stage === preceding.id);
+    const evaluation = review && 'evaluation' in review ? review.evaluation as { blockers: string[]; advanced: boolean } : undefined;
+    const [assigned] = await database.unsafe<{ count: string }>('select count(*) from bp_phase_assignments where project_id=$1 and thread_id=$2 and phase=$3', [projectId, threadId, phase]);
+    const advanced = !preceding || evaluation?.advanced === true;
+    return { stageAdvanced: advanced, noBlockingFinding: !preceding || !evaluation?.blockers.includes('blocking-finding'),
+      reviewComplete: !preceding || (evaluation !== undefined && evaluation.blockers.every(blocker => blocker === 'blocking-finding')),
+      assignmentPresent: Number(assigned.count) > 0, acknowledgmentCurrent: advanced };
+  };
   const attemptStart = async (phase: string) => {
     await ensureRun();
+    const conditions = await startConditions(phase);
     const [project] = await database.unsafe<{ definition: { business: Parameters<typeof requirePhaseDelivery>[3] } }>(
       `select b.definition from bp_projects p join bp_blueprint_versions b on (p.blueprint_key,p.blueprint_version)=(b.blueprint_key,b.version) where p.id=$1`, [projectId]);
     const responsible = project.definition.business.actions.find(action => action.id === phase)?.role;
@@ -250,7 +265,7 @@ async function runCase(database: ProductDatabase, actor: ProductActor, thread: {
       if (!(error instanceof Error && 'code' in error)) throw error;
       attempt = { allowed: false, code: String(error.code), message: error.message };
     }
-    allAttempts.push({ phase, ...attempt });
+    allAttempts.push({ phase, ...attempt, conditions });
     return attempt;
   };
   type Seen = { mean: number | null; blockers: string[]; scores: Record<string, number>; unavailable: string[]; counted: string[] };
@@ -276,6 +291,7 @@ async function runCase(database: ProductDatabase, actor: ProductActor, thread: {
   const migrations = new Map<number, { migrated: number; flagged: number }>();
   const turnResults = new Map<number, { memoryEntries?: number; state?: string; errorClass?: string | null; noticeTo: string[] }>();
   let beforeRejection: string | undefined, afterRejection: string | undefined;
+  const rejections: { entryId: string; stateBefore: string; stateAfter: string }[] = [];
   const authored = async () => (await database.begin(tx => readThreadEntries(tx, projectId, threadId))).filter(entry => entry.authorKind !== 'system').length;
   for (const [index, step] of scenario.steps.entries()) {
     if (index > 0) { assignedAfter.set(index, await countAssigned()); evaluationAfter.set(index, await currentEvaluation()); }
@@ -601,6 +617,7 @@ async function runCase(database: ProductDatabase, actor: ProductActor, thread: {
     outcomes.push({ step: index + 1, ok: false, rule: result && !result.ok ? result.rejection.code : code, message: result && !result.ok ? result.rejection.rule : message, created });
     if (beforeRejection === undefined) beforeRejection = before;
     afterRejection = await reviews();
+    rejections.push({ entryId: `step ${index + 1}`, stateBefore: before, stateAfter: afterRejection });
   }
   const entries = await database.begin(tx => readThreadEntries(tx, projectId, threadId));
   const state = (await database.begin(tx => readThreadReviews(tx, thread))).find(review => review.stage === scenario.setup.stage);
@@ -918,7 +935,18 @@ async function runCase(database: ProductDatabase, actor: ProductActor, thread: {
     if (JSON.stringify(present) !== JSON.stringify(expect.blockers)) issues.push(`The finding blockers are ${present.join(', ') || 'none'}, not ${expect.blockers.join(', ') || 'none'}.`);
   }
   const [acknowledged] = await database.unsafe<{ count: string }>("select count(*) from bp_stage_outcomes where project_id=$1 and thread_id=$2 and action='acknowledge'", [projectId, threadId]);
-  return { status: issues.length ? 'fail' as const : 'pass' as const, issues, outcomes, entries, state, recorded: Number(acknowledged.count) > 0 };
+  // The failure rules of the harness contract: a start without its conditions, or a refused message that changed the review state
+  const phaseStarts = allAttempts.map(attempt => ({ phase: attempt.phase, started: attempt.allowed, ...attempt.conditions }));
+  issues.push(...reviewFailures({ phaseStarts, rejectedMessages: rejections }));
+  // What the run observed, for the per-scenario result
+  const deliveries = await database.unsafe<{ role: string; state: string; errorClass: string | null }>(`select a.role_key as role,d.state,d.error_class as "errorClass" from bp_thread_deliveries d
+    join bp_assignments a on (a.project_id,a.id)=(d.project_id,d.recipient_assignment_id) where d.project_id=$1 and d.thread_id=$2 order by d.created_at,d.id`, [projectId, threadId]);
+  const acknowledgments = await database.unsafe<{ stage: string; round: number; action: string }>('select stage,round,action from bp_stage_outcomes where project_id=$1 and thread_id=$2 order by created_at', [projectId, threadId]);
+  const decisions = entries.filter(entry => entry.records.some(record => ['user-decision', 'pattern-decision', 'reuse-decision', 'dependency-upgrade'].includes(record.type)))
+    .map(entry => ({ entryId: entry.id, types: entry.records.map(record => record.type), author: entry.authorRole ?? entry.authorKind }));
+  const observed = { scores: state && 'evaluation' in state ? state.evaluation.scores : {}, participants: state && 'participants' in state ? state.participants : [],
+    deliveries, acknowledgments, decisions, phaseStarts };
+  return { status: issues.length ? 'fail' as const : 'pass' as const, issues, outcomes, entries, state, observed, recorded: Number(acknowledged.count) > 0 };
 }
 
 /**
