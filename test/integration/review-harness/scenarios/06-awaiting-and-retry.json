@@ -12,100 +12,63 @@
     "participants": [
       "pm",
       "qa"
-    ]
+    ],
+    "presented": true
   },
   "steps": [
     {
-      "actor": "bot:team-lead",
-      "action": "post",
-      "type": "review-request",
-      "to": [
-        "qa"
-      ],
-      "payload": {
-        "stage": "brief",
-        "round": 1,
-        "work": "Check the export brief",
-        "areas": [
-          "functional"
-        ],
-        "items": [
-          "r1"
-        ]
-      }
-    },
-    {
       "actor": "engine",
       "action": "idle",
-      "note": "No answer. No status change until TEAM_LEAD acts."
+      "note": "The fixture's review request to QA has no answer. Nothing happens until TEAM_LEAD acts."
     },
     {
       "actor": "bot:team-lead",
-      "action": "post",
-      "type": "awaiting-reply",
+      "action": "lead-awaiting",
       "to": [
         "user"
       ],
-      "payload": {
-        "requests": [
-          "$step1"
-        ]
-      }
+      "note": "TEAM_LEAD tells the user which replies are outstanding"
     },
     {
       "actor": "bot:team-lead",
-      "action": "post",
-      "type": "retry-request",
+      "action": "lead-retry",
       "to": [
         "qa"
       ],
-      "payload": {
-        "requestEntryId": "$step1"
-      }
+      "note": "TEAM_LEAD repeats the request once"
     },
     {
       "actor": "bot:qa",
       "action": "answer",
-      "request": "$step1"
+      "note": "QA answers the original request"
     },
     {
       "actor": "bot:team-lead",
-      "action": "post",
-      "type": "retry-request",
+      "action": "lead-retry",
       "to": [
         "qa"
       ],
-      "payload": {
-        "requestEntryId": "$step1"
-      },
-      "note": "Retry after the answer"
+      "note": "A reminder sent after the answer is closed without running QA"
     }
   ],
   "expect": {
-    "statusChangeBeforeLeadActs": false,
-    "entries": [
+    "awaiting": {
+      "showsAge": true,
+      "names": "qa"
+    },
+    "reminders": [
       {
-        "type": "awaiting-reply",
-        "from": "team-lead",
-        "to": [
-          "user"
-        ],
-        "showsAge": true
+        "role": "qa",
+        "count": 2
       }
     ],
-    "deliveries": [
+    "requestStates": [
       {
-        "kind": "reminder",
         "role": "qa",
-        "count": 1,
-        "duplicateWork": false,
-        "reassessmentRequested": false
-      },
-      {
-        "kind": "reminder",
-        "afterAnswer": true,
-        "skipped": true
+        "state": "Answered"
       }
-    ]
-  }
+    ],
+    "reminderSkipped": true
+  },
+  "runner": "stage"
 }

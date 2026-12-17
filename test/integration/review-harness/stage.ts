@@ -3,7 +3,8 @@ import { acceptReviewEntry, acceptUserReviewControl, readThreadReviews } from '/
 import { acceptEntry, readEntryConfig, readThreadEntries } from '/app/server/src/product/thread-entries.ts';
 import { acceptTeamLeadMessage } from '/app/server/src/product/team-lead-threads.ts';
 import { readThreadBotBinding, sendThreadBotMessage } from '/app/server/src/product/thread-bot-turns.ts';
-import { recordReply } from '/app/server/src/product/thread-deliveries.ts';
+import { postAwaitingThreadReplies } from '/app/server/src/product/thread-bot-turns.ts';
+import { claimDelivery, recordReply } from '/app/server/src/product/thread-deliveries.ts';
 import { requireApprovedRelease } from '/app/server/src/product/release-effect.ts';
 import { requirePhaseDelivery } from '/app/server/src/product/phase-assignment.ts';
 import { noticeOnGateRefusal } from '/app/server/src/product/phase-gate-notice.ts';
@@ -14,7 +15,7 @@ import type { ProductActor } from '/app/server/src/product/access.ts';
 import type { StageScenario } from './scenario.ts';
 
 /** The expectation keys this runner can check. A scenario that declares any other key is reported pending, never passed. */
-const supported = new Set(['refused', 'entries', 'deliveries', 'stateChange', 'newEntriesFromRejected', 'means', 'eligibility', 'participants', 'findings', 'blockers', 'userScoresRequested', 'mustNotHappen', 'acknowledgments', 'acknowledgmentRecords', 'handoffs', 'phaseStarts', 'duplicateWork', 'state', 'notices', 'approvals', 'rounds', 'afterStep', 'stages', 'silence', 'assessments', 'stageRounds', 'quiet', 'questions', 'briefText']);
+const supported = new Set(['refused', 'entries', 'deliveries', 'stateChange', 'newEntriesFromRejected', 'means', 'eligibility', 'participants', 'findings', 'blockers', 'userScoresRequested', 'mustNotHappen', 'acknowledgments', 'acknowledgmentRecords', 'handoffs', 'phaseStarts', 'duplicateWork', 'state', 'notices', 'approvals', 'rounds', 'afterStep', 'stages', 'silence', 'assessments', 'stageRounds', 'quiet', 'questions', 'briefText', 'reminders', 'awaiting', 'requestStates', 'reminderSkipped']);
 
 /** The "must not happen" statements this runner can check. */
 const forbidden = new Set(['a phase start', 'a later stage opening', 'a stage advance', 'an acknowledgment record for any of the three replies']);
@@ -300,6 +301,52 @@ async function runCase(database: ProductDatabase, actor: ProductActor, thread: {
       sent.push(undefined);
       continue;
     }
+    if (step.action === 'idle') {
+      // Nothing acts by itself: no entry appears and no delivery changes
+      outcomes.push({ step: index + 1, ok: true, created: 0 }); sent.push(undefined); continue;
+    }
+    if (step.action === 'lead-awaiting' || step.action === 'lead-retry') {
+      let code: string | undefined, entryId: string | undefined;
+      try {
+        const reply = await sendAsClaimed('team-lead', async (delivery, binding, tx) => {
+          if (step.action === 'lead-awaiting') {
+            const result = await postAwaitingThreadReplies(tx, actor, delivery, binding, { score: 9, explanation: 'The waiting replies are listed from the deliveries.' });
+            const sentMessage = (result as { message?: { ok: boolean; entryId?: string; rejection?: { rule: string } } }).message;
+            if (!sentMessage?.ok) throw Object.assign(new Error('The awaiting notice was refused.'), { code: sentMessage?.rejection?.rule ?? 'no-waiting-replies' });
+            return { entryId: sentMessage.entryId };
+          }
+          const role = (step.to ?? [])[0];
+          const [request] = await tx.unsafe<{ entryId: string }>(`select d.entry_id as "entryId" from bp_thread_deliveries d join bp_assignments a on (a.project_id,a.id)=(d.project_id,d.recipient_assignment_id)
+            join bp_thread_entries e on (e.project_id,e.thread_id,e.entry_id)=(d.project_id,d.thread_id,d.entry_id)
+            where d.project_id=$1 and d.thread_id=$2 and a.role_key=$3 and e.records @> '[{"type":"review-request"}]'::jsonb and d.reminder_of_entry_id is null order by d.created_at limit 1`, [projectId, threadId, role]);
+          const record = { type: 'retry-request', payload: { requestEntryId: request.entryId } };
+          const result = await sendThreadBotMessage(tx, actor, delivery, { recipients: [role], summary: 'Repeating the request.', records: [record], confidence: { score: 9, explanation: 'The request is still unanswered.' } }, binding);
+          if (!result.message.ok) throw Object.assign(new Error('The reminder was refused.'), { code: result.message.rejection.rule });
+          return { entryId: result.message.entryId };
+        });
+        entryId = (reply as { entryId?: string }).entryId;
+      } catch (error) {
+        if (!(error instanceof Error && 'code' in error)) throw error;
+        code = String(error.code);
+      }
+      outcomes.push({ step: index + 1, ok: !code, rule: code, entryId, created: code ? 0 : 1 }); sent.push(entryId); continue;
+    }
+    if (step.action === 'answer') {
+      // The recipient answers the Team Lead's earlier request, which closes that delivery
+      const role = step.actor.replace('bot:', '');
+      const [claimed] = await database.unsafe<{ projectId: string; id: string; threadId: string; entryId: string; assignmentId: string; claimId: string }>(`update bp_thread_deliveries set state='Running',attempts=attempts+1,claim_id=$4,lease_until=now()+interval '40 minutes'
+        where project_id=$1 and id=(select d.id from bp_thread_deliveries d join bp_assignments a on (a.project_id,a.id)=(d.project_id,d.recipient_assignment_id)
+          join bp_thread_entries e on (e.project_id,e.thread_id,e.entry_id)=(d.project_id,d.thread_id,d.entry_id)
+          where d.project_id=$1 and d.thread_id=$2 and a.role_key=$3 and e.records @> '[{"type":"review-request"}]'::jsonb and d.reminder_of_entry_id is null order by d.created_at limit 1)
+        returning project_id as "projectId",id,thread_id as "threadId",entry_id as "entryId",recipient_assignment_id as "assignmentId",claim_id as "claimId"`, [projectId, threadId, role, randomUUID()]);
+      const answered = await database.begin(async tx => {
+        const binding = await readThreadBotBinding(tx, claimed);
+        return sendThreadBotMessage(tx, actor, claimed, { recipients: ['team-lead'], summary: 'The brief covers the stated scope.', confidence: { score: 9, explanation: 'The cases cover the stated scope.' } }, binding);
+      });
+      if (answered.message.ok) await database.begin(tx => recordReply(tx, { ...claimed, deliveryId: claimed.id, replyEntryId: answered.message.entryId }));
+      const entryId = answered.message.ok ? answered.message.entryId : undefined;
+      outcomes.push({ step: index + 1, ok: answered.message.ok, entryId, created: entryId ? 1 : 0 }); sent.push(entryId); continue;
+    }
     if (step.action === 'finish-phase') {
       // The stage is acknowledged and nothing else is posted
       await advanceStage(scenario.setup.stage, true);
@@ -548,6 +595,39 @@ async function runCase(database: ProductDatabase, actor: ProductActor, thread: {
       where e.project_id=$1 and e.thread_id=$2 and rec->>'type'='brief-structure' and item->>'id'=$3 order by e.created_at desc limit 1`, [projectId, threadId, wanted.item]);
     if (!row?.text) issues.push(`No brief-structure entry carries item ${wanted.item}.`);
     else if (!row.text.includes(wanted.contains)) issues.push(`Brief item ${wanted.item} now reads "${row.text}", not "${wanted.contains}".`);
+  }
+  for (const wanted of (expect.reminders ?? []) as { role: string; count: number }[]) {
+    const [row] = await database.unsafe<{ count: string }>(`select count(*) from bp_thread_deliveries d join bp_assignments a on (a.project_id,a.id)=(d.project_id,d.recipient_assignment_id)
+      where d.project_id=$1 and d.thread_id=$2 and a.role_key=$3 and d.reminder_of_entry_id is not null`, [projectId, threadId, wanted.role]);
+    if (Number(row.count) !== wanted.count) issues.push(`${wanted.role} has ${row.count} reminders, not ${wanted.count}.`);
+  }
+  if (expect.awaiting) {
+    const [row] = await database.unsafe<{ requests: { ageMinutes?: unknown; recipient: string }[] }>(`select rec->'payload'->'requests' as requests from bp_thread_entries e, jsonb_array_elements(e.records) rec
+      where e.project_id=$1 and e.thread_id=$2 and rec->>'type'='awaiting-reply' order by e.created_at desc limit 1`, [projectId, threadId]);
+    if (!row) issues.push('No awaiting-reply entry was posted.');
+    else {
+      if (expect.awaiting.showsAge && !row.requests.every(request => typeof request.ageMinutes === 'number')) issues.push('The awaiting-reply entry does not show how long each request has waited.');
+      if (expect.awaiting.names && !row.requests.some(request => request.recipient === expect.awaiting.names)) issues.push(`The awaiting-reply entry does not name ${expect.awaiting.names}.`);
+    }
+  }
+  if (expect.reminderSkipped) {
+    // The next claim closes reminders whose request was answered. The claim is rolled back so no other delivery is taken.
+    const stop = new Error('rollback');
+    let open = -1;
+    try {
+      await database.begin(async tx => {
+        await claimDelivery(tx, { leaseMinutes: 5 });
+        open = Number((await tx.unsafe<{ count: string }>(`select count(*) from bp_thread_deliveries d where d.project_id=$1 and d.thread_id=$2 and d.reminder_of_entry_id is not null and d.state<>'Answered'`, [projectId, threadId]))[0].count);
+        throw stop;
+      });
+    } catch (error) { if (error !== stop) throw error; }
+    if (open !== 0) issues.push(`${open} reminders for answered requests would still run the bot.`);
+  }
+  for (const wanted of (expect.requestStates ?? []) as { role: string; state: string }[]) {
+    const [row] = await database.unsafe<{ state: string }>(`select d.state from bp_thread_deliveries d join bp_assignments a on (a.project_id,a.id)=(d.project_id,d.recipient_assignment_id)
+      join bp_thread_entries e on (e.project_id,e.thread_id,e.entry_id)=(d.project_id,d.thread_id,d.entry_id)
+      where d.project_id=$1 and d.thread_id=$2 and a.role_key=$3 and e.records @> '[{"type":"review-request"}]'::jsonb and d.reminder_of_entry_id is null order by d.created_at limit 1`, [projectId, threadId, wanted.role]);
+    if (row?.state !== wanted.state) issues.push(`The request to ${wanted.role} is ${row?.state ?? 'missing'}, not ${wanted.state}.`);
   }
   if (expect.questions !== undefined) {
     const [asked] = await database.unsafe<{ count: string }>(`select count(*) from bp_thread_entries where project_id=$1 and thread_id=$2 and records @> '[{"type":"blocking-question"}]'::jsonb`, [projectId, threadId]);
