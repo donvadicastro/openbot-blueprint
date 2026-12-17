@@ -16,7 +16,7 @@ import type { ProductActor } from '/app/server/src/product/access.ts';
 import type { StageScenario } from './scenario.ts';
 
 /** The expectation keys this runner can check. A scenario that declares any other key is reported pending, never passed. */
-const supported = new Set(['refused', 'entries', 'deliveries', 'stateChange', 'newEntriesFromRejected', 'means', 'eligibility', 'participants', 'findings', 'blockers', 'userScoresRequested', 'mustNotHappen', 'acknowledgments', 'acknowledgmentRecords', 'handoffs', 'phaseStarts', 'duplicateWork', 'state', 'notices', 'approvals', 'rounds', 'afterStep', 'stages', 'silence', 'assessments', 'stageRounds', 'quiet', 'questions', 'briefText', 'reminders', 'awaiting', 'requestStates', 'reminderSkipped', 'inputHandoffs', 'receipts', 'reviewRequestEntries']);
+const supported = new Set(['refused', 'entries', 'deliveries', 'stateChange', 'newEntriesFromRejected', 'means', 'eligibility', 'participants', 'findings', 'blockers', 'userScoresRequested', 'mustNotHappen', 'acknowledgments', 'acknowledgmentRecords', 'handoffs', 'phaseStarts', 'duplicateWork', 'state', 'notices', 'approvals', 'rounds', 'afterStep', 'stages', 'silence', 'assessments', 'stageRounds', 'quiet', 'questions', 'briefText', 'reminders', 'awaiting', 'requestStates', 'reminderSkipped', 'inputHandoffs', 'receipts', 'reviewRequestEntries', 'manifestChanges']);
 
 /** The "must not happen" statements this runner can check. */
 const forbidden = new Set(['a phase start', 'a later stage opening', 'a stage advance', 'an acknowledgment record for any of the three replies']);
@@ -499,6 +499,10 @@ async function runCase(database: ProductDatabase, actor: ProductActor, thread: {
       && wanted.to.every((role: string) => entry.recipients.some(recipient => recipient.role === role || (role === 'user' && recipient.kind === 'user')))
       && (!wanted.summaryCanonical || entry.summary.startsWith(wanted.summaryCanonical)));
     if (!found) issues.push(`No ${wanted.type} entry from ${wanted.from} to ${wanted.to.join(', ')}.`);
+  }
+  for (const wanted of expect.manifestChanges ?? []) {
+    const outcome = outcomes[wanted.step - 1];
+    if (!outcome || outcome.ok !== wanted.allowed) issues.push(`The manifest change at step ${wanted.step} was ${outcome?.ok ? 'allowed' : `refused (${outcome?.rule})`}, not ${wanted.allowed ? 'allowed' : 'refused'}.`);
   }
   for (const wanted of expect.receipts ?? []) {
     const [row] = await database.unsafe<{ tool: string; version: string; exit: number }>(`select tool_key as tool,tool_version as version,exit_code as exit from bp_method_provider_receipts
