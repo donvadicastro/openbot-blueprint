@@ -4,7 +4,7 @@ import { acceptEntry, readEntryConfig, readThreadEntries } from '/app/server/src
 import { acceptTeamLeadMessage } from '/app/server/src/product/team-lead-threads.ts';
 import { createThreadBotDispatch, finishThreadBotTurn, publishDeliveryFailure, readThreadBotBinding, sendThreadBotMessage } from '/app/server/src/product/thread-bot-turns.ts';
 import { postAwaitingThreadReplies } from '/app/server/src/product/thread-bot-turns.ts';
-import { changeBotMemory, loadBotMemory } from '/app/server/src/product/bot-memory.ts';
+import { changeBotMemory, loadBotMemory, migrateBotMemory } from '/app/server/src/product/bot-memory.ts';
 import { requireCommandDependencyApproval } from '/app/server/src/product/dependency-decisions.ts';
 import { claimDelivery, recordReply } from '/app/server/src/product/thread-deliveries.ts';
 import { requireApprovedRelease } from '/app/server/src/product/release-effect.ts';
@@ -17,7 +17,7 @@ import type { ProductActor } from '/app/server/src/product/access.ts';
 import type { StageScenario } from './scenario.ts';
 
 /** The expectation keys this runner can check. A scenario that declares any other key is reported pending, never passed. */
-const supported = new Set(['refused', 'entries', 'deliveries', 'stateChange', 'newEntriesFromRejected', 'means', 'eligibility', 'participants', 'findings', 'blockers', 'userScoresRequested', 'mustNotHappen', 'acknowledgments', 'acknowledgmentRecords', 'handoffs', 'phaseStarts', 'duplicateWork', 'state', 'notices', 'approvals', 'rounds', 'afterStep', 'stages', 'silence', 'assessments', 'stageRounds', 'quiet', 'questions', 'briefText', 'reminders', 'awaiting', 'requestStates', 'reminderSkipped', 'inputHandoffs', 'receipts', 'reviewRequestEntries', 'manifestChanges', 'memory', 'memoryStatements', 'turns']);
+const supported = new Set(['refused', 'entries', 'deliveries', 'stateChange', 'newEntriesFromRejected', 'means', 'eligibility', 'participants', 'findings', 'blockers', 'userScoresRequested', 'mustNotHappen', 'acknowledgments', 'acknowledgmentRecords', 'handoffs', 'phaseStarts', 'duplicateWork', 'state', 'notices', 'approvals', 'rounds', 'afterStep', 'stages', 'silence', 'assessments', 'stageRounds', 'quiet', 'questions', 'briefText', 'reminders', 'awaiting', 'requestStates', 'reminderSkipped', 'inputHandoffs', 'receipts', 'reviewRequestEntries', 'manifestChanges', 'memory', 'memoryStatements', 'turns', 'migration', 'migrationEntries']);
 
 /** The "must not happen" statements this runner can check. */
 const forbidden = new Set(['a phase start', 'a later stage opening', 'a stage advance', 'an acknowledgment record for any of the three replies']);
@@ -272,6 +272,7 @@ async function runCase(database: ProductDatabase, actor: ProductActor, thread: {
   const memoryCounts = new Map<number, number>();
   const memoryGuidance = new Map<number, string>();
   const memoryIds = new Map<number, string>();
+  const migrations = new Map<number, { migrated: number; flagged: number }>();
   const turnResults = new Map<number, { memoryEntries?: number; state?: string; errorClass?: string | null; noticeTo: string[] }>();
   let beforeRejection: string | undefined, afterRejection: string | undefined;
   const authored = async () => (await database.begin(tx => readThreadEntries(tx, projectId, threadId))).filter(entry => entry.authorKind !== 'system').length;
@@ -487,6 +488,30 @@ async function runCase(database: ProductDatabase, actor: ProductActor, thread: {
       turnResults.set(index + 1, { memoryEntries: loaded, state: latest?.state, errorClass: latest?.errorClass, noticeTo: notice?.recipients.map(recipient => recipient.role ?? recipient.kind) ?? [] });
       outcomes.push({ step: index + 1, ok: true, created: 0 }); sent.push(undefined); continue;
     }
+    if (step.action === 'seed-lead-guidance') {
+      // Guidance recorded before bot memory had limits: each entry came from a user message the Lead received
+      const lead = assignment('team-lead');
+      const guidance = (step.payload?.entries ?? []) as { id: string; text: string; applies: string; removed?: boolean }[];
+      for (const [position, item] of guidance.entries()) {
+        const messageId = `legacy-${position + 1}`;
+        const origin = await database.begin(tx => acceptEntry(tx, config, { ...thread, author: { kind: 'user', userId: actor.id }, recipients: recipients(['team-lead']),
+          summary: `Earlier guidance ${position + 1}`, legacy: { source: 'lead-message', id: messageId } }));
+        if (!origin.ok) throw new Error(`The fixture message was refused: ${origin.rejection.rule}`);
+        await database.begin(async tx => {
+          await tx.unsafe('insert into bp_memory_entries(project_id,assignment_id,id,current_revision) values($1,$2,$3,$4)', [projectId, lead, item.id, item.removed ? 2 : 1]);
+          await tx.unsafe(`insert into bp_memory_revisions(project_id,assignment_id,entry_id,revision,guidance,feedback_source,author_id,applicability,change_kind)
+            values($1,$2,$3,1,$4,$5::text::jsonb,$6,$7,'added')`, [projectId, lead, item.id, item.text, JSON.stringify({ conversationId: thread.channelId, messageId }), actor.id, item.applies]);
+          if (item.removed) await tx.unsafe(`insert into bp_memory_revisions(project_id,assignment_id,entry_id,revision,guidance,feedback_source,author_id,applicability,change_kind,supersedes_revision)
+            values($1,$2,$3,2,$4,$5::text::jsonb,$6,$7,'removed',1)`, [projectId, lead, item.id, item.text, JSON.stringify({ conversationId: thread.channelId, messageId }), actor.id, item.applies]);
+        });
+      }
+      outcomes.push({ step: index + 1, ok: true, created: 0 }); sent.push(undefined); continue;
+    }
+    if (step.action === 'run-migration') {
+      const result = await database.begin(tx => migrateBotMemory(tx, projectId));
+      migrations.set(index + 1, { migrated: result.migrated.length, flagged: result.flagged.length });
+      outcomes.push({ step: index + 1, ok: true, created: 0 }); sent.push(undefined); continue;
+    }
     if (step.action === 'finish-phase') {
       // The stage is acknowledged and nothing else is posted
       await advanceStage(scenario.setup.stage, true);
@@ -599,6 +624,17 @@ async function runCase(database: ProductDatabase, actor: ProductActor, thread: {
     if (wanted.state !== undefined && turn.state !== wanted.state) issues.push(`The turn at step ${wanted.step} ended ${turn.state}, not ${wanted.state}.`);
     if (wanted.errorClass !== undefined && turn.errorClass !== wanted.errorClass) issues.push(`The turn at step ${wanted.step} failed with ${turn.errorClass}, not ${wanted.errorClass}.`);
     if (wanted.noticeTo !== undefined && JSON.stringify(turn.noticeTo) !== JSON.stringify(wanted.noticeTo)) issues.push(`The failure notice at step ${wanted.step} went to ${turn.noticeTo.join(', ') || 'no one'}, not ${wanted.noticeTo.join(', ') || 'no one'}.`);
+  }
+  for (const wanted of expect.migration ?? []) {
+    const run = migrations.get(wanted.step);
+    if (!run) { issues.push(`No migration ran at step ${wanted.step}.`); continue; }
+    if (run.migrated !== wanted.migrated || run.flagged !== wanted.flagged) issues.push(`The migration at step ${wanted.step} migrated ${run.migrated} and flagged ${run.flagged}, not ${wanted.migrated} and ${wanted.flagged}.`);
+  }
+  if (expect.migrationEntries) {
+    // Each entry is announced once and each flagged entry gets one notice, however often the job runs
+    const statements = entries.filter(entry => entry.records.some(record => record.type === 'memory-statement')).length;
+    const notices = entries.filter(entry => entry.authorKind === 'system' && entry.summary.includes('cannot be carried into its limited memory')).length;
+    if (statements !== expect.migrationEntries.statements || notices !== expect.migrationEntries.notices) issues.push(`The thread holds ${statements} memory statements and ${notices} migration notices, not ${expect.migrationEntries.statements} and ${expect.migrationEntries.notices}.`);
   }
   for (const wanted of expect.memory ?? []) {
     if (memoryCounts.get(wanted.step) !== wanted.count) issues.push(`The memory read at step ${wanted.step} found ${memoryCounts.get(wanted.step)} entries, not ${wanted.count}.`);

@@ -190,7 +190,7 @@ test('guidance that fits the limits is announced as remembered with its original
   assert.deepEqual(posted[0].recipients, [{ kind: 'user', userId: 'user-1' }]);
   assert.equal(posted[0].answersEntryId, 'source-e1');
   assert.equal(posted[0].records[0].payload.sourceEntryId, 'source-e1');
-  assert.equal(posted[0].idempotencyKey, 'memory-migration:qa:e1:1');
+  assert.equal(posted[0].idempotencyKey, 'memory-migration-qa-e1-1');
   const statement = writes.find(write => write.sql.includes('into bp_memory_statements'));
   assert.deepEqual(statement.args, ['team', 'qa', 'e1', 1, 'thread', 'statement-1', 'source-e1']);
   assert.equal(writes.some(write => write.sql.includes('into bp_memory_revisions')), false, 'the entry itself is not rewritten');
@@ -224,7 +224,7 @@ test('an entry with no user message in a thread is skipped, and a rerun posts th
   const again = migration([legacy('long', { guidance: `P → ${'x'.repeat(500)}` })]);
   await migrateBotMemory(again.tx, 'team');
   assert.equal(flag.posted[0].idempotencyKey, again.posted[0].idempotencyKey);
-  assert.equal(flag.posted[0].idempotencyKey, 'memory-migration-flag:qa:long:1');
+  assert.equal(flag.posted[0].idempotencyKey, 'memory-migration-flag-qa-long-1');
 });
 
 test('the listing excludes announced, superseded and removed revisions', async () => {

@@ -1,6 +1,7 @@
 {
   "id": "S45",
   "number": 45,
+  "runner": "stage",
   "title": "Lead migration",
   "covers": [
     "FR-033"
@@ -18,8 +19,31 @@
     {
       "actor": "engine",
       "action": "seed-lead-guidance",
-      "current": 2,
-      "superseded": 1
+      "payload": {
+        "entries": [
+          {
+            "id": "g1",
+            "text": "Cases were missed \u2192 List acceptance cases first",
+            "applies": "Writing any brief"
+          },
+          {
+            "id": "g2",
+            "text": "Replies ran long \u2192 Lead with the decision",
+            "applies": "Answering the user"
+          },
+          {
+            "id": "g3",
+            "text": "Old rule \u2192 xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+            "applies": "Any request"
+          },
+          {
+            "id": "g4",
+            "text": "Dropped rule \u2192 No longer applies",
+            "applies": "Any request",
+            "removed": true
+          }
+        ]
+      }
     },
     {
       "actor": "engine",
@@ -29,24 +53,38 @@
       "actor": "engine",
       "action": "run-migration",
       "note": "A rerun"
+    },
+    {
+      "actor": "engine",
+      "action": "check-memory",
+      "role": "team-lead",
+      "note": "Loaded like every other bot"
     }
   ],
   "expect": {
-    "memory": [
+    "migration": [
       {
-        "role": "team-lead",
-        "entries": 2,
-        "rewrittenToLimits": true,
-        "shownAsRemembered": true,
-        "keepsSource": true,
-        "loadedLikeOtherBots": true
+        "step": 2,
+        "migrated": 2,
+        "flagged": 1
+      },
+      {
+        "step": 3,
+        "migrated": 0,
+        "flagged": 1
       }
     ],
-    "superseded": {
-      "migrated": 0
+    "migrationEntries": {
+      "statements": 2,
+      "notices": 1
     },
-    "rerun": {
-      "duplicates": 0
-    }
+    "memory": [
+      {
+        "step": 4,
+        "count": 3,
+        "includes": "List acceptance cases first",
+        "excludes": "No longer applies"
+      }
+    ]
   }
 }

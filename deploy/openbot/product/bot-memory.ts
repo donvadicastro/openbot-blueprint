@@ -131,7 +131,8 @@ export type MemoryMigrationFlag = { assignmentId: string; entryId: string; reaso
  * fits the limits is announced as remembered, with the user message it came from, so the user can see it. An entry that does
  * not fit is never rewritten or shortened: it stays as it was and the Team Lead gets a notice naming the entry and the reason,
  * without its text. Superseded and removed revisions, and entries with no user message in a thread, are skipped. A rerun
- * announces nothing twice, because an announced revision has a statement and a notice has a fixed idempotency key.
+ * announces nothing twice, because an announced revision has a statement and a notice has a fixed idempotency key
+ * (letters, digits, hyphen and underscore only, as every thread entry key must be).
  */
 export async function migrateBotMemory(tx: ProductQuery, projectId: string) {
   const config = await readEntryConfig(tx, projectId);
@@ -169,7 +170,7 @@ export async function migrateBotMemory(tx: ProductQuery, projectId: string) {
     if (reason) {
       const notice = await acceptEntry(tx, config, {
         projectId, threadId: entry.threadId, author: { kind: 'system' }, answersEntryId: entry.sourceEntryId,
-        idempotencyKey: `memory-migration-flag:${entry.assignmentId}:${entry.entryId}:${entry.revision}`,
+        idempotencyKey: `memory-migration-flag-${entry.assignmentId}-${entry.entryId}-${entry.revision}`,
         recipients: [{ kind: 'bot', assignmentId: chat.leadAssignmentId }],
         summary: `The ${entry.role} assistant has remembered guidance (entry ${entry.entryId}) that cannot be carried into its limited memory as written (${reason}). It was left unchanged. Ask the user to shorten or remove it.`,
       });
@@ -180,7 +181,7 @@ export async function migrateBotMemory(tx: ProductQuery, projectId: string) {
     const text = validateMemoryText({ problem, resolution, appliesWhen }, settings.limits.maxChars);
     const statement = await acceptEntry(tx, config, {
       projectId, threadId: entry.threadId, answersEntryId: entry.sourceEntryId,
-      idempotencyKey: `memory-migration:${entry.assignmentId}:${entry.entryId}:${entry.revision}`,
+      idempotencyKey: `memory-migration-${entry.assignmentId}-${entry.entryId}-${entry.revision}`,
       author: { kind: 'bot', assignmentId: entry.assignmentId, role: entry.role },
       recipients: [{ kind: 'user', userId: entry.userId }],
       summary: `Remembered: ${text.guidance}. Applies when ${text.appliesWhen}.`,
