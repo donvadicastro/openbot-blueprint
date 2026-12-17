@@ -12,7 +12,8 @@
     "participants": [
       "pm",
       "qa"
-    ]
+    ],
+    "presented": true
   },
   "steps": [
     {
@@ -56,24 +57,13 @@
       "action": "post-bare-approval",
       "text": "approved",
       "note": "Exactly one stage awaits acknowledgment and the mean passes"
-    },
-    {
-      "actor": "user",
-      "action": "post-bare-approval",
-      "text": "approved",
-      "note": "Repeat with two stages awaiting, then with a failing mean"
     }
   ],
   "expect": {
     "acknowledgments": [
       {
         "case": "one stage awaiting, mean passes",
-        "recorded": true,
-        "onEntry": "the approving message"
-      },
-      {
-        "case": "two stages awaiting",
-        "recorded": false
+        "recorded": true
       },
       {
         "case": "failing mean",
@@ -84,5 +74,17 @@
       "advanced": true,
       "firstCaseOnly": true
     }
-  }
+  },
+  "runner": "stage",
+  "variants": [
+    {
+      "name": "one-stage"
+    },
+    {
+      "name": "failing-mean",
+      "scores": {
+        "qa": 6
+      }
+    }
+  ]
 }

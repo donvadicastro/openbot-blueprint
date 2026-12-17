@@ -1,19 +1,20 @@
 import { randomUUID } from 'node:crypto';
 import { acceptReviewEntry, acceptUserReviewControl, readThreadReviews } from '/app/server/src/product/thread-review-entries.ts';
 import { readEntryConfig, readThreadEntries } from '/app/server/src/product/thread-entries.ts';
+import { acceptTeamLeadMessage } from '/app/server/src/product/team-lead-threads.ts';
 import { composeSummary } from '/app/server/src/product/message-types.ts';
 import type { ProductDatabase } from '/app/server/src/product/store.ts';
 import type { ProductActor } from '/app/server/src/product/access.ts';
 import type { StageScenario } from './scenario.ts';
 
 /** The expectation keys this runner can check. A scenario that declares any other key is reported pending, never passed. */
-const supported = new Set(['refused', 'entries', 'deliveries', 'stateChange', 'newEntriesFromRejected', 'means', 'eligibility', 'participants', 'findings', 'blockers', 'userScoresRequested', 'mustNotHappen']);
+const supported = new Set(['refused', 'entries', 'deliveries', 'stateChange', 'newEntriesFromRejected', 'means', 'eligibility', 'participants', 'findings', 'blockers', 'userScoresRequested', 'mustNotHappen', 'acknowledgments']);
 
 /** The "must not happen" statements this runner can check. */
 const forbidden = new Set(['a phase start', 'a later stage opening', 'a stage advance']);
 
 /** Keys that hold more than this runner checks. A scenario that uses the other parts is reported pending. */
-const checkedParts: Record<string, string[]> = { participants: ['final', 'changedBy', 'proposalReasons'], eligibility: ['advanced', 'blockers'] };
+const checkedParts: Record<string, string[]> = { participants: ['final', 'changedBy', 'proposalReasons'], eligibility: ['advanced', 'blockers', 'firstCaseOnly'] };
 
 type StepOutcome = { step: number; ok: boolean; rule?: string; message?: string; entryId?: string; created: number };
 
@@ -21,9 +22,10 @@ type StepOutcome = { step: number; ok: boolean; rule?: string; message?: string;
  * Runs a scenario as a thread of typed messages against the real review code and compares what the thread, the deliveries
  * and the stage state show with what the scenario expects.
  */
-export async function runStage(database: ProductDatabase, actor: ProductActor, thread: { projectId: string; threadId: string }, scenario: StageScenario) {
+async function runCase(database: ProductDatabase, actor: ProductActor, thread: { projectId: string; threadId: string; channelId?: string }, scenario: StageScenario) {
   const unsupported = Object.entries(scenario.expect).flatMap(([key, value]) => {
     if (!supported.has(key)) return [key];
+    if (key === 'acknowledgments') return [];
     if (key === 'mustNotHappen') return (value as string[]).filter(item => !forbidden.has(item)).map(item => `mustNotHappen: ${item}`);
     const parts = checkedParts[key];
     if (!parts) return [];
@@ -60,11 +62,70 @@ export async function runStage(database: ProductDatabase, actor: ProductActor, t
   const opened = await database.begin(tx => acceptReviewEntry(tx, actor, { ...thread, author: { kind: 'bot', assignmentId: assignment('team-lead'), role: 'team-lead' },
     idempotencyKey: randomUUID(), recipients: recipients(['user']), records: [proposal], summary: composeSummary(config.types, [proposal], 'Fixture participants.') }));
   if (!opened.ok) throw new Error(`The fixture could not open the ${scenario.setup.stage} round: ${opened.rejection.rule}`);
+  // A presented stage has work under review: an artifact revision, the PM's method receipts, and TEAM_LEAD's review request
+  const work = { artifactId: 'fixture-brief', revisionId: 'fixture-brief-revision' };
+  let presentedResult = false;
+  if (scenario.setup.presented) {
+    const [project] = await database.unsafe<{ definition: { business: { reviewStages: { id: string; reviewedRecord: string }[]; methods?: { role: string; stage: string; steps: { id: string; tool: string }[] }[] } } }>(
+      `select b.definition from bp_projects p join bp_blueprint_versions b on (p.blueprint_key,p.blueprint_version)=(b.blueprint_key,b.version) where p.id=$1`, [projectId]);
+    const reviewed = project.definition.business.reviewStages.find(stage => stage.id === scenario.setup.stage)?.reviewedRecord;
+    await database.begin(async tx => {
+      await tx.unsafe("insert into bp_artifacts(project_id,id,type_key,source,status) values($1,$2,$3,'{}'::jsonb,'supplied')", [projectId, work.artifactId, reviewed]);
+      await tx.unsafe('insert into bp_artifact_revisions(project_id,artifact_id,id,digest,payload,created_by) values($1,$2,$3,$3,$4::text::jsonb,$5)', [projectId, work.artifactId, work.revisionId, '{}', actor.id]);
+      // Receipts are seeded without the workflow run they reference, so the foreign keys are skipped for this fixture only
+      await tx.unsafe('set local session_replication_role = replica');
+      for (const method of (project.definition.business.methods ?? []).filter(item => item.stage === scenario.setup.stage)) {
+        for (const step of method.steps) {
+          await tx.unsafe(`insert into bp_method_provider_receipts(project_id,run_id,occurrence_id,attempt,thread_id,stage,round,role,step_key,tool_key,tool_version,exit_code,parameter_digest,result_digest)
+            values($1,'fixture-run','fixture-occurrence',1,$2,$3,$4,$5,$6,$7,'1.0.0',0,$8,$8)`,
+          [projectId, threadId, scenario.setup.stage, scenario.setup.round, method.role, step.id, step.tool, '0'.repeat(64)]);
+        }
+      }
+    });
+    const request = { type: 'review-request', payload: { stage: scenario.setup.stage, round: scenario.setup.round, work, areas: ['functional'], items: ['r1'] } };
+    const requested = await database.begin(tx => acceptReviewEntry(tx, actor, { ...thread, author: { kind: 'bot', assignmentId: assignment('team-lead'), role: 'team-lead' },
+      idempotencyKey: randomUUID(), recipients: recipients(scenario.setup.participants), records: [request], summary: composeSummary(config.types, [request], 'Fixture review request.') }));
+    if (!requested.ok) throw new Error(`The fixture could not request the review: ${requested.rejection.rule}`);
+  }
+  // TEAM_LEAD presents the result once the participants have scored, as it does before the user acknowledges
+  const present = async () => {
+    if (!scenario.setup.presented || presentedResult) return;
+    presentedResult = true;
+    const evaluation = (await database.begin(tx => readThreadReviews(tx, thread))).find(review => review.stage === scenario.setup.stage);
+    if (!evaluation || !('evaluation' in evaluation)) return;
+    const scores = Object.entries(evaluation.evaluation.scores as Record<string, number>).map(([role, score]) => ({ role, score }));
+    if (!scores.length) return;
+    const result = { type: 'stage-result', payload: { stage: scenario.setup.stage, round: scenario.setup.round, mean: scores.reduce((sum, item) => sum + item.score, 0) / scores.length, participants: scores, work } };
+    // A stage that is not ready cannot be presented, so the user's reply meets a stage that is not waiting
+    try {
+      const posted = await database.begin(tx => acceptReviewEntry(tx, actor, { ...thread, author: { kind: 'bot', assignmentId: assignment('team-lead'), role: 'team-lead' },
+        idempotencyKey: randomUUID(), recipients: recipients(['user']), records: [result], summary: composeSummary(config.types, [result], 'Fixture stage result.') }));
+      if (!posted.ok) throw new Error(`The fixture could not present the stage: ${posted.rejection.rule}`);
+    } catch (error) {
+      if (!(error instanceof Error && 'code' in error && error.code === 'review_incomplete')) throw error;
+    }
+  };
   const outcomes: StepOutcome[] = [];
   let beforeRejection: string | undefined, afterRejection: string | undefined;
   const authored = async () => (await database.begin(tx => readThreadEntries(tx, projectId, threadId))).filter(entry => entry.authorKind !== 'system').length;
   for (const [index, step] of scenario.steps.entries()) {
+    if (step.action === 'post-bare-approval') {
+      if (!thread.channelId) throw new Error('A bare approval needs the Team Lead channel.');
+      await present();
+      const before = await authored();
+      let code: string | undefined;
+      try {
+        await database.begin(tx => acceptTeamLeadMessage(tx, actor, projectId, thread.channelId!, { messageId: randomUUID(), threadId, text: step.text ?? 'approved' }));
+      } catch (error) {
+        if (!(error instanceof Error && 'code' in error)) throw error;
+        code = String(error.code);
+      }
+      outcomes.push({ step: index + 1, ok: !code, rule: code, created: await authored() - before });
+      sent.push(undefined);
+      continue;
+    }
     if (step.action !== 'post' || !step.type || !step.to) throw new Error(`Unsupported step in ${scenario.id}: ${step.actor} ${step.action}`);
+    if (step.actor === 'user') await present();
     const payload = expand(step.payload ?? {});
     const record = { type: step.type, payload };
     const before = await reviews();
@@ -199,5 +260,32 @@ export async function runStage(database: ProductDatabase, actor: ProductActor, t
     const present = ((state && 'evaluation' in state ? state.evaluation.blockers : []) as string[]).filter(blocker => ['blocking-finding', 'review-incomplete'].includes(blocker));
     if (JSON.stringify(present) !== JSON.stringify(expect.blockers)) issues.push(`The finding blockers are ${present.join(', ') || 'none'}, not ${expect.blockers.join(', ') || 'none'}.`);
   }
-  return { status: issues.length ? 'fail' as const : 'pass' as const, issues, outcomes, entries, state };
+  const [acknowledged] = await database.unsafe<{ count: string }>("select count(*) from bp_stage_outcomes where project_id=$1 and thread_id=$2 and action='acknowledge'", [projectId, threadId]);
+  return { status: issues.length ? 'fail' as const : 'pass' as const, issues, outcomes, entries, state, recorded: Number(acknowledged.count) > 0 };
+}
+
+/**
+ * Runs a scenario once, or once for each variant on its own thread, and checks the acknowledgment each variant expects.
+ * Only the first variant is held to the scenario's eligibility.
+ */
+export async function runStage(database: ProductDatabase, actor: ProductActor, thread: { projectId: string; threadId: string; channelId?: string }, scenario: StageScenario,
+  fresh?: (label: string) => Promise<{ projectId: string; threadId: string; channelId?: string }>) {
+  const variants = scenario.variants ?? [];
+  if (!variants.length) return runCase(database, actor, thread, scenario);
+  const wanted = (scenario.expect.acknowledgments ?? []) as { case: string; recorded: boolean }[];
+  const issues: string[] = [];
+  const cases: { name: string; status: string; recorded?: boolean; issues?: string[]; unsupported?: string[] }[] = [];
+  for (const [index, variant] of variants.entries()) {
+    const target = index === 0 ? thread : await fresh!(variant.name);
+    const steps = scenario.steps.map(step => step.type === 'confidence-assessment' && variant.scores?.[step.actor.replace('bot:', '')] !== undefined
+      ? { ...step, payload: { ...step.payload, score: variant.scores[step.actor.replace('bot:', '')] } } : step);
+    const expect = Object.fromEntries(Object.entries(scenario.expect).filter(([key]) => index === 0 || key !== 'eligibility'));
+    const result = await runCase(database, actor, target, { ...scenario, steps, expect, variants: undefined });
+    cases.push({ name: variant.name, status: result.status, recorded: 'recorded' in result ? result.recorded : undefined, issues: 'issues' in result ? result.issues : undefined, unsupported: 'unsupported' in result ? result.unsupported : undefined });
+    if (result.status === 'pending') return result;
+    if (result.status === 'fail') issues.push(...result.issues.map(issue => `${variant.name}: ${issue}`));
+    const expected = wanted[index];
+    if (expected && result.recorded !== expected.recorded) issues.push(`${variant.name}: an acknowledgment recorded is ${result.recorded}, not ${expected.recorded}.`);
+  }
+  return { status: issues.length ? 'fail' as const : 'pass' as const, issues, cases };
 }
