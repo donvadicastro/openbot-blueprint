@@ -221,3 +221,11 @@ Against the throwaway cluster (migrations 001 to 049, stand-in `channel_membersh
 - `test/integration/project-initialization.ts` was updated: the bot read returns the whole memory and no conflicts, a message that is not a thread entry naming the bot cannot create memory, and the retired `project_memory_propose` no longer accepts feedback. The expected main-role entry count is 2 (the old third entry was the bot-written one).
 - Results on the rebuilt image: `server-typecheck.sh` no errors; `project-initialization.sh`, `workflow-adapter-compose.sh` and `chat-ui.sh` pass; `review-harness.sh` S01, S05, S28, S10, S39 and S41 pass (39 pending). `npm run check`: 385 tests, 379 pass, 0 fail, 2 skipped, 4 todo.
 - Not covered: the native tool's positive path (a mirrored Lead message) is not exercised in the Docker suite.
+
+## T102 migration check (real Postgres)
+
+- Fresh database: migrations 001-052 apply in order (project-initialization.sh passes on a fresh database).
+- Existing data: on a copy of a 001-049 database holding two memory revisions (one with a decision id) and two phase assignments (one with a run, one without), migrations 050-052 apply without error. The old rows read back unchanged: memory revisions get `change_kind='added'`; assignments get a null `occurrence`.
+- 049 column add: re-running its `alter table bp_memory_revisions` on a populated table keeps rows readable with `change_kind='added'`.
+- Idempotence: re-running 052 succeeds.
+- Rollback: in a transaction, restoring the pre-052 decision index, dropping the dispatch table and `occurrence`, and restoring the old phase index leaves both assignments and both memory revisions readable. The rollback was not run through a migration tool; no down-migrations exist in this repo.

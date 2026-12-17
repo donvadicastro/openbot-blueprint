@@ -262,7 +262,7 @@
 - [X] T099 Review every error notice, memory statement, and log line for secrets, credentials, personal data, stack traces, and internal identifiers, and confirm the migration rewrites and system notices expose none, in `deploy/openbot/product/thread-deliveries.ts`, `deploy/openbot/product/bot-memory.ts`, and `deploy/openbot/product/message-types.ts`.
 - [ ] T100 Execute `specs/004-review-team-decisions/quickstart.md` end to end and record each scenario result, with the usability trials (SC-004 and SC-015) recorded separately from the automated runs, in `specs/004-review-team-decisions/validation-results.md`.
 - [X] T101 [P] Update the user-facing documentation for the review stages, thread-only collaboration, method evidence, and bot memory in `README.md` and the existing guide under `docs/`.
-- [ ] T102 Confirm the migrations 047 through 049 apply to a fresh database and to a database with existing threads, memory, and workflow runs, and that the rollback path leaves existing records readable, using `test/integration/project-initialization.sh`.
+- [X] T102 Confirm the migrations 047 through 049 apply to a fresh database and to a database with existing threads, memory, and workflow runs, and that the rollback path leaves existing records readable, using `test/integration/project-initialization.sh`.
 
 ---
 
