@@ -57,6 +57,22 @@
       }
     },
     {
+      "actor": "bot:team-lead",
+      "action": "post",
+      "type": "blocking-question",
+      "to": [
+        "user"
+      ],
+      "payload": {
+        "stage": "brief",
+        "round": 1,
+        "findingEntryId": "$step2",
+        "question": "What should an export with no results contain?",
+        "dependentWork": "The no-results case in the brief",
+        "why": "The brief and the test cases disagree until the behaviour is decided"
+      }
+    },
+    {
       "actor": "user",
       "action": "post",
       "type": "user-decision",
@@ -72,22 +88,8 @@
           "pm",
           "qa"
         ],
-        "stage": "brief"
-      }
-    },
-    {
-      "actor": "bot:pm",
-      "action": "post",
-      "type": "finding-answer",
-      "to": [
-        "qa",
-        "team-lead"
-      ],
-      "payload": {
-        "findingEntryId": "$step2",
-        "answer": "The brief states it",
-        "decisionEntryId": "$step3",
-        "revision": "2"
+        "stage": "brief",
+        "questionEntryId": "$step3"
       }
     },
     {
@@ -119,9 +121,7 @@
         "through": "user decision"
       }
     ],
-    "coverage": {
-      "everyRequirementHasObservableCase": true
-    },
     "blockers": []
-  }
+  },
+  "runner": "stage"
 }

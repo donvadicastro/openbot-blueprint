@@ -7,7 +7,7 @@ import type { ProductActor } from '/app/server/src/product/access.ts';
 import type { StageScenario } from './scenario.ts';
 
 /** The expectation keys this runner can check. A scenario that declares any other key is reported pending, never passed. */
-const supported = new Set(['refused', 'entries', 'deliveries', 'stateChange', 'newEntriesFromRejected', 'means', 'eligibility', 'participants']);
+const supported = new Set(['refused', 'entries', 'deliveries', 'stateChange', 'newEntriesFromRejected', 'means', 'eligibility', 'participants', 'findings', 'blockers']);
 
 /** Keys that hold more than this runner checks. A scenario that uses the other parts is reported pending. */
 const checkedParts: Record<string, string[]> = { participants: ['final', 'changedBy', 'proposalReasons'], eligibility: ['advanced', 'blockers'] };
@@ -142,6 +142,29 @@ export async function runStage(database: ProductDatabase, actor: ProductActor, t
     const changed = entries.some(entry => (by === 'user' ? entry.authorKind === 'user' : entry.authorRole === by)
       && entry.records.some(record => record.type === 'participant-change' && (record.payload.add as string[]).includes(role)));
     if (!changed) issues.push(`${role} was not added by ${by}.`);
+  }
+  // A finding is resolved once the gate no longer lists it as open
+  const openReasons = new Set((state && 'openFindings' in state ? state.openFindings : []).map((finding: { reason: string }) => finding.reason));
+  const payloadOf = (reference: string, type: string) => {
+    const id = /^\$step(\d+)$/.test(reference) ? sent[Number(reference.slice(5)) - 1] : reference;
+    return entries.find(entry => entry.id === id)?.records.find(record => record.type === type)?.payload;
+  };
+  for (const wanted of expect.findings ?? []) {
+    const raised = payloadOf(wanted.id, 'review-finding');
+    if (!raised) { issues.push(`Finding ${wanted.id} was not recorded.`); continue; }
+    if (wanted.blocking !== undefined && raised.blocking !== wanted.blocking) issues.push(`Finding ${wanted.id} blocking is ${raised.blocking}, not ${wanted.blocking}.`);
+    if (wanted.resolved !== undefined && !openReasons.has(raised.reason as string) !== wanted.resolved) issues.push(`Finding ${wanted.id} resolved is ${!openReasons.has(raised.reason as string)}, not ${wanted.resolved}.`);
+    if (wanted.through === 'user decision') {
+      const target = /^\$step(\d+)$/.test(wanted.id) ? sent[Number(wanted.id.slice(5)) - 1] : wanted.id;
+      const questionIds = entries.filter(entry => entry.records.some(record => record.type === 'blocking-question' && record.payload.findingEntryId === target)).map(entry => entry.id);
+      const decided = entries.some(entry => entry.authorKind === 'user' && entry.records.some(record => record.type === 'user-decision' && questionIds.includes(record.payload.questionEntryId as string)));
+      if (!decided) issues.push(`Finding ${wanted.id} was not settled by a user decision.`);
+    }
+  }
+  // The finding-related blockers the scenario lists; participant and acknowledgment blockers belong to the eligibility check
+  if (expect.blockers) {
+    const present = ((state && 'evaluation' in state ? state.evaluation.blockers : []) as string[]).filter(blocker => ['blocking-finding', 'review-incomplete'].includes(blocker));
+    if (JSON.stringify(present) !== JSON.stringify(expect.blockers)) issues.push(`The finding blockers are ${present.join(', ') || 'none'}, not ${expect.blockers.join(', ') || 'none'}.`);
   }
   return { status: issues.length ? 'fail' as const : 'pass' as const, issues, outcomes, entries, state };
 }
