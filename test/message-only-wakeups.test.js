@@ -174,7 +174,7 @@ test('a strategy review without a linked thread or typed thread messages writes 
 
 // ---- Reconciliation -----------------------------------------------------------------------------------------
 
-test('reconciliation only asks the workflow engine to reconcile and writes neither entry nor delivery', async t => {
+test('an unreviewed run is reconciled by asking the engine, and writes neither entry nor delivery', async t => {
   const saved = { url: process.env.WORKFLOW_ENGINE_URL, token: process.env.WORKFLOW_ENGINE_TOKEN, fetch: globalThis.fetch };
   process.env.WORKFLOW_ENGINE_URL = 'http://engine.internal';
   process.env.WORKFLOW_ENGINE_TOKEN = 'x'.repeat(32);
@@ -190,7 +190,59 @@ test('reconciliation only asks the workflow engine to reconcile and writes neith
   ]);
   assert.equal(await dispatchPendingReconciliation({ database: db }), true);
   assert.deepEqual(calls, ['/reconcile']);
-  for (const text of ['bp_thread_entries', 'bp_thread_deliveries']) assert.equal(db.log.some(item => item.sql.includes(text)), false, text);
+  assert.equal(db.log.some(item => /insert into/i.test(item.sql)), false, 'an unreviewed run writes neither entry nor delivery');
+});
+
+async function withEngine(t) {
+  const saved = { url: process.env.WORKFLOW_ENGINE_URL, token: process.env.WORKFLOW_ENGINE_TOKEN, fetch: globalThis.fetch };
+  process.env.WORKFLOW_ENGINE_URL = 'http://engine.internal';
+  process.env.WORKFLOW_ENGINE_TOKEN = 'x'.repeat(32);
+  const calls = [];
+  globalThis.fetch = async url => { calls.push(new URL(url).pathname); return { ok: true, json: async () => ({ accepted: true }) }; };
+  t.after(() => {
+    globalThis.fetch = saved.fetch;
+    for (const [name, value] of [['WORKFLOW_ENGINE_URL', saved.url], ['WORKFLOW_ENGINE_TOKEN', saved.token]]) value === undefined ? delete process.env[name] : process.env[name] = value;
+  });
+  return calls;
+}
+const intent = (extra = {}) => ({ projectId: 'project', runId: 'run', occurrenceId: 'o', conflictId: 'k', installationId: 'i', state: 'Pending', reviewed: true, workItemId: 'item', ...extra });
+const reconcileDb = ({ row, thread = [{ threadId: 'thread', leadAssignmentId: 'lead' }], config = reviewedConfig }) => fake([
+  ['from bp_reconciliation_intents i', [row]],
+  ['from bp_team_lead_thread_work w', thread],
+  ...entryRules(config),
+  ['update bp_reconciliation_intents', []],
+]);
+
+test('a reviewed run is first announced to the Lead in the thread and the engine is not asked', async t => {
+  const calls = await withEngine(t);
+  const db = reconcileDb({ row: intent() });
+  assert.equal(await dispatchPendingReconciliation({ database: db }), true);
+  assert.deepEqual(calls, [], 'no wake-up reaches the engine');
+  assertLeadOnlyEntry(db);
+  const [update] = ran(db, 'update bp_reconciliation_intents');
+  assert.match(update.sql, /state='Notified'/);
+  assert.deepEqual(update.args.slice(0, 5), ['project', 'run', 'o', 'k', 'thread']);
+});
+
+test('the engine is asked about a reviewed run only once the Lead has claimed the notice delivery', async t => {
+  const calls = await withEngine(t);
+  const db = reconcileDb({ row: intent({ state: 'Notified' }) });
+  assert.equal(await dispatchPendingReconciliation({ database: db }), true);
+  const [select] = ran(db, 'from bp_reconciliation_intents i');
+  assert.match(select.sql, /i\.state='Notified' and exists \(select 1 from bp_thread_deliveries d/);
+  assert.match(select.sql, /d\.state in \('Running','Answered'\)/);
+  assert.deepEqual(calls, ['/reconcile']);
+  assert.equal(ran(db, '/*entry:insert*/').length, 0, 'no second notice');
+  assert.match(ran(db, 'update bp_reconciliation_intents')[0].sql, /state='Sent'/);
+});
+
+test('a reviewed run with no thread to tell writes nothing, asks nothing and backs off', async t => {
+  const calls = await withEngine(t);
+  const db = reconcileDb({ row: intent(), thread: [] });
+  await assert.rejects(dispatchPendingReconciliation({ database: db }), error => error.code === 'reconciliation_notice_unavailable');
+  assert.deepEqual(calls, []);
+  assert.equal(ran(db, '/*entry:insert*/').length, 0);
+  assert.match(ran(db, 'update bp_reconciliation_intents')[0].sql, /failures=failures\+1/);
 });
 
 // ---- Scheduler ----------------------------------------------------------------------------------------------

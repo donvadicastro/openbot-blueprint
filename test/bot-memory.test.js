@@ -20,7 +20,7 @@ await writeFile(join(directory, 'thread-entries.js'), `
 export const readEntryConfig = async () => globalThis.__memoryConfig;
 export const acceptEntry = async (_tx, _config, entry) => { globalThis.__posted.push(entry); return globalThis.__memoryAccept; };
 `);
-const { changeBotMemory, loadBotMemory, validateMemoryText } = await import(pathToFileURL(join(directory, 'bot-memory.js')).href);
+const { changeBotMemory, loadBotMemory, validateMemoryText, migrateBotMemory } = await import(pathToFileURL(join(directory, 'bot-memory.js')).href);
 test.after(() => rm(directory, { recursive: true, force: true }));
 
 const example = { problem: 'Retry reports omit a cause', resolution: 'Include the last observed cause', appliesWhen: 'Reporting a retry' };
@@ -162,4 +162,82 @@ test('a method override is an ordinary entry that states its scope and reason, a
   // A one-off decision never reaches the writer, so nothing is stored or announced
   const none = fixture();
   assert.equal(none.writes.length + none.posted.length, 0);
+});
+
+// The migration job. Each current entry is a recorded row; statements already posted are filtered by the query itself.
+function migration(rows, { accepted = { ok: true, entryId: 'statement-1' } } = {}) {
+  globalThis.__memoryConfig = {};
+  globalThis.__memoryAccept = accepted;
+  globalThis.__posted = [];
+  const writes = [];
+  const tx = { async unsafe(sql, args) {
+    if (sql.includes('memoryLimits')) return [{ limits }];
+    if (sql.includes('team_lead_assignment_id as "leadAssignmentId"')) return [{ leadAssignmentId: 'lead' }];
+    if (sql.includes('/*memory:migrate-list*/')) return rows;
+    if (!sql.includes('pg_advisory_xact_lock')) writes.push({ sql, args });
+    return [];
+  } };
+  return { tx, writes, posted: globalThis.__posted };
+}
+const legacy = (id, extra = {}) => ({ assignmentId: 'qa', role: 'qa', entryId: id, revision: 1, guidance: 'Reports omit a cause → Include the cause',
+  applicability: 'Reporting a retry', channelId: 'channel', threadId: 'thread', sourceEntryId: `source-${id}`, userId: 'user-1', ...extra });
+
+test('guidance that fits the limits is announced as remembered with its original source', async () => {
+  const { tx, writes, posted } = migration([legacy('e1')]);
+  const result = await migrateBotMemory(tx, 'team');
+  assert.deepEqual(result, { migrated: [{ assignmentId: 'qa', entryId: 'e1' }], flagged: [], skipped: 0 });
+  assert.equal(posted.length, 1);
+  assert.deepEqual(posted[0].recipients, [{ kind: 'user', userId: 'user-1' }]);
+  assert.equal(posted[0].answersEntryId, 'source-e1');
+  assert.equal(posted[0].records[0].payload.sourceEntryId, 'source-e1');
+  assert.equal(posted[0].idempotencyKey, 'memory-migration:qa:e1:1');
+  const statement = writes.find(write => write.sql.includes('into bp_memory_statements'));
+  assert.deepEqual(statement.args, ['team', 'qa', 'e1', 1, 'thread', 'statement-1', 'source-e1']);
+  assert.equal(writes.some(write => write.sql.includes('into bp_memory_revisions')), false, 'the entry itself is not rewritten');
+});
+
+test('an entry over the limit, without a problem and resolution, or with personal details is flagged and left unchanged', async () => {
+  const rows = [
+    legacy('long', { guidance: `Problem → ${'x'.repeat(500)}` }),
+    legacy('plain', { guidance: 'Always be concise' }),
+    legacy('contact', { guidance: 'Notify the owner → Write to someone@example.test' }),
+    legacy('noapply', { applicability: null }),
+  ];
+  const { tx, writes, posted } = migration(rows);
+  const result = await migrateBotMemory(tx, 'team');
+  assert.deepEqual(result.flagged.map(item => [item.entryId, item.reason]), [['long', 'too-long'], ['plain', 'unstructured'], ['contact', 'unsafe'], ['noapply', 'unstructured']]);
+  assert.deepEqual(result.migrated, []);
+  assert.equal(posted.length, 4);
+  for (const entry of posted) {
+    assert.equal(entry.author.kind, 'system');
+    assert.deepEqual(entry.recipients, [{ kind: 'bot', assignmentId: 'lead' }]);
+    assert.doesNotMatch(entry.summary, /xxxx|someone@example|Always be concise/, 'a notice never repeats the guidance');
+  }
+  assert.equal(writes.length, 0, 'nothing is written for a flagged entry');
+});
+
+test('an entry with no user message in a thread is skipped, and a rerun posts the same keys', async () => {
+  const first = migration([legacy('e1'), legacy('orphan', { threadId: null, sourceEntryId: null, userId: null })]);
+  assert.deepEqual(await migrateBotMemory(first.tx, 'team'), { migrated: [{ assignmentId: 'qa', entryId: 'e1' }], flagged: [], skipped: 1 });
+  const flag = migration([legacy('long', { guidance: `P → ${'x'.repeat(500)}` })]);
+  await migrateBotMemory(flag.tx, 'team');
+  const again = migration([legacy('long', { guidance: `P → ${'x'.repeat(500)}` })]);
+  await migrateBotMemory(again.tx, 'team');
+  assert.equal(flag.posted[0].idempotencyKey, again.posted[0].idempotencyKey);
+  assert.equal(flag.posted[0].idempotencyKey, 'memory-migration-flag:qa:long:1');
+});
+
+test('the listing excludes announced, superseded and removed revisions', async () => {
+  let listing = '';
+  const tx = { async unsafe(sql) {
+    if (sql.includes('memoryLimits')) return [{ limits }];
+    if (sql.includes('team_lead_assignment_id as "leadAssignmentId"')) return [{ leadAssignmentId: 'lead' }];
+    if (sql.includes('/*memory:migrate-list*/')) { listing = sql; return []; }
+    return [];
+  } };
+  globalThis.__memoryConfig = {};
+  await migrateBotMemory(tx, 'team');
+  assert.match(listing, /r\.revision\)=\(e\.project_id,e\.assignment_id,e\.id,e\.current_revision\)/);
+  assert.match(listing, /r\.change_kind<>'removed'/);
+  assert.match(listing, /not exists \(\s*select 1 from bp_memory_statements/);
 });

@@ -1,4 +1,5 @@
 import { ProductError, type ProductQuery } from './access.js';
+import { createHash } from 'node:crypto';
 import type { ProductModule } from './module.js';
 
 const workflowStatusReasons = new Map([
@@ -79,8 +80,10 @@ export async function dispatchPendingReconciliation(module: ProductModule) {
   let attempted: { projectId: string; runId: string; occurrenceId: string; conflictId: string } | undefined;
   try {
     return await module.database.begin(async tx => {
-      const [row] = await tx.unsafe<{ projectId: string; runId: string; occurrenceId: string; conflictId: string; installationId: string }>(`
-        select i.project_id as "projectId",i.run_id as "runId",i.occurrence_id as "occurrenceId",i.conflict_id as "conflictId",p.installation_id as "installationId"
+      const [row] = await tx.unsafe<{ projectId: string; runId: string; occurrenceId: string; conflictId: string; installationId: string;
+        state: string; reviewed: boolean; workItemId: string }>(`
+        select i.project_id as "projectId",i.run_id as "runId",i.occurrence_id as "occurrenceId",i.conflict_id as "conflictId",p.installation_id as "installationId",
+          i.state,coalesce(r.plan->>'reviewed'='true',false) as reviewed,r.work_item_id as "workItemId"
         from bp_reconciliation_intents i
         join bp_phase_occurrences o on (o.project_id,o.run_id,o.id)=(i.project_id,i.run_id,i.occurrence_id)
         join bp_workflow_runs r on (r.project_id,r.id)=(i.project_id,i.run_id)
@@ -91,26 +94,55 @@ export async function dispatchPendingReconciliation(module: ProductModule) {
         join channel_memberships cm on cm.channel_id=c.native_channel_id and cm.user_id=w.requested_by
         join channels ch on ch.id=c.native_channel_id and ch.deleted_at is null
         join bp_assignments a on (a.project_id,a.id)=(o.project_id,o.assignment_id)
-        where i.state='Pending' and i.next_attempt_at<=now() and r.state='Running' and r.current_phase=o.phase_key and p.state='Operational'
+        where (i.state='Pending' or (i.state='Notified' and exists (select 1 from bp_thread_deliveries d
+            where (d.project_id,d.thread_id,d.entry_id)=(i.project_id,i.thread_id,i.notice_entry_id) and d.state in ('Running','Answered'))))
+          and i.next_attempt_at<=now() and r.state='Running' and r.current_phase=o.phase_key and p.state='Operational'
           and 'read'=any(m.permissions) and 'work'=any(m.permissions)
           and not exists(select 1 from bp_memory_conflicts x where x.project_id=a.project_id and x.assignment_id=a.id and x.state='Pending')
         order by i.created_at,i.project_id,i.run_id limit 1 for update of i skip locked for share of o,r,w,p,m,c,cm,ch,a`);
       if (!row) return false;
       attempted = row;
+      // A reviewed run wakes nothing on its own: the Team Lead is told in the thread first, and the engine is asked only
+      // after that notice has been delivered to the Lead.
+      if (row.reviewed && row.state === 'Pending') {
+        await noticeLeadOfReconciliation(tx, row);
+        return true;
+      }
       const response = await fetch(new URL('/reconcile', url), { method: 'POST', redirect: 'error', signal: AbortSignal.timeout(15000),
         headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` },
         body: JSON.stringify({ run: { installationId: row.installationId, projectId: row.projectId, runId: row.runId } }) });
       const result = await response.json().catch(() => null) as { accepted?: unknown } | null;
       if (!response.ok || result?.accepted !== true) throw new ProductError(409, 'workflow_unavailable', 'The workflow engine did not confirm reconciliation.');
       await tx.unsafe(`update bp_reconciliation_intents set state='Sent',sent_at=now()
-        where project_id=$1 and run_id=$2 and occurrence_id=$3 and conflict_id=$4 and state='Pending'`, [row.projectId,row.runId,row.occurrenceId,row.conflictId]);
+        where project_id=$1 and run_id=$2 and occurrence_id=$3 and conflict_id=$4 and state in ('Pending','Notified')`, [row.projectId,row.runId,row.occurrenceId,row.conflictId]);
       return true;
     });
   } catch (error) {
     if (attempted) await module.database.unsafe(`update bp_reconciliation_intents set failures=failures+1,next_attempt_at=now()+interval '30 seconds'
-      where project_id=$1 and run_id=$2 and occurrence_id=$3 and conflict_id=$4 and state='Pending'`, [attempted.projectId,attempted.runId,attempted.occurrenceId,attempted.conflictId]);
+      where project_id=$1 and run_id=$2 and occurrence_id=$3 and conflict_id=$4 and state in ('Pending','Notified')`, [attempted.projectId,attempted.runId,attempted.occurrenceId,attempted.conflictId]);
     throw error;
   }
+}
+
+/** Post one system entry to TEAM_LEAD announcing that a run waiting for clarified guidance can be reconciled. */
+async function noticeLeadOfReconciliation(tx: ProductQuery, row: { projectId: string; runId: string; occurrenceId: string; conflictId: string; workItemId: string }) {
+  const { acceptEntry, readEntryConfig } = await import('./thread-entries.js');
+  const config = await readEntryConfig(tx, row.projectId);
+  const [thread] = await tx.unsafe<{ threadId: string; leadAssignmentId: string }>(`select w.thread_id as "threadId",c.team_lead_assignment_id as "leadAssignmentId"
+    from bp_team_lead_thread_work w
+    join bp_team_lead_threads h on (h.project_id,h.id)=(w.project_id,w.thread_id)
+    join bp_project_chats c on (c.project_id,c.native_channel_id)=(h.project_id,h.channel_id)
+    where w.project_id=$1 and w.work_item_id=$2`, [row.projectId, row.workItemId]);
+  if (!config?.types.length || !thread) throw new ProductError(409, 'reconciliation_notice_unavailable', 'The reconciliation notice cannot be addressed to the Team Lead.');
+  const result = await acceptEntry(tx, config, {
+    projectId: row.projectId, threadId: thread.threadId, author: { kind: 'system' }, recipients: [{ kind: 'bot', assignmentId: thread.leadAssignmentId }],
+    idempotencyKey: createHash('sha256').update(JSON.stringify(['reconcile-notice', row.runId, row.occurrenceId, row.conflictId])).digest('hex'),
+    summary: 'A run was waiting for clarified guidance and can now be reconciled. Review where it stands and tell the user what happens next.',
+  });
+  if (!result.ok) throw new ProductError(409, 'reconciliation_notice_unavailable', 'The reconciliation notice could not be recorded.');
+  await tx.unsafe(`update bp_reconciliation_intents set state='Notified',thread_id=$5,notice_entry_id=$6
+    where project_id=$1 and run_id=$2 and occurrence_id=$3 and conflict_id=$4 and state='Pending'`,
+  [row.projectId, row.runId, row.occurrenceId, row.conflictId, thread.threadId, result.entryId]);
 }
 
 /** Request recovery for the original requester's still-authorized work. */

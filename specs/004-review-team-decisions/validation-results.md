@@ -290,3 +290,16 @@ Not verified:
 - The installs have not run in a real Lima guest. Spec Kit needs `python3 -m venv` in the guest image; Ubuntu cloud images may need the `python3-venv` package, which this change does not install. A guest without it fails the toolchain step with the generic toolchain error.
 - `specify check` only proves the tool is installed and runs; the PM's specification evidence is therefore a tool-run record, not a check of the specification content.
 - The Spec Kit lock covers Python 3.12 (Ubuntu 24.04). A different guest Python needs a new lock.
+
+## T094 memory migration job (decision: flag-only)
+
+- `migrateBotMemory` (`bot-memory.ts`) and the administrator-only `migrateGuidanceToMemory` (`feedback.ts`) bring earlier guidance into the thread. A current entry that already fits the 500-character limit, has a problem and a resolution, an applicability and no personal details is announced as remembered, addressed to the user who gave the feedback, with that message as its source and a `memory-statement` record. The entry itself is not rewritten.
+- Decision (user): flag-only. An entry that is too long, has no problem and resolution or no applicability, or fails the personal-detail check is left unchanged, and the Team Lead gets one system notice naming the entry and the reason (`too-long`, `unstructured`, `unsafe`) without repeating its text. Superseded and removed revisions are not listed, and an entry with no user message in a thread is skipped.
+- Idempotent: an announced revision gets a `bp_memory_statements` row, so the listing leaves it out; a notice has a fixed idempotency key per assignment, entry and revision.
+- Tests: four cases in `test/bot-memory.test.js`. The job is not wired into the scheduler: an administrator calls it per project. Its SQL has not run against a real database.
+
+## T030 reconciliation wake-up (decision: option A)
+
+- Strategy review (`work-strategy.ts`) and monitored changes (`monitored-changes.ts`) were already system entries to the Lead. Reconciliation now follows the same rule for a reviewed run: `dispatchPendingReconciliation` posts a system entry to the Lead through the work item's thread and moves the intent to `Notified` (migration 053 adds `Notified`, `thread_id` and `notice_entry_id`). The engine is asked to reconcile only after that notice's delivery is `Running` or `Answered`, which is the engine-side step gated by a delivery. A reviewed run with no thread to tell writes nothing, asks nothing and backs off.
+- An unreviewed run keeps the direct engine call, and the user-facing `reconcileWorkflow` route is unchanged: a user action is not a background wake-up.
+- Tests: three new cases and one changed case in `test/message-only-wakeups.test.js`. `npm run check`: 406 tests, 401 pass, 0 fail, 3 todo. Migration 053 and the changed select have not run against a real database or the Docker suites.

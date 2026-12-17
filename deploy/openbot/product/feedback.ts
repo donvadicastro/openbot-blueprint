@@ -2,7 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { ProductError, requireProject, type ProductActor, type ProductQuery } from "./access.js";
 import type { ProductModule } from "./module.js";
 import { contentDigest } from "./store.js";
-import { changeBotMemory, loadBotMemory, validateMemoryText } from "./bot-memory.js";
+import { changeBotMemory, loadBotMemory, migrateBotMemory, validateMemoryText } from "./bot-memory.js";
 
 type Source = { conversationId: string; messageId: string };
 type Memory = { id: string; revision: number; guidance: string; source?: Source; authorId?: string; createdAt?: string;
@@ -413,5 +413,15 @@ export async function botGuidance(module: ProductModule, actor: ProductActor, ch
     }
     if (assignments.length !== 1) throw new ProductError(404, "project_not_found", "Project not found.");
     return loadBotMemory(tx, conversation.projectId, assignments[0].id);
+  });
+}
+
+/** The Lead migration job for one project: announce earlier guidance that fits the memory limits and report what does not.
+ * An administrator runs it; it is safe to run again. */
+export async function migrateGuidanceToMemory(module: ProductModule, actor: ProductActor, projectId: string) {
+  if (actor.role !== "admin") throw new ProductError(403, "admin_required", "Only an administrator can migrate project memory.");
+  return module.database.begin(async tx => {
+    await requireProject(tx, actor, projectId, "feedback");
+    return migrateBotMemory(tx, projectId);
   });
 }

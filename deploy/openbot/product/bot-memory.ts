@@ -123,3 +123,75 @@ export async function changeBotMemory(tx: ProductQuery, scope: MemoryScope, chan
   }
   return { entryId: announced.id, revision: announced.revision, statementEntryId: statement.entryId, existing: false };
 }
+
+export type MemoryMigrationFlag = { assignmentId: string; entryId: string; reason: 'too-long' | 'unstructured' | 'unsafe' };
+
+/**
+ * One-time job that brings guidance recorded before bot memory had limits into the thread. Each current entry that already
+ * fits the limits is announced as remembered, with the user message it came from, so the user can see it. An entry that does
+ * not fit is never rewritten or shortened: it stays as it was and the Team Lead gets a notice naming the entry and the reason,
+ * without its text. Superseded and removed revisions, and entries with no user message in a thread, are skipped. A rerun
+ * announces nothing twice, because an announced revision has a statement and a notice has a fixed idempotency key.
+ */
+export async function migrateBotMemory(tx: ProductQuery, projectId: string) {
+  const config = await readEntryConfig(tx, projectId);
+  const [settings] = await tx.unsafe<{ limits: NonNullable<Blueprint['business']>['memoryLimits'] }>(`
+    select b.definition#>'{business,memoryLimits}' as limits from bp_projects p join bp_blueprint_versions b
+      on (p.blueprint_key,p.blueprint_version)=(b.blueprint_key,b.version) where p.id=$1`, [projectId]);
+  const [chat] = await tx.unsafe<{ leadAssignmentId: string }>(`select team_lead_assignment_id as "leadAssignmentId" from bp_project_chats
+    where project_id=$1 and team_lead_assignment_id is not null limit 1`, [projectId]);
+  if (!config || !settings?.limits || !chat) throw invalid('This project does not declare bot memory limits.');
+  const entries = await tx.unsafe<{ assignmentId: string; role: string; entryId: string; revision: number; guidance: string;
+    applicability: string | null; channelId: string | null; threadId: string | null; sourceEntryId: string | null; userId: string | null }>(`/*memory:migrate-list*/
+    select e.assignment_id as "assignmentId",a.role_key as role,e.id as "entryId",r.revision,r.guidance,r.applicability,
+      r.feedback_source->>'conversationId' as "channelId",src.thread_id as "threadId",src.entry_id as "sourceEntryId",src.author_user_id as "userId"
+    from bp_memory_entries e
+    join bp_memory_revisions r on (r.project_id,r.assignment_id,r.entry_id,r.revision)=(e.project_id,e.assignment_id,e.id,e.current_revision)
+    join bp_assignments a on (a.project_id,a.id)=(e.project_id,e.assignment_id)
+    left join bp_thread_entries src on src.project_id=e.project_id and src.legacy_source='lead-message'
+      and src.legacy_id=r.feedback_source->>'messageId' and src.author_kind='user'
+    where e.project_id=$1 and r.change_kind<>'removed' and not exists (
+      select 1 from bp_memory_statements s where (s.project_id,s.assignment_id,s.entry_id,s.revision)=(e.project_id,e.assignment_id,e.id,r.revision))
+    order by r.created_at,e.id`, [projectId]);
+  const migrated: { assignmentId: string; entryId: string }[] = [], flagged: MemoryMigrationFlag[] = [];
+  let skipped = 0;
+  for (const entry of entries) {
+    if (!entry.threadId || !entry.sourceEntryId || !entry.userId) { skipped++; continue; }
+    const [problem, ...rest] = entry.guidance.split(' → ');
+    const resolution = rest.join(' → '), appliesWhen = entry.applicability?.trim() ?? '';
+    let reason: MemoryMigrationFlag['reason'] | undefined;
+    if (!problem.trim() || !resolution.trim() || !appliesWhen) reason = 'unstructured';
+    else {
+      try { validateMemoryText({ problem, resolution, appliesWhen }, settings.limits.maxChars); }
+      catch (error) { reason = error instanceof ProductError && /characters/.test(error.message) ? 'too-long' : 'unsafe'; }
+    }
+    await tx.unsafe('select pg_advisory_xact_lock(hashtextextended($1,0))', [`thread-entries:${projectId}:${entry.threadId}`]);
+    if (reason) {
+      const notice = await acceptEntry(tx, config, {
+        projectId, threadId: entry.threadId, author: { kind: 'system' }, answersEntryId: entry.sourceEntryId,
+        idempotencyKey: `memory-migration-flag:${entry.assignmentId}:${entry.entryId}:${entry.revision}`,
+        recipients: [{ kind: 'bot', assignmentId: chat.leadAssignmentId }],
+        summary: `The ${entry.role} assistant has remembered guidance (entry ${entry.entryId}) that cannot be carried into its limited memory as written (${reason}). It was left unchanged. Ask the user to shorten or remove it.`,
+      });
+      if (!notice.ok) throw invalid('The memory migration notice could not be posted in the thread.');
+      flagged.push({ assignmentId: entry.assignmentId, entryId: entry.entryId, reason });
+      continue;
+    }
+    const text = validateMemoryText({ problem, resolution, appliesWhen }, settings.limits.maxChars);
+    const statement = await acceptEntry(tx, config, {
+      projectId, threadId: entry.threadId, answersEntryId: entry.sourceEntryId,
+      idempotencyKey: `memory-migration:${entry.assignmentId}:${entry.entryId}:${entry.revision}`,
+      author: { kind: 'bot', assignmentId: entry.assignmentId, role: entry.role },
+      recipients: [{ kind: 'user', userId: entry.userId }],
+      summary: `Remembered: ${text.guidance}. Applies when ${text.appliesWhen}.`,
+      records: [{ type: 'memory-statement', payload: { entryId: entry.entryId, problem: text.problem, resolution: text.resolution,
+        appliesWhen: text.appliesWhen, sourceEntryId: entry.sourceEntryId } }],
+    });
+    if (!statement.ok) throw invalid('The memory statement could not be posted in this thread.');
+    await tx.unsafe(`insert into bp_memory_statements(project_id,assignment_id,entry_id,revision,thread_id,statement_entry_id,source_entry_id)
+      values($1,$2,$3,$4,$5,$6,$7) on conflict do nothing`,
+    [projectId, entry.assignmentId, entry.entryId, entry.revision, entry.threadId, statement.entryId, entry.sourceEntryId]);
+    migrated.push({ assignmentId: entry.assignmentId, entryId: entry.entryId });
+  }
+  return { migrated, flagged, skipped };
+}
