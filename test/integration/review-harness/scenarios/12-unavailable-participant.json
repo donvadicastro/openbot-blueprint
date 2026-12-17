@@ -12,34 +12,14 @@
     "round": 1,
     "participants": [
       "pm",
-      "qa"
+      "qa",
+      "architect"
     ],
     "extraRoles": [
-      "architect",
-      "business-analyst"
+      "architect"
     ]
   },
   "steps": [
-    {
-      "actor": "bot:team-lead",
-      "action": "post",
-      "type": "participant-proposal",
-      "to": [
-        "user",
-        "pm",
-        "qa"
-      ],
-      "payload": {
-        "stage": "brief",
-        "round": 1,
-        "participants": [
-          {
-            "role": "architect",
-            "reason": "Checks the design constraints early."
-          }
-        ]
-      }
-    },
     {
       "actor": "bot:architect",
       "action": "post",
@@ -120,12 +100,60 @@
       }
     },
     {
-      "actor": "engine",
-      "action": "substitute",
-      "role": "qa",
-      "substitute": "business-analyst",
-      "reason": "Qualified to write cases",
+      "actor": "user",
+      "action": "post",
+      "type": "participant-change",
+      "to": [
+        "team-lead"
+      ],
+      "payload": {
+        "stage": "brief",
+        "round": 1,
+        "reason": "QA is out of reach",
+        "add": [],
+        "remove": [
+          "qa"
+        ]
+      },
+      "note": "Deleting the QA slot is refused. Only a substitution is allowed."
+    },
+    {
+      "actor": "user",
+      "action": "post",
+      "type": "participant-change",
+      "to": [
+        "team-lead"
+      ],
+      "payload": {
+        "stage": "brief",
+        "round": 1,
+        "reason": "Qualified to write cases",
+        "add": [
+          "business-analyst"
+        ],
+        "remove": [
+          "qa"
+        ]
+      },
       "note": "The user substitutes a qualified role. The slot is never deleted."
+    },
+    {
+      "actor": "bot:business-analyst",
+      "action": "post",
+      "type": "confidence-assessment",
+      "to": [
+        "team-lead"
+      ],
+      "payload": {
+        "stage": "brief",
+        "round": 1,
+        "score": 9,
+        "explanation": "The cases cover the stated scope.",
+        "items": [
+          "r1"
+        ],
+        "inputDigest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      }
     }
   ],
   "expect": {
@@ -153,18 +181,36 @@
         "named": [
           "qa"
         ]
+      },
+      {
+        "after": 7,
+        "blockers": [
+          "missing-score"
+        ]
+      },
+      {
+        "after": 8,
+        "blockers": [
+          "no-acknowledgment"
+        ]
       }
     ],
     "refused": [
       {
         "step": 6,
-        "rule": "minimum-participant",
-        "note": "Deleting the QA slot is refused. Only a substitution is allowed."
+        "rule": "minimum_participant"
       }
     ],
+    "participants": {
+      "final": [
+        "pm",
+        "business-analyst"
+      ]
+    },
     "silence": {
       "role": "architect",
       "result": "Blocked and named in the thread until removed or scored"
     }
-  }
+  },
+  "runner": "stage"
 }

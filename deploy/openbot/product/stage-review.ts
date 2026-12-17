@@ -216,15 +216,36 @@ export async function applyProjection(tx: ProductQuery, thread: { projectId: str
       case "participants-changed": {
         if (!write.reason.trim()) throw refuse("reason_required", "A change to the participants needs a reason.");
         if ([...write.add, ...write.remove].some(role => !options.roster.includes(role))) throw refuse("invalid_participants", "A named role is not on this project.");
-        if (write.remove.length) {
+        // A role that is added while an unavailable minimum participant is removed takes that participant's slot
+        const substitutes: string[] = [], replacedRoles: string[] = [];
+        if (write.remove.length && write.add.length) {
+          const unavailable = await tx.unsafe<{ role: string }>(`/*review:participant-unavailable-read*/ select role from bp_stage_participants
+            where project_id=$1 and thread_id=$2 and stage=$3 and round=$4 and role in(select jsonb_array_elements_text($5::text::jsonb)) and slot_kind='minimum' and state='unavailable' order by role`,
+          [...at, write.stage, write.round, json(write.remove)]);
+          if (unavailable.length > write.add.length) throw refuse("minimum_participant", "Name a qualified role to take the place of each unavailable fixed participant.");
+          for (const [index, { role }] of unavailable.entries()) {
+            const substitute = write.add[index];
+            // The replaced slot records who took it over, and the substitute takes a fresh minimum slot
+            await tx.unsafe(`/*review:participant-substitute*/ update bp_stage_participants
+              set state='substituted',substitutes_role=$5,change_reason=$6,changed_by_kind='user',changed_by_ref=$7,change_entry_id=$8,updated_at=clock_timestamp()
+              where project_id=$1 and thread_id=$2 and stage=$3 and round=$4 and role=$9`, [...at, write.stage, write.round, substitute, write.reason.trim(), write.userId, write.sourceEntryId, role]);
+            await tx.unsafe(`/*review:participant-substitute-add*/ insert into bp_stage_participants(project_id,thread_id,stage,round,role,slot_kind,reason,proposal_entry_id)
+              values ($1,$2,$3,$4,$5,'minimum',$6,$7) on conflict (project_id,thread_id,stage,round,role) do nothing`,
+            [...at, write.stage, write.round, substitute, write.reason.trim(), write.sourceEntryId]);
+            substitutes.push(substitute);
+            replacedRoles.push(role);
+          }
+        }
+        const removing = write.remove.filter(role => !replacedRoles.includes(role));
+        if (removing.length) {
           const removed = await tx.unsafe<{ role: string }>(`/*review:participant-remove*/ update bp_stage_participants
             set state='removed',change_reason=$6,changed_by_kind='user',changed_by_ref=$7,change_entry_id=$8,updated_at=clock_timestamp()
             where project_id=$1 and thread_id=$2 and stage=$3 and round=$4 and role in(select jsonb_array_elements_text($5::text::jsonb)) and slot_kind='added' and state<>'removed'
-            returning role`, [...at, write.stage, write.round, json(write.remove), write.reason.trim(), write.userId, write.sourceEntryId]);
+            returning role`, [...at, write.stage, write.round, json(removing), write.reason.trim(), write.userId, write.sourceEntryId]);
           // A minimum participant is substituted, never removed
-          if (removed.length !== new Set(write.remove).size) throw refuse("minimum_participant", "A fixed participant cannot be removed. Substitute it instead.");
+          if (removed.length !== new Set(removing).size) throw refuse("minimum_participant", "A fixed participant cannot be removed. Substitute it instead.");
         }
-        for (const role of write.add) {
+        for (const role of write.add.filter(role => !substitutes.includes(role))) {
           await tx.unsafe(`/*review:participant-readd*/ insert into bp_stage_participants(project_id,thread_id,stage,round,role,slot_kind,reason,proposal_entry_id,changed_by_kind,changed_by_ref,change_entry_id)
             values ($1,$2,$3,$4,$5,'added',$6,$7,'user',$8,$7)
             on conflict (project_id,thread_id,stage,round,role) do update

@@ -14,7 +14,7 @@ import type { ProductActor } from '/app/server/src/product/access.ts';
 import type { StageScenario } from './scenario.ts';
 
 /** The expectation keys this runner can check. A scenario that declares any other key is reported pending, never passed. */
-const supported = new Set(['refused', 'entries', 'deliveries', 'stateChange', 'newEntriesFromRejected', 'means', 'eligibility', 'participants', 'findings', 'blockers', 'userScoresRequested', 'mustNotHappen', 'acknowledgments', 'acknowledgmentRecords', 'handoffs', 'phaseStarts', 'duplicateWork', 'state', 'notices', 'approvals', 'rounds', 'afterStep']);
+const supported = new Set(['refused', 'entries', 'deliveries', 'stateChange', 'newEntriesFromRejected', 'means', 'eligibility', 'participants', 'findings', 'blockers', 'userScoresRequested', 'mustNotHappen', 'acknowledgments', 'acknowledgmentRecords', 'handoffs', 'phaseStarts', 'duplicateWork', 'state', 'notices', 'approvals', 'rounds', 'afterStep', 'stages', 'silence']);
 
 /** The "must not happen" statements this runner can check. */
 const forbidden = new Set(['a phase start', 'a later stage opening', 'a stage advance', 'an acknowledgment record for any of the three replies']);
@@ -236,13 +236,18 @@ async function runCase(database: ProductDatabase, actor: ProductActor, thread: {
     allAttempts.push({ phase, ...attempt });
     return attempt;
   };
-  // How many phase assignments exist after each step, for scenarios that name the state a step leaves
-  const assignedAfter = new Map<number, number>();
-  const evaluationAfter = new Map<number, { mean: number | null; blockers: string[]; scores: Record<string, number> } | undefined>();
-  const currentEvaluation = async () => {
+  type Seen = { mean: number | null; blockers: string[]; scores: Record<string, number>; unavailable: string[]; counted: string[] };
+  const evaluationAfter = new Map<number, Seen | undefined>();
+  const currentEvaluation = async (): Promise<Seen | undefined> => {
     const review = (await database.begin(tx => readThreadReviews(tx, thread))).find(item => item.stage === scenario.setup.stage);
-    return review && 'evaluation' in review ? review.evaluation as { mean: number | null; blockers: string[]; scores: Record<string, number> } : undefined;
+    if (!review || !('evaluation' in review)) return undefined;
+    const participants = review.participants as { role: string; state: string }[];
+    return { ...(review.evaluation as { mean: number | null; blockers: string[]; scores: Record<string, number> }),
+      unavailable: participants.filter(item => item.state === 'unavailable').map(item => item.role),
+      counted: participants.filter(item => !['removed', 'substituted'].includes(item.state)).map(item => item.role) };
   };
+  // The assignments counted after each step, for scenarios that name the state a step leaves
+  const assignedAfter = new Map<number, number>();
   const countAssigned = async () => Number((await database.unsafe<{ count: string }>('select count(*) from bp_phase_assignments where project_id=$1 and thread_id=$2', [projectId, threadId]))[0].count);
   const outcomes: StepOutcome[] = [];
   let beforeRejection: string | undefined, afterRejection: string | undefined;
@@ -415,7 +420,7 @@ async function runCase(database: ProductDatabase, actor: ProductActor, thread: {
     }
   }
   if (expect.participants?.final) {
-    const roles = (state && 'participants' in state ? state.participants : []).filter((item: { state: string }) => item.state !== 'removed').map((item: { role: string }) => item.role).sort();
+    const roles = (state && 'participants' in state ? state.participants : []).filter((item: { state: string }) => !['removed', 'substituted'].includes(item.state)).map((item: { role: string }) => item.role).sort();
     const wanted = [...expect.participants.final].sort();
     if (JSON.stringify(roles) !== JSON.stringify(wanted)) issues.push(`The participants are ${roles.join(', ')}, not ${wanted.join(', ')}.`);
   }
@@ -500,6 +505,12 @@ async function runCase(database: ProductDatabase, actor: ProductActor, thread: {
     if (seen.mean !== wanted.mean) issues.push(`After step ${step} the mean is ${seen.mean}, not ${wanted.mean}.`);
     for (const blocker of wanted.blockers ?? []) if (!seen.blockers.includes(blocker)) issues.push(`After step ${step} the stage is not blocked by ${blocker}.`);
     if (wanted.earlierScoresCounted === false && Object.keys(seen.scores).length) issues.push(`After step ${step} earlier scores still count (${Object.keys(seen.scores).join(', ')}).`);
+  }
+  for (const wanted of (expect.stages ?? []) as { after: number; blockers: string[]; named?: string[] }[]) {
+    const seen = evaluationAfter.get(wanted.after);
+    if (!seen) { issues.push(`The stage has no state after step ${wanted.after}.`); continue; }
+    if (JSON.stringify([...seen.blockers].sort()) !== JSON.stringify([...wanted.blockers].sort())) issues.push(`After step ${wanted.after} the blockers are ${seen.blockers.join(', ') || 'none'}, not ${wanted.blockers.join(', ')}.`);
+    if (wanted.named && JSON.stringify([...seen.unavailable].sort()) !== JSON.stringify([...wanted.named].sort())) issues.push(`After step ${wanted.after} the unavailable participants are ${seen.unavailable.join(', ') || 'none'}, not ${wanted.named.join(', ')}.`);
   }
   const roundRows = await database.unsafe<{ round: number; closed: boolean; direction: string | null }>(
     'select round,closed_at is not null as closed,direction from bp_stage_rounds where project_id=$1 and thread_id=$2 and stage=$3 order by round', [projectId, threadId, scenario.setup.stage]);
