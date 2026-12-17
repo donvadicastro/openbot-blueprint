@@ -15,7 +15,7 @@ import type { ProductActor } from '/app/server/src/product/access.ts';
 import type { StageScenario } from './scenario.ts';
 
 /** The expectation keys this runner can check. A scenario that declares any other key is reported pending, never passed. */
-const supported = new Set(['refused', 'entries', 'deliveries', 'stateChange', 'newEntriesFromRejected', 'means', 'eligibility', 'participants', 'findings', 'blockers', 'userScoresRequested', 'mustNotHappen', 'acknowledgments', 'acknowledgmentRecords', 'handoffs', 'phaseStarts', 'duplicateWork', 'state', 'notices', 'approvals', 'rounds', 'afterStep', 'stages', 'silence', 'assessments', 'stageRounds', 'quiet', 'questions', 'briefText', 'reminders', 'awaiting', 'requestStates', 'reminderSkipped', 'inputHandoffs']);
+const supported = new Set(['refused', 'entries', 'deliveries', 'stateChange', 'newEntriesFromRejected', 'means', 'eligibility', 'participants', 'findings', 'blockers', 'userScoresRequested', 'mustNotHappen', 'acknowledgments', 'acknowledgmentRecords', 'handoffs', 'phaseStarts', 'duplicateWork', 'state', 'notices', 'approvals', 'rounds', 'afterStep', 'stages', 'silence', 'assessments', 'stageRounds', 'quiet', 'questions', 'briefText', 'reminders', 'awaiting', 'requestStates', 'reminderSkipped', 'inputHandoffs', 'receipts', 'reviewRequestEntries']);
 
 /** The "must not happen" statements this runner can check. */
 const forbidden = new Set(['a phase start', 'a later stage opening', 'a stage advance', 'an acknowledgment record for any of the three replies']);
@@ -138,6 +138,19 @@ async function runCase(database: ProductDatabase, actor: ProductActor, thread: {
       idempotencyKey: randomUUID(), recipients: recipients(scenario.setup.participants), records: [request], summary: composeSummary(config.types, [request], 'Fixture review request.') }));
     if (!requested.ok) throw new Error(`The fixture could not request the review: ${requested.rejection.rule}`);
   }
+  // Work under review for a scenario that does not start presented: an artifact revision the review request can name
+  let workSeeded = Boolean(scenario.setup.presented);
+  const ensureWork = async () => {
+    if (workSeeded) return;
+    workSeeded = true;
+    const [project] = await database.unsafe<{ definition: { business: { reviewStages: { id: string; reviewedRecord: string }[] } } }>(
+      `select b.definition from bp_projects p join bp_blueprint_versions b on (p.blueprint_key,p.blueprint_version)=(b.blueprint_key,b.version) where p.id=$1`, [projectId]);
+    const reviewed = project.definition.business.reviewStages.find(stage => stage.id === scenario.setup.stage)?.reviewedRecord;
+    await database.begin(async tx => {
+      await tx.unsafe("insert into bp_artifacts(project_id,id,type_key,source,status) values($1,$2,$3,'{}'::jsonb,'supplied')", [projectId, work.artifactId, reviewed]);
+      await tx.unsafe('insert into bp_artifact_revisions(project_id,artifact_id,id,digest,payload,created_by) values($1,$2,$3,$3,$4::text::jsonb,$5)', [projectId, work.artifactId, work.revisionId, '{}', actor.id]);
+    });
+  };
   // TEAM_LEAD presents the result once the participants have scored, as it does before the user acknowledges
   const present = async () => {
     if (!scenario.setup.presented || presentedResult) return;
@@ -349,6 +362,21 @@ async function runCase(database: ProductDatabase, actor: ProductActor, thread: {
       const entryId = answered.message.ok ? answered.message.entryId : undefined;
       outcomes.push({ step: index + 1, ok: answered.message.ok, entryId, created: entryId ? 1 : 0 }); sent.push(entryId); continue;
     }
+    if (step.action === 'provider-receipt') {
+      // The provider writes the receipt of a declared method step; the harness stands in for it, as the fixtures do
+      const [project] = await database.unsafe<{ definition: { business: { methods?: { role: string; stage: string; steps: { id: string; tool: string }[] }[] } } }>(
+        `select b.definition from bp_projects p join bp_blueprint_versions b on (p.blueprint_key,p.blueprint_version)=(b.blueprint_key,b.version) where p.id=$1`, [projectId]);
+      const method = project.definition.business.methods?.find(item => item.stage === scenario.setup.stage && item.role === step.role);
+      const declared = method?.steps.find(item => item.id === step.step);
+      if (!method || !declared) throw new Error(`${scenario.id} names a method step that the blueprint does not declare: ${step.role}/${step.step}`);
+      await ensureRun();
+      await database.begin(async tx => {
+        const [occurrence] = await tx.unsafe<{ id: string }>('select id from bp_phase_occurrences where project_id=$1 and run_id=$2 order by occurrence desc limit 1', [projectId, seededRun]);
+        await tx.unsafe(`insert into bp_method_provider_receipts(project_id,run_id,occurrence_id,attempt,thread_id,stage,round,role,step_key,tool_key,tool_version,exit_code,parameter_digest,result_digest)
+          values($1,$2,$3,1,$4,$5,$6,$7,$8,$9,'1.0.0',0,$10,$10)`, [projectId, seededRun, occurrence.id, threadId, scenario.setup.stage, scenario.setup.round, method.role, declared.id, declared.tool, '1'.repeat(64)]);
+      });
+      outcomes.push({ step: index + 1, ok: true, created: 0 }); sent.push(undefined); continue;
+    }
     if (step.action === 'finish-phase') {
       // The stage is acknowledged and nothing else is posted
       await advanceStage(scenario.setup.stage, true);
@@ -384,6 +412,7 @@ async function runCase(database: ProductDatabase, actor: ProductActor, thread: {
     if (step.action !== 'post' || !step.type || !step.to) throw new Error(`Unsupported step in ${scenario.id}: ${step.actor} ${step.action}`);
     if (step.actor === 'user') await present();
     const payload = expand(step.payload ?? {});
+    if (payload.work === '$work') { await ensureWork(); payload.work = work; }
     const record = { type: step.type, payload };
     if (step.type === 'phase-assignment') {
       await ensureRun();
@@ -441,6 +470,16 @@ async function runCase(database: ProductDatabase, actor: ProductActor, thread: {
       && wanted.to.every((role: string) => entry.recipients.some(recipient => recipient.role === role || (role === 'user' && recipient.kind === 'user')))
       && (!wanted.summaryCanonical || entry.summary.startsWith(wanted.summaryCanonical)));
     if (!found) issues.push(`No ${wanted.type} entry from ${wanted.from} to ${wanted.to.join(', ')}.`);
+  }
+  for (const wanted of expect.receipts ?? []) {
+    const [row] = await database.unsafe<{ tool: string; version: string; exit: number }>(`select tool_key as tool,tool_version as version,exit_code as exit from bp_method_provider_receipts
+      where project_id=$1 and thread_id=$2 and role=$3 and step_key=$4`, [projectId, threadId, wanted.role, wanted.step]);
+    if (!row) issues.push(`No provider receipt for ${wanted.role} step ${wanted.step}.`);
+    else if (row.tool !== wanted.tool || !row.version || row.exit !== 0) issues.push(`The receipt for ${wanted.step} does not record tool ${wanted.tool}, a version and exit 0.`);
+  }
+  if (expect.reviewRequestEntries !== undefined) {
+    const count = entries.filter(entry => entry.records.some(record => record.type === 'review-request')).length;
+    if (count !== expect.reviewRequestEntries) issues.push(`${count} review request entries were recorded, not ${expect.reviewRequestEntries}.`);
   }
   for (const wanted of expect.deliveries ?? []) {
     if (wanted.entry) {

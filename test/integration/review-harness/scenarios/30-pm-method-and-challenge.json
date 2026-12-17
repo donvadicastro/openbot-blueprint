@@ -1,6 +1,7 @@
 {
   "id": "S30",
   "number": 30,
+  "runner": "stage",
   "title": "PM method and challenge",
   "covers": [
     "FR-025",
@@ -22,65 +23,67 @@
       "text": "Add a CSV export to the task list"
     },
     {
-      "actor": "bot:pm",
-      "action": "run-method-tool",
-      "method": "specification",
-      "step": "draft"
-    },
-    {
-      "actor": "bot:pm",
-      "action": "run-method-tool",
-      "method": "specification",
-      "step": "edge-case-challenge"
-    },
-    {
-      "actor": "bot:pm",
+      "actor": "bot:team-lead",
       "action": "post",
-      "type": "brief-structure",
+      "type": "review-request",
       "to": [
-        "team-lead",
+        "pm",
         "qa"
       ],
       "payload": {
-        "briefRevision": "1",
+        "stage": "brief",
+        "round": 1,
+        "work": "$work",
+        "areas": [
+          "functional"
+        ],
         "items": [
-          {
-            "id": "r1",
-            "kind": "requirement",
-            "text": "CSV export",
-            "areas": [
-              "functional"
-            ]
-          },
-          {
-            "id": "r2",
-            "kind": "acceptance-case",
-            "text": "Empty export has headers only",
-            "areas": [
-              "functional"
-            ]
-          }
+          "r1"
+        ]
+      },
+      "note": "The PM has not run the declared method, so the request is refused"
+    },
+    {
+      "actor": "bot:pm",
+      "action": "provider-receipt",
+      "role": "pm",
+      "step": "specify"
+    },
+    {
+      "actor": "bot:team-lead",
+      "action": "post",
+      "type": "review-request",
+      "to": [
+        "pm",
+        "qa"
+      ],
+      "payload": {
+        "stage": "brief",
+        "round": 1,
+        "work": "$work",
+        "areas": [
+          "functional"
+        ],
+        "items": [
+          "r1"
         ]
       }
     }
   ],
   "expect": {
-    "evidence": [
+    "refused": [
       {
-        "step": "draft",
-        "writtenBy": "provider",
-        "methodAndVersionRecorded": true
-      },
-      {
-        "step": "edge-case-challenge",
-        "writtenBy": "provider",
-        "methodAndVersionRecorded": true
+        "step": 2,
+        "rule": "method_evidence_missing"
       }
     ],
-    "order": [
-      "edge-case-challenge",
-      "brief-structure"
+    "receipts": [
+      {
+        "role": "pm",
+        "step": "specify",
+        "tool": "spec-workflow"
+      }
     ],
-    "reviewRequestsBeforeChallenge": 0
+    "reviewRequestEntries": 1
   }
 }
