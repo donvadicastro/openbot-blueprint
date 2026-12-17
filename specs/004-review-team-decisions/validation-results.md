@@ -236,3 +236,10 @@ Against the throwaway cluster (migrations 001 to 049, stand-in `channel_membersh
 - Change: the derivation of open requests and of a reminder target moved out of `thread-bot-turns.ts` into `thread-deliveries.ts` (`readOpenRequests`, `readReminderTarget`), as the task requires. Behavior is unchanged. Nothing schedules a retry.
 - Tests: two new cases in `test/thread-deliveries.test.js` (open requests exclude answered deliveries, reminders and other authors; the reminder target counts earlier reminders and excludes phase assignments and other authors). `npm run check`: 387 tests, 381 pass, 0 fail.
 - Not run on Docker: the SQL is unchanged apart from `limit $4` (was a literal 20); the server typecheck and the harness were not re-run for this change.
+
+## T028 phase from an assignment delivery
+
+- Audit: in a reviewed run, a phase claims only through `requirePhaseDelivery` (`phase-activity.ts`, `native-action.ts`); the task is the assignment entry itself and the result is posted as the bot's reply entry by `recordAssignedResult` (`phase-transition.ts`). The engine start (`workflow-engine.ts`) only starts the run; the first phase still waits for a current assignment.
+- Change: the reply no longer falls back to canned text ("I completed the assigned phase."). A reviewed phase that ends without a summary or reason is refused as `invalid_reply`, and the phase prompt says the summary is required for assigned work.
+- Left as is: `recoverSavedCandidate` still supplies a fixed summary when it recovers an already saved candidate. It records work the bot did save and is not a bot reply to invent.
+- Verified with `npm run check` only (387 tests, 0 fail). Not run on Docker: the `invalid_reply` path for a missing summary has no scenario, and the engine files were not changed.

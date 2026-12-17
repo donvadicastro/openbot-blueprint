@@ -25,14 +25,16 @@ async function recordAssignedResult(tx: ProductQuery, request: PhaseRequest, pha
     select artifact_id as "artifactId",id as "revisionId" from bp_artifact_revisions
     where project_id=$1 and id in(select jsonb_array_elements_text($2::text::jsonb)) order by created_at,id limit 6`,
   [request.projectId, JSON.stringify(result.outputs.map(output => output.revisionId))]);
+  // The thread shows what the bot said. The system does not write a result on its behalf.
+  const said = result.summary?.trim() || result.reason?.trim();
+  if (!said) throw new ProductError(422, 'invalid_reply', 'The phase ended without a reply to record.');
   const reply = await acceptEntry(tx, config, {
     projectId: request.projectId, threadId: delivery.threadId, idempotencyKey: delivery.deliveryId, answersEntryId: delivery.entryId,
     author: { kind: 'bot', assignmentId: phase.assignmentId, role: phase.role.id },
     recipients: lead.id === phase.assignmentId ? [{ kind: 'user', userId: phase.actorId }] : [{ kind: 'bot', assignmentId: lead.id }],
     artifacts,
     ...(result.confidence ? { records: [{ type: 'response-confidence', payload: result.confidence }] } : {}),
-    summary: (result.summary?.trim() || result.reason?.trim() || (result.status === 'succeeded'
-      ? 'I completed the assigned phase.' : 'I could not complete the assigned phase.')).slice(0, 20000),
+    summary: said.slice(0, 20000),
   });
   if (!reply.ok) throw new ProductError(422, 'invalid_reply', 'The phase reply could not be recorded.');
   const brief = result.outputs.find(output => output.type === 'change-brief');
