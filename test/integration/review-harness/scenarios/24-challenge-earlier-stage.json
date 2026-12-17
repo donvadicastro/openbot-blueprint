@@ -15,8 +15,9 @@
       "qa",
       "engineer"
     ],
-    "priorStagesAcknowledged": [
+    "priorStages": [
       "brief",
+      "design",
       "implementation"
     ]
   },
@@ -26,7 +27,6 @@
       "action": "post",
       "type": "review-finding",
       "to": [
-        "pm",
         "team-lead"
       ],
       "payload": {
@@ -39,20 +39,65 @@
         "blocking": true,
         "againstStage": "brief"
       }
+    },
+    {
+      "actor": "engine",
+      "action": "attempt-phase-start",
+      "phase": "verify",
+      "note": "The earlier stages are back in review, so no phase starts from them"
     }
   ],
   "expect": {
-    "stages": {
-      "brief": "in-review",
-      "design": "in-review",
-      "implementation": "in-review",
-      "verification": "in-review",
-      "release": "in-review"
-    },
-    "work": {
-      "affected": "paused",
-      "independent": "running"
-    },
-    "resumption": "requires fresh acknowledgment"
-  }
+    "stageRounds": [
+      {
+        "stage": "brief",
+        "round": 2,
+        "open": true
+      },
+      {
+        "stage": "design",
+        "round": 2,
+        "open": true
+      },
+      {
+        "stage": "implementation",
+        "round": 2,
+        "open": true
+      },
+      {
+        "stage": "verification",
+        "round": 2,
+        "open": true
+      },
+      {
+        "stage": "brief",
+        "round": 1,
+        "closed": true
+      },
+      {
+        "stage": "design",
+        "round": 1,
+        "closed": true
+      },
+      {
+        "stage": "implementation",
+        "round": 1,
+        "closed": true
+      },
+      {
+        "stage": "verification",
+        "round": 1,
+        "closed": true
+      }
+    ],
+    "phaseStarts": [
+      {
+        "phase": "verify",
+        "allowed": false,
+        "step": 2,
+        "refusalNames": "implementation"
+      }
+    ]
+  },
+  "runner": "stage"
 }

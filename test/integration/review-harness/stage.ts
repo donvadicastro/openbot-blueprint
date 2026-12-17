@@ -14,7 +14,7 @@ import type { ProductActor } from '/app/server/src/product/access.ts';
 import type { StageScenario } from './scenario.ts';
 
 /** The expectation keys this runner can check. A scenario that declares any other key is reported pending, never passed. */
-const supported = new Set(['refused', 'entries', 'deliveries', 'stateChange', 'newEntriesFromRejected', 'means', 'eligibility', 'participants', 'findings', 'blockers', 'userScoresRequested', 'mustNotHappen', 'acknowledgments', 'acknowledgmentRecords', 'handoffs', 'phaseStarts', 'duplicateWork', 'state', 'notices', 'approvals', 'rounds', 'afterStep', 'stages', 'silence', 'assessments']);
+const supported = new Set(['refused', 'entries', 'deliveries', 'stateChange', 'newEntriesFromRejected', 'means', 'eligibility', 'participants', 'findings', 'blockers', 'userScoresRequested', 'mustNotHappen', 'acknowledgments', 'acknowledgmentRecords', 'handoffs', 'phaseStarts', 'duplicateWork', 'state', 'notices', 'approvals', 'rounds', 'afterStep', 'stages', 'silence', 'assessments', 'stageRounds']);
 
 /** The "must not happen" statements this runner can check. */
 const forbidden = new Set(['a phase start', 'a later stage opening', 'a stage advance', 'an acknowledgment record for any of the three replies']);
@@ -528,6 +528,12 @@ async function runCase(database: ProductDatabase, actor: ProductActor, thread: {
     if (wanted.closed !== undefined && row.closed !== wanted.closed) issues.push(`Round ${wanted.round} closed is ${row.closed}, not ${wanted.closed}.`);
     if (wanted.open !== undefined && row.closed === wanted.open) issues.push(`Round ${wanted.round} open is ${!row.closed}, not ${wanted.open}.`);
     if (wanted.direction !== undefined && row.direction !== wanted.direction) issues.push(`Round ${wanted.round} direction is "${row.direction}", not "${wanted.direction}".`);
+  }
+  for (const wanted of (expect.stageRounds ?? []) as { stage: string; round: number; open?: boolean; closed?: boolean }[]) {
+    const [row] = await database.unsafe<{ closed: boolean }>('select closed_at is not null as closed from bp_stage_rounds where project_id=$1 and thread_id=$2 and stage=$3 and round=$4', [projectId, threadId, wanted.stage, wanted.round]);
+    if (!row) { issues.push(`The ${wanted.stage} stage has no round ${wanted.round}.`); continue; }
+    if (wanted.open !== undefined && row.closed === wanted.open) issues.push(`The ${wanted.stage} round ${wanted.round} open is ${!row.closed}, not ${wanted.open}.`);
+    if (wanted.closed !== undefined && row.closed !== wanted.closed) issues.push(`The ${wanted.stage} round ${wanted.round} closed is ${row.closed}, not ${wanted.closed}.`);
   }
   for (const wanted of (expect.state ?? []) as { afterStep: number; label: string }[]) {
     const assigned = assignedAfter.get(wanted.afterStep);
