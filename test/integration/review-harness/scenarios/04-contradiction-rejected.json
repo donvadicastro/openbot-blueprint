@@ -6,6 +6,7 @@
     "FR-021"
   ],
   "blueprint": "software-development",
+  "runner": "stage",
   "setup": {
     "stage": "brief",
     "round": 1,
@@ -50,7 +51,7 @@
         ],
         "inputDigest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
       },
-      "text": "I score this 9/10 and it is ready"
+      "text": "The score is 9 and it is ready"
     }
   ],
   "expect": {

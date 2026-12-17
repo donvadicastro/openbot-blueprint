@@ -10,6 +10,7 @@ import { scriptedBots } from './scripted-bots.ts';
 import { runEscalation } from './escalation.ts';
 import { deliveryResult } from './result.ts';
 import { runMemory } from './memory.ts';
+import { runStage } from './stage.ts';
 
 const live = process.env.LIVE_REVIEW_MODEL === '1';
 const liveBots = live ? (await import('./live-bots.ts')).liveBots : undefined;
@@ -44,7 +45,7 @@ try {
       if (!config) throw new Error('The review blueprint has no entry configuration.');
       const assignments = await tx.unsafe<{ id: string; role: string }>('select id,role_key as role from bp_assignments where project_id=$1', [project.id]);
       const roles = new Map(assignments.map(assignment => [assignment.role, assignment.id]));
-      for (const step of scenario.runner === 'escalation' ? [] : scenario.steps) {
+      for (const step of scenario.runner === 'escalation' || scenario.runner === 'stage' ? [] : scenario.steps) {
         const message = await acceptEntry(tx, config, {
           projectId: project.id, threadId, summary: step.text, author: { kind: 'user', userId: actor.id },
           recipients: step.to.map(role => {
@@ -61,6 +62,12 @@ try {
       const result = await runEscalation(database, actor, { projectId: project.id, threadId }, scenario);
       console.log(JSON.stringify({ id: scenario.id, title: scenario.title, ...result }));
       if (result.status === 'fail') failures++;
+      continue;
+    }
+    if (scenario.runner === 'stage') {
+      const result = await runStage(database, actor, { projectId: project.id, threadId }, scenario);
+      console.log(JSON.stringify({ id: scenario.id, title: scenario.title, covers: scenario.covers, ...result }));
+      if (result.status !== 'pass') failures++;
       continue;
     }
     if (scenario.runner === 'memory') {

@@ -1,0 +1,114 @@
+import { randomUUID } from 'node:crypto';
+import { acceptReviewEntry, acceptUserReviewControl, readThreadReviews } from '/app/server/src/product/thread-review-entries.ts';
+import { readEntryConfig, readThreadEntries } from '/app/server/src/product/thread-entries.ts';
+import { composeSummary } from '/app/server/src/product/message-types.ts';
+import type { ProductDatabase } from '/app/server/src/product/store.ts';
+import type { ProductActor } from '/app/server/src/product/access.ts';
+import type { StageScenario } from './scenario.ts';
+
+/** The expectation keys this runner can check. A scenario that declares any other key is reported pending, never passed. */
+const supported = new Set(['refused', 'entries', 'deliveries', 'stateChange', 'newEntriesFromRejected', 'means']);
+
+type StepOutcome = { step: number; ok: boolean; rule?: string; entryId?: string; created: number };
+
+/**
+ * Runs a scenario as a thread of typed messages against the real review code and compares what the thread, the deliveries
+ * and the stage state show with what the scenario expects.
+ */
+export async function runStage(database: ProductDatabase, actor: ProductActor, thread: { projectId: string; threadId: string }, scenario: StageScenario) {
+  const unsupported = Object.keys(scenario.expect).filter(key => !supported.has(key));
+  if (unsupported.length) return { status: 'pending' as const, unsupported };
+  const { projectId, threadId } = thread;
+  const config = await database.begin(tx => readEntryConfig(tx, projectId));
+  if (!config) throw new Error('Review fixture has no blueprint configuration.');
+  const rows = await database.unsafe<{ id: string; role: string }>('select id,role_key as role from bp_assignments where project_id=$1', [projectId]);
+  const assignment = (role: string) => {
+    const id = rows.find(row => row.role === role)?.id;
+    if (!id) throw new Error(`Missing fixture role: ${role}`);
+    return id;
+  };
+  const recipients = (to: string[]) => to.map(role => role === 'user' ? { kind: 'user' as const, userId: actor.id } : { kind: 'bot' as const, assignmentId: assignment(role) });
+  const sent: (string | undefined)[] = [];
+  const expand = (payload: Record<string, unknown>) => Object.fromEntries(Object.entries(payload).map(([key, value]) => {
+    const match = typeof value === 'string' && /^\$step(\d+)$/.exec(value);
+    if (!match) return [key, value];
+    const entryId = sent[Number(match[1]) - 1];
+    if (!entryId) throw new Error(`Missing reference in ${scenario.id}: ${value}`);
+    return [key, entryId];
+  }));
+  // A text that is not itself canonical follows the canonical line, so only the extra claim is under test.
+  const summaryOf = (text: string | undefined, record: { type: string; payload: Record<string, unknown> }) =>
+    text?.startsWith('[') ? text : composeSummary(config.types, [record], text ?? 'Fixture review message');
+  const reviews = () => database.begin(async tx => JSON.stringify(await readThreadReviews(tx, thread)));
+  // TEAM_LEAD opens the round by proposing its participants; the blueprint's minimum roles join automatically.
+  const proposal = { type: 'participant-proposal', payload: { stage: scenario.setup.stage, round: scenario.setup.round,
+    participants: scenario.setup.participants.map(role => ({ role, reason: 'Fixture review participant.', minimum: !(scenario.setup.extraRoles ?? []).includes(role) })) } };
+  const opened = await database.begin(tx => acceptReviewEntry(tx, actor, { ...thread, author: { kind: 'bot', assignmentId: assignment('team-lead'), role: 'team-lead' },
+    idempotencyKey: randomUUID(), recipients: recipients(['user']), records: [proposal], summary: composeSummary(config.types, [proposal], 'Fixture participants.') }));
+  if (!opened.ok) throw new Error(`The fixture could not open the ${scenario.setup.stage} round: ${opened.rejection.rule}`);
+  const outcomes: StepOutcome[] = [];
+  let beforeRejection: string | undefined, afterRejection: string | undefined;
+  const authored = async () => (await database.begin(tx => readThreadEntries(tx, projectId, threadId))).filter(entry => entry.authorKind !== 'system').length;
+  for (const [index, step] of scenario.steps.entries()) {
+    if (step.action !== 'post' || !step.type || !step.to) throw new Error(`Unsupported step in ${scenario.id}: ${step.actor} ${step.action}`);
+    const payload = expand(step.payload ?? {});
+    const record = { type: step.type, payload };
+    const before = await reviews();
+    const authoredBefore = await authored();
+    const role = step.actor.replace('bot:', '');
+    let result: { ok: true; entryId: string } | { ok: false; rejection: { code: string; rule: string } } | undefined, code: string | undefined;
+    try {
+      result = step.actor === 'user'
+        ? await database.begin(tx => acceptUserReviewControl(tx, actor, thread, { key: randomUUID(), type: step.type!, payload }, assignment('team-lead'))) as typeof result
+        : await database.begin(tx => acceptReviewEntry(tx, actor, {
+          ...thread, author: { kind: 'bot', assignmentId: assignment(role), role }, idempotencyKey: randomUUID(),
+          recipients: recipients(step.to!), records: [record], summary: summaryOf(step.text, record),
+        })) as typeof result;
+    } catch (error) {
+      if (!(error instanceof Error && 'code' in error)) throw error;
+      code = String(error.code);
+    }
+    const created = await authored() - authoredBefore;
+    if (result?.ok) { sent.push(result.entryId); outcomes.push({ step: index + 1, ok: true, entryId: result.entryId, created }); continue; }
+    sent.push(undefined);
+    outcomes.push({ step: index + 1, ok: false, rule: result && !result.ok ? result.rejection.code : code, created });
+    if (beforeRejection === undefined) beforeRejection = before;
+    afterRejection = await reviews();
+  }
+  const entries = await database.begin(tx => readThreadEntries(tx, projectId, threadId));
+  const state = (await database.begin(tx => readThreadReviews(tx, thread))).find(review => review.stage === scenario.setup.stage);
+  const issues: string[] = [];
+  const expect = scenario.expect as Record<string, any>;
+  for (const refusal of expect.refused ?? []) {
+    const outcome = outcomes[refusal.step - 1];
+    if (!outcome || outcome.ok || outcome.rule !== refusal.rule) issues.push(`Step ${refusal.step} was expected to be refused with ${refusal.rule}, not ${outcome?.ok ? 'accepted' : outcome?.rule}.`);
+  }
+  for (const wanted of expect.entries ?? []) {
+    const found = entries.some(entry => (wanted.type === 'message-rejection' ? entry.authorKind === 'system' && entry.summary.includes('was not recorded') : entry.records.some(record => record.type === wanted.type))
+      && (wanted.from === 'system' ? entry.authorKind === 'system' : entry.authorRole === wanted.from)
+      && wanted.to.every((role: string) => entry.recipients.some(recipient => recipient.role === role || (role === 'user' && recipient.kind === 'user')))
+      && (!wanted.summaryCanonical || entry.summary.startsWith(wanted.summaryCanonical)));
+    if (!found) issues.push(`No ${wanted.type} entry from ${wanted.from} to ${wanted.to.join(', ')}.`);
+  }
+  for (const wanted of expect.deliveries ?? []) {
+    const count = await database.unsafe<{ count: string }>(`select count(*) from bp_thread_deliveries d join bp_assignments a on (a.project_id,a.id)=(d.project_id,d.recipient_assignment_id)
+      join bp_thread_entries e on (e.project_id,e.thread_id,e.entry_id)=(d.project_id,d.thread_id,d.entry_id)
+      where d.project_id=$1 and d.thread_id=$2 and a.role_key=$3 and e.author_kind='bot'`, [projectId, threadId, wanted.role]);
+    if (Number(count[0].count) !== wanted.count) issues.push(`${wanted.role} has ${count[0].count} deliveries, not ${wanted.count}.`);
+  }
+  if (expect.stateChange === false && beforeRejection !== undefined && beforeRejection !== afterRejection) issues.push('A refused message changed the review state.');
+  if (expect.newEntriesFromRejected !== undefined) {
+    for (const outcome of outcomes.filter(item => !item.ok)) {
+      if (outcome.created !== expect.newEntriesFromRejected) issues.push(`Refused step ${outcome.step} created ${outcome.created} entries, not ${expect.newEntriesFromRejected}.`);
+    }
+  }
+  for (const wanted of expect.means ?? []) {
+    if (!state || !('evaluation' in state)) { issues.push(`The ${scenario.setup.stage} stage has no state.`); continue; }
+    // The gate reports a mean only once every participant has scored, so a partial set is compared by its scores.
+    const scores = Object.values(state.evaluation.scores as Record<string, number>).sort((a, b) => a - b);
+    const mean = state.evaluation.mean ?? (scores.length ? scores.reduce((sum, score) => sum + score, 0) / scores.length : null);
+    if (JSON.stringify(scores) !== JSON.stringify([...wanted.scores].sort((a: number, b: number) => a - b))) issues.push(`The recorded scores are ${scores.join(', ')}, not ${wanted.scores.join(', ')}.`);
+    else if (mean !== wanted.mean) issues.push(`The stage mean is ${mean}, not ${wanted.mean}.`);
+  }
+  return { status: issues.length ? 'fail' as const : 'pass' as const, issues, outcomes, entries, state };
+}

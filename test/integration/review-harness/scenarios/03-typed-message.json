@@ -6,6 +6,7 @@
     "FR-021"
   ],
   "blueprint": "software-development",
+  "runner": "stage",
   "setup": {
     "stage": "brief",
     "round": 1,
