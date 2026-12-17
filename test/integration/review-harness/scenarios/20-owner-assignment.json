@@ -11,11 +11,13 @@
     "round": 1,
     "participants": [
       "pm",
-      "qa"
+      "qa",
+      "architect"
     ],
     "extraRoles": [
       "architect"
-    ]
+    ],
+    "presented": true
   },
   "steps": [
     {
@@ -38,6 +40,24 @@
     },
     {
       "actor": "bot:qa",
+      "action": "post",
+      "type": "confidence-assessment",
+      "to": [
+        "team-lead"
+      ],
+      "payload": {
+        "stage": "brief",
+        "round": 1,
+        "score": 9,
+        "explanation": "The cases cover the stated scope.",
+        "items": [
+          "r1"
+        ],
+        "inputDigest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      }
+    },
+    {
+      "actor": "bot:architect",
       "action": "post",
       "type": "confidence-assessment",
       "to": [
@@ -84,7 +104,7 @@
         "phase": "design",
         "role": "architect",
         "work": "Design the export",
-        "acknowledgmentEntryId": "$step3"
+        "acknowledgmentEntryId": "$step4"
       }
     },
     {
@@ -99,7 +119,7 @@
         "phase": "design",
         "role": "architect",
         "work": "Design the export",
-        "acknowledgmentEntryId": "$step3"
+        "acknowledgmentEntryId": "$step4"
       },
       "note": "Repeat"
     }
@@ -108,17 +128,18 @@
     "phaseStarts": [
       {
         "phase": "design",
-        "step": 4,
+        "step": 5,
         "allowed": false,
         "reason": "no assignment"
       },
       {
         "phase": "design",
-        "afterStep": 5,
+        "afterStep": 6,
         "allowed": true,
         "count": 1
       }
     ],
     "duplicateWork": 0
-  }
+  },
+  "runner": "stage"
 }
