@@ -11,7 +11,7 @@ import type { StageScenario } from './scenario.ts';
 const supported = new Set(['refused', 'entries', 'deliveries', 'stateChange', 'newEntriesFromRejected', 'means', 'eligibility', 'participants', 'findings', 'blockers', 'userScoresRequested', 'mustNotHappen', 'acknowledgments']);
 
 /** The "must not happen" statements this runner can check. */
-const forbidden = new Set(['a phase start', 'a later stage opening', 'a stage advance']);
+const forbidden = new Set(['a phase start', 'a later stage opening', 'a stage advance', 'an acknowledgment record for any of the three replies']);
 
 /** Keys that hold more than this runner checks. A scenario that uses the other parts is reported pending. */
 const checkedParts: Record<string, string[]> = { participants: ['final', 'changedBy', 'proposalReasons'], eligibility: ['advanced', 'blockers', 'firstCaseOnly'] };
@@ -56,12 +56,20 @@ async function runCase(database: ProductDatabase, actor: ProductActor, thread: {
   const summaryOf = (text: string | undefined, record: { type: string; payload: Record<string, unknown> }) =>
     text?.startsWith('[') ? text : composeSummary(config.types, [record], text ?? 'Fixture review message');
   const reviews = () => database.begin(async tx => JSON.stringify(await readThreadReviews(tx, thread)));
-  // TEAM_LEAD opens the round by proposing its participants; the blueprint's minimum roles join automatically.
-  const proposal = { type: 'participant-proposal', payload: { stage: scenario.setup.stage, round: scenario.setup.round,
-    participants: scenario.setup.participants.map(role => ({ role, reason: 'Fixture review participant.', minimum: !(scenario.setup.extraRoles ?? []).includes(role) })) } };
-  const opened = await database.begin(tx => acceptReviewEntry(tx, actor, { ...thread, author: { kind: 'bot', assignmentId: assignment('team-lead'), role: 'team-lead' },
-    idempotencyKey: randomUUID(), recipients: recipients(['user']), records: [proposal], summary: composeSummary(config.types, [proposal], 'Fixture participants.') }));
-  if (!opened.ok) throw new Error(`The fixture could not open the ${scenario.setup.stage} round: ${opened.rejection.rule}`);
+  // TEAM_LEAD opens each round by proposing its participants; the user's rejection closes a round and the next one opens after it
+  const lead = { kind: 'bot' as const, assignmentId: assignment('team-lead'), role: 'team-lead' };
+  for (let round = 1; round <= scenario.setup.round; round++) {
+    if (round > 1) {
+      const rejected = await database.begin(tx => acceptUserReviewControl(tx, actor, thread, {
+        key: randomUUID(), type: 'stage-rejection', payload: { stage: scenario.setup.stage, round: round - 1, direction: 'Cover the empty case.' } }, assignment('team-lead')));
+      if (!rejected.ok) throw new Error(`The fixture could not reject round ${round - 1}: ${rejected.rejection.rule}`);
+    }
+    const proposal = { type: 'participant-proposal', payload: { stage: scenario.setup.stage, round,
+      participants: scenario.setup.participants.map(role => ({ role, reason: 'Fixture review participant.', minimum: !(scenario.setup.extraRoles ?? []).includes(role) })) } };
+    const opened = await database.begin(tx => acceptReviewEntry(tx, actor, { ...thread, author: lead,
+      idempotencyKey: randomUUID(), recipients: recipients(['user']), records: [proposal], summary: composeSummary(config.types, [proposal], 'Fixture participants.') }));
+    if (!opened.ok) throw new Error(`The fixture could not open the ${scenario.setup.stage} round ${round}: ${opened.rejection.rule}`);
+  }
   // A presented stage has work under review: an artifact revision, the PM's method receipts, and TEAM_LEAD's review request
   const work = { artifactId: 'fixture-brief', revisionId: 'fixture-brief-revision' };
   let presentedResult = false;
@@ -109,13 +117,19 @@ async function runCase(database: ProductDatabase, actor: ProductActor, thread: {
   let beforeRejection: string | undefined, afterRejection: string | undefined;
   const authored = async () => (await database.begin(tx => readThreadEntries(tx, projectId, threadId))).filter(entry => entry.authorKind !== 'system').length;
   for (const [index, step] of scenario.steps.entries()) {
-    if (step.action === 'post-bare-approval') {
+    if (step.action === 'post-bare-approval' || step.action === 'post-text' || step.action === 'post-in-other-thread') {
       if (!thread.channelId) throw new Error('A bare approval needs the Team Lead channel.');
       await present();
       const before = await authored();
       let code: string | undefined;
+      // A reply in another request's thread goes to a thread of its own, where no stage waits
+      let target = threadId;
+      if (step.action === 'post-in-other-thread') {
+        target = randomUUID();
+        await database.unsafe('insert into bp_team_lead_threads(project_id,id,channel_id,root_message_id,author_id) values($1,$2,$3,$2,$4)', [projectId, target, thread.channelId, actor.id]);
+      }
       try {
-        await database.begin(tx => acceptTeamLeadMessage(tx, actor, projectId, thread.channelId!, { messageId: randomUUID(), threadId, text: step.text ?? 'approved' }));
+        await database.begin(tx => acceptTeamLeadMessage(tx, actor, projectId, thread.channelId!, { messageId: randomUUID(), threadId: target, text: step.text ?? 'approved' }));
       } catch (error) {
         if (!(error instanceof Error && 'code' in error)) throw error;
         code = String(error.code);
@@ -222,6 +236,10 @@ async function runCase(database: ProductDatabase, actor: ProductActor, thread: {
   }
   for (const item of (expect.mustNotHappen ?? []) as string[]) {
     if (item === 'a stage advance' && state && 'evaluation' in state && state.evaluation.advanced) issues.push('The stage advanced.');
+    if (item.startsWith('an acknowledgment record')) {
+      const [row] = await database.unsafe<{ count: string }>("select count(*) from bp_stage_outcomes where project_id=$1 and action='acknowledge'", [projectId]);
+      if (Number(row.count) > 0) issues.push('An acknowledgment was recorded.');
+    }
     if (item === 'a later stage opening') {
       const [row] = await database.unsafe<{ count: string }>('select count(*) from bp_stage_rounds where project_id=$1 and thread_id=$2 and stage<>$3', [projectId, threadId, scenario.setup.stage]);
       if (Number(row.count) > 0) issues.push('A later stage opened.');
@@ -277,9 +295,9 @@ export async function runStage(database: ProductDatabase, actor: ProductActor, t
   const cases: { name: string; status: string; recorded?: boolean; issues?: string[]; unsupported?: string[] }[] = [];
   for (const [index, variant] of variants.entries()) {
     const target = index === 0 ? thread : await fresh!(variant.name);
-    const steps = scenario.steps.map(step => step.type === 'confidence-assessment' && variant.scores?.[step.actor.replace('bot:', '')] !== undefined
+    const steps = (variant.steps ?? scenario.steps).map(step => step.type === 'confidence-assessment' && variant.scores?.[step.actor.replace('bot:', '')] !== undefined
       ? { ...step, payload: { ...step.payload, score: variant.scores[step.actor.replace('bot:', '')] } } : step);
-    const expect = Object.fromEntries(Object.entries(scenario.expect).filter(([key]) => index === 0 || key !== 'eligibility'));
+    const expect = variant.expect ? { ...scenario.expect, ...variant.expect } : Object.fromEntries(Object.entries(scenario.expect).filter(([key]) => index === 0 || key !== 'eligibility'));
     const result = await runCase(database, actor, target, { ...scenario, steps, expect, variants: undefined });
     cases.push({ name: variant.name, status: result.status, recorded: 'recorded' in result ? result.recorded : undefined, issues: 'issues' in result ? result.issues : undefined, unsupported: 'unsupported' in result ? result.unsupported : undefined });
     if (result.status === 'pending') return result;

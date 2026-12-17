@@ -32,7 +32,7 @@ export type StageScenario = Pick<DeliveryScenario, 'id' | 'number' | 'title' | '
   runner: 'stage';
   setup: { stage: string; round: number; participants: string[]; extraRoles?: string[]; acknowledged?: boolean; presented?: boolean };
   /** Each variant runs the steps again on a fresh thread with its own scores and expects the named acknowledgment result. */
-  variants?: { name: string; scores?: Record<string, number>; twoStages?: boolean }[];
+  variants?: { name: string; scores?: Record<string, number>; steps?: StageScenario['steps']; expect?: Record<string, unknown> }[];
   steps: { actor: string; action: string; type?: string; to?: string[]; payload?: Record<string, unknown>; text?: string; note?: string }[];
   expect: Record<string, unknown>;
 };
