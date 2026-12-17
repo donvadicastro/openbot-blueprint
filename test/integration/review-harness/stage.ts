@@ -14,7 +14,7 @@ import type { ProductActor } from '/app/server/src/product/access.ts';
 import type { StageScenario } from './scenario.ts';
 
 /** The expectation keys this runner can check. A scenario that declares any other key is reported pending, never passed. */
-const supported = new Set(['refused', 'entries', 'deliveries', 'stateChange', 'newEntriesFromRejected', 'means', 'eligibility', 'participants', 'findings', 'blockers', 'userScoresRequested', 'mustNotHappen', 'acknowledgments', 'acknowledgmentRecords', 'handoffs', 'phaseStarts', 'duplicateWork', 'state', 'notices', 'approvals']);
+const supported = new Set(['refused', 'entries', 'deliveries', 'stateChange', 'newEntriesFromRejected', 'means', 'eligibility', 'participants', 'findings', 'blockers', 'userScoresRequested', 'mustNotHappen', 'acknowledgments', 'acknowledgmentRecords', 'handoffs', 'phaseStarts', 'duplicateWork', 'state', 'notices', 'approvals', 'rounds', 'afterStep']);
 
 /** The "must not happen" statements this runner can check. */
 const forbidden = new Set(['a phase start', 'a later stage opening', 'a stage advance', 'an acknowledgment record for any of the three replies']);
@@ -238,12 +238,17 @@ async function runCase(database: ProductDatabase, actor: ProductActor, thread: {
   };
   // How many phase assignments exist after each step, for scenarios that name the state a step leaves
   const assignedAfter = new Map<number, number>();
+  const evaluationAfter = new Map<number, { mean: number | null; blockers: string[]; scores: Record<string, number> } | undefined>();
+  const currentEvaluation = async () => {
+    const review = (await database.begin(tx => readThreadReviews(tx, thread))).find(item => item.stage === scenario.setup.stage);
+    return review && 'evaluation' in review ? review.evaluation as { mean: number | null; blockers: string[]; scores: Record<string, number> } : undefined;
+  };
   const countAssigned = async () => Number((await database.unsafe<{ count: string }>('select count(*) from bp_phase_assignments where project_id=$1 and thread_id=$2', [projectId, threadId]))[0].count);
   const outcomes: StepOutcome[] = [];
   let beforeRejection: string | undefined, afterRejection: string | undefined;
   const authored = async () => (await database.begin(tx => readThreadEntries(tx, projectId, threadId))).filter(entry => entry.authorKind !== 'system').length;
   for (const [index, step] of scenario.steps.entries()) {
-    if (index > 0) assignedAfter.set(index, await countAssigned());
+    if (index > 0) { assignedAfter.set(index, await countAssigned()); evaluationAfter.set(index, await currentEvaluation()); }
     if (step.action === 'show-state') { outcomes.push({ step: index + 1, ok: true, created: 0 }); sent.push(undefined); continue; }
     if (step.action === 'post-bare-approval' || step.action === 'post-text' || step.action === 'post-in-other-thread') {
       if (!thread.channelId) throw new Error('A bare approval needs the Team Lead channel.');
@@ -488,6 +493,23 @@ async function runCase(database: ProductDatabase, actor: ProductActor, thread: {
     if (wanted.names.cases && !Array.isArray(handoff.caseIds)) issues.push('The handoff does not name the cases.');
   }
   assignedAfter.set(scenario.steps.length, await countAssigned());
+  evaluationAfter.set(scenario.steps.length, await currentEvaluation());
+  for (const [step, wanted] of Object.entries((expect.afterStep ?? {}) as Record<string, { mean: number | null; blockers?: string[]; earlierScoresCounted?: boolean }>)) {
+    const seen = evaluationAfter.get(Number(step));
+    if (!seen) { issues.push(`The stage has no state after step ${step}.`); continue; }
+    if (seen.mean !== wanted.mean) issues.push(`After step ${step} the mean is ${seen.mean}, not ${wanted.mean}.`);
+    for (const blocker of wanted.blockers ?? []) if (!seen.blockers.includes(blocker)) issues.push(`After step ${step} the stage is not blocked by ${blocker}.`);
+    if (wanted.earlierScoresCounted === false && Object.keys(seen.scores).length) issues.push(`After step ${step} earlier scores still count (${Object.keys(seen.scores).join(', ')}).`);
+  }
+  const roundRows = await database.unsafe<{ round: number; closed: boolean; direction: string | null }>(
+    'select round,closed_at is not null as closed,direction from bp_stage_rounds where project_id=$1 and thread_id=$2 and stage=$3 order by round', [projectId, threadId, scenario.setup.stage]);
+  for (const wanted of (expect.rounds ?? []) as { round: number; closed?: boolean; open?: boolean; direction?: string }[]) {
+    const row = roundRows.find(item => item.round === wanted.round);
+    if (!row) { issues.push(`Round ${wanted.round} does not exist.`); continue; }
+    if (wanted.closed !== undefined && row.closed !== wanted.closed) issues.push(`Round ${wanted.round} closed is ${row.closed}, not ${wanted.closed}.`);
+    if (wanted.open !== undefined && row.closed === wanted.open) issues.push(`Round ${wanted.round} open is ${!row.closed}, not ${wanted.open}.`);
+    if (wanted.direction !== undefined && row.direction !== wanted.direction) issues.push(`Round ${wanted.round} direction is "${row.direction}", not "${wanted.direction}".`);
+  }
   for (const wanted of (expect.state ?? []) as { afterStep: number; label: string }[]) {
     const assigned = assignedAfter.get(wanted.afterStep);
     if (wanted.label === 'awaiting assignment' && assigned !== 0) issues.push(`After step ${wanted.afterStep} ${assigned} assignments exist, though the phase awaits one.`);

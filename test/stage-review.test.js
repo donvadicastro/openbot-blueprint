@@ -122,7 +122,8 @@ test('a rejection closes the round before it opens the next so one round is open
   const tx = recorder();
   const plan = planProjection({ entryId: 'e5', type: 'stage-rejection', author: user, payload: { stage: 'brief', round: 1, direction: 'Add the export path' } }, emptyContext());
   await applyProjection(tx, thread, plan.writes, options);
-  assert.deepEqual(tx.calls.map(c => c.tag), ['outcome', 'round-closed', 'round-opened']);
+  // The revised round carries the earlier participants so each of them scores the revised work
+  assert.deepEqual(tx.calls.map(c => c.tag), ['outcome', 'round-closed', 'round-opened', 'participants-carried']);
 });
 
 test('removing a fixed participant, an unknown role, or a second risk note is refused with a code', async () => {

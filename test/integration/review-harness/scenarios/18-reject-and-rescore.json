@@ -133,5 +133,6 @@
         "passes": true
       }
     ]
-  }
+  },
+  "runner": "stage"
 }

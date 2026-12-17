@@ -189,6 +189,13 @@ export async function applyProjection(tx: ProductQuery, thread: { projectId: str
       case "round-opened":
         await tx.unsafe(`/*review:round-opened*/ insert into bp_stage_rounds(project_id,thread_id,stage,round,direction,source_entry_id)
           values ($1,$2,$3,$4,$5,$6) on conflict (project_id,thread_id,stage,round) do nothing`, [...at, write.stage, write.round, write.direction, write.sourceEntryId]);
+        // A revised round is scored by the same participants, so each earlier participant who is still in the stage awaits a new score
+        if (write.round > 1) {
+          await tx.unsafe(`/*review:participants-carried*/ insert into bp_stage_participants(project_id,thread_id,stage,round,role,slot_kind,reason,proposal_entry_id)
+            select project_id,thread_id,stage,$4::integer,role,slot_kind,reason,$5 from bp_stage_participants
+            where project_id=$1 and thread_id=$2 and stage=$3 and round=$4::integer-1 and state not in ('removed','substituted')
+            on conflict (project_id,thread_id,stage,round,role) do nothing`, [...at, write.stage, write.round, write.sourceEntryId]);
+        }
         break;
       case "round-closed":
         await tx.unsafe(`/*review:round-closed*/ update bp_stage_rounds set closed_at=clock_timestamp(),closed_by_entry_id=$5
