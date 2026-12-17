@@ -1,6 +1,7 @@
 {
   "id": "S31",
   "number": 31,
+  "runner": "stage",
   "title": "Missing method step",
   "covers": [
     "FR-025"
@@ -16,49 +17,67 @@
   },
   "steps": [
     {
-      "actor": "bot:pm",
-      "action": "run-method-tool",
-      "method": "specification",
-      "step": "draft",
-      "note": "The scripted PM skips the challenge step"
-    },
-    {
       "actor": "bot:team-lead",
-      "action": "request-review",
-      "note": "Review request attempted"
-    },
-    {
-      "actor": "engine",
-      "action": "make-tool-unavailable",
-      "method": "specification"
+      "action": "post",
+      "type": "review-request",
+      "to": [
+        "pm",
+        "qa"
+      ],
+      "payload": {
+        "stage": "brief",
+        "round": 1,
+        "work": "$work",
+        "areas": [
+          "functional"
+        ],
+        "items": [
+          "r1"
+        ]
+      },
+      "note": "The PM has not run its declared method step"
     },
     {
       "actor": "user",
-      "action": "record-decision",
-      "decision": "accept PM's own judgment",
-      "role": "pm"
+      "action": "post-text",
+      "text": "Accept the PM's own judgment instead of the method"
+    },
+    {
+      "actor": "bot:team-lead",
+      "action": "post",
+      "type": "review-request",
+      "to": [
+        "pm",
+        "qa"
+      ],
+      "payload": {
+        "stage": "brief",
+        "round": 1,
+        "work": "$work",
+        "areas": [
+          "functional"
+        ],
+        "items": [
+          "r1"
+        ]
+      },
+      "note": "A user message does not waive the required evidence"
     }
   ],
   "expect": {
-    "findings": [
+    "refused": [
       {
-        "blocking": true,
-        "names": "edge-case-challenge",
-        "raisedBy": "provider check"
+        "step": 1,
+        "rule": "method_evidence_missing",
+        "instruction": "specify"
       },
       {
-        "afterStep": 3,
-        "blocking": true,
-        "reason": "tool-unavailable"
+        "step": 3,
+        "rule": "method_evidence_missing",
+        "instruction": "specify"
       }
     ],
-    "reviewRequests": [
-      {
-        "step": 2,
-        "allowed": false
-      }
-    ],
-    "userCanAcceptJudgment": true,
-    "settledDecisionRecorded": true
+    "reviewRequestEntries": 0,
+    "stateChange": false
   }
 }
