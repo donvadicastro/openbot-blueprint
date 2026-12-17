@@ -1,0 +1,91 @@
+{
+  "id": "S26",
+  "number": 26,
+  "title": "Withdrawal",
+  "covers": [
+    "FR-017"
+  ],
+  "blueprint": "software-development",
+  "setup": {
+    "stage": "brief",
+    "round": 1,
+    "participants": [
+      "pm",
+      "qa"
+    ]
+  },
+  "steps": [
+    {
+      "actor": "bot:pm",
+      "action": "post",
+      "type": "confidence-assessment",
+      "to": [
+        "team-lead"
+      ],
+      "payload": {
+        "stage": "brief",
+        "round": 1,
+        "score": 9,
+        "explanation": "The cases cover the stated scope.",
+        "items": [
+          "r1"
+        ],
+        "inputDigest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      }
+    },
+    {
+      "actor": "bot:qa",
+      "action": "post",
+      "type": "confidence-assessment",
+      "to": [
+        "team-lead"
+      ],
+      "payload": {
+        "stage": "brief",
+        "round": 1,
+        "score": 9,
+        "explanation": "The cases cover the stated scope.",
+        "items": [
+          "r1"
+        ],
+        "inputDigest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      }
+    },
+    {
+      "actor": "user",
+      "action": "post",
+      "type": "withdrawal",
+      "to": [
+        "team-lead"
+      ],
+      "payload": {
+        "reason": "No longer needed"
+      }
+    },
+    {
+      "actor": "user",
+      "action": "post",
+      "type": "stage-acknowledgment",
+      "to": [
+        "team-lead"
+      ],
+      "payload": {
+        "stage": "brief",
+        "round": 1
+      }
+    }
+  ],
+  "expect": {
+    "eligibility": {
+      "advanced": false,
+      "blockers": [
+        "withdrawn"
+      ]
+    },
+    "mustNotHappen": [
+      "a phase start",
+      "a later stage opening"
+    ]
+  },
+  "runner": "stage"
+}

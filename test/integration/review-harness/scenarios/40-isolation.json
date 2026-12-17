@@ -1,0 +1,131 @@
+{
+  "id": "S40",
+  "number": 40,
+  "runner": "stage",
+  "title": "Isolation",
+  "covers": [
+    "FR-029"
+  ],
+  "blueprint": "software-development",
+  "setup": {
+    "stage": "brief",
+    "round": 1,
+    "participants": [
+      "pm",
+      "qa"
+    ]
+  },
+  "steps": [
+    {
+      "actor": "user",
+      "action": "post-text-to",
+      "to": [
+        "pm"
+      ],
+      "text": "When you write a brief, list the acceptance cases first."
+    },
+    {
+      "actor": "bot:pm",
+      "action": "remember",
+      "role": "pm",
+      "payload": {
+        "problem": "Cases were missed",
+        "resolution": "List acceptance cases first",
+        "source": "$step1",
+        "appliesWhen": "Writing any brief"
+      }
+    },
+    {
+      "actor": "engine",
+      "action": "check-memory",
+      "role": "qa",
+      "note": "Another role in the same project"
+    },
+    {
+      "actor": "engine",
+      "action": "check-memory",
+      "role": "pm",
+      "payload": {
+        "project": "other"
+      },
+      "note": "The same role in another project"
+    },
+    {
+      "actor": "engine",
+      "action": "check-memory",
+      "role": "pm",
+      "note": "The role that remembered it"
+    },
+    {
+      "actor": "bot:qa",
+      "action": "remember",
+      "role": "qa",
+      "payload": {
+        "problem": "Cases were missed",
+        "resolution": "List acceptance cases first",
+        "source": "$step1",
+        "appliesWhen": "Reviewing any brief"
+      },
+      "note": "Feedback addressed to the PM is not QA's to remember"
+    },
+    {
+      "actor": "user",
+      "action": "post-text-to",
+      "to": [
+        "qa"
+      ],
+      "text": "When you review a brief, check that the acceptance cases come first."
+    },
+    {
+      "actor": "bot:qa",
+      "action": "remember",
+      "role": "qa",
+      "payload": {
+        "problem": "Cases were missed",
+        "resolution": "List acceptance cases first",
+        "source": "$step7",
+        "appliesWhen": "Reviewing any brief"
+      }
+    },
+    {
+      "actor": "engine",
+      "action": "check-memory",
+      "role": "qa"
+    },
+    {
+      "actor": "engine",
+      "action": "check-memory",
+      "role": "pm"
+    }
+  ],
+  "expect": {
+    "refused": [
+      {
+        "step": 6,
+        "rule": "memory_source_refused"
+      }
+    ],
+    "memory": [
+      {
+        "step": 3,
+        "count": 0
+      },
+      {
+        "step": 4,
+        "count": 0
+      },
+      {
+        "step": 5,
+        "count": 1
+      },
+      {
+        "step": 9,
+        "count": 1
+      },
+      {
+        "step": 10,
+        "count": 1
+      }
+    ]
+  }
+}

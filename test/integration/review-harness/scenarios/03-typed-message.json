@@ -1,0 +1,52 @@
+{
+  "id": "S03",
+  "number": 3,
+  "title": "Typed message",
+  "covers": [
+    "FR-021"
+  ],
+  "blueprint": "software-development",
+  "runner": "stage",
+  "setup": {
+    "stage": "brief",
+    "round": 1,
+    "participants": [
+      "pm",
+      "qa"
+    ]
+  },
+  "steps": [
+    {
+      "actor": "bot:qa",
+      "action": "post",
+      "type": "confidence-assessment",
+      "to": [
+        "team-lead"
+      ],
+      "payload": {
+        "stage": "brief",
+        "round": 1,
+        "score": 8,
+        "explanation": "Every requirement has an observable case.",
+        "items": [
+          "r1"
+        ],
+        "inputDigest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "text": "[confidence-assessment] stage=brief; round=1; score=8"
+    }
+  ],
+  "expect": {
+    "entries": [
+      {
+        "type": "confidence-assessment",
+        "from": "qa",
+        "to": [
+          "team-lead"
+        ],
+        "summaryCanonical": "[confidence-assessment] stage=brief; round=1; score=8",
+        "payloadReadable": true
+      }
+    ]
+  }
+}

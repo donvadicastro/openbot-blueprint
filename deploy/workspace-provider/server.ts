@@ -1,4 +1,5 @@
 import { createServer } from "node:http";
+import { readFileSync } from "node:fs";
 import { timingSafeEqual } from "node:crypto";
 import { pathToFileURL } from "node:url";
 import { join, resolve } from "node:path";
@@ -6,12 +7,14 @@ import type { BusinessWorkspace } from "../../src/types.js";
 import { workspaceEgressFromEnv } from "./egress-runtime.js";
 import { LimaPathError, LimaWorkspaceProvider } from "./lima.js";
 import { draftBindingPattern, gitRevisionPattern } from "./draft-workspace.js";
+import { installedMethodsFromBlueprint, runInstalledMethod, type InstalledMethod } from "./method-run.js";
 
 export function workspaceServer(options: {
   token: string;
   installationId: string;
   sourceRoot: string;
   provider?: LimaWorkspaceProvider;
+  methods?: readonly InstalledMethod[];
 }) {
   if (options.token.length < 32) throw new Error("Configure a workspace provider token of at least 32 characters.");
   const provider = options.provider ?? new LimaWorkspaceProvider();
@@ -76,6 +79,14 @@ export function workspaceServer(options: {
       } else if (request.url === "/reset") {
         if (typeof input.operationKey !== "string" || !/^[a-zA-Z0-9._:-]{1,200}$/.test(input.operationKey)) throw new Error("Invalid operation key.");
         result = await provider.resetWorkspace(id, input.operationKey);
+      } else if (request.url === "/method") {
+        const method = options.methods?.find(candidate => candidate.tool === input.tool);
+        if (!method || typeof input.operationKey !== "string" || !/^[a-f0-9]{64}$/.test(input.operationKey) ||
+            (input.draft !== undefined && (typeof input.draft !== "string" || !draftBindingPattern.test(input.draft)))) {
+          throw new Error("The requested method is not installed for this workspace.");
+        }
+        result = await runInstalledMethod(method, input.parameters, argv =>
+          provider.runAction(id, input.operationKey, argv, undefined, input.draft));
       } else if (request.url === "/run" || request.url === "/reconcile") {
         if (input.draft !== undefined && (typeof input.draft !== "string" || !draftBindingPattern.test(input.draft))) throw new Error("Invalid draft binding.");
         if (typeof input.operationKey !== "string" || !/^[a-zA-Z0-9._:-]{1,200}$/.test(input.operationKey)) throw new Error("Invalid operation key.");
@@ -106,6 +117,10 @@ export function workspaceServer(options: {
       } else { response.writeHead(404).end(); return; }
       response.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify(result));
     } catch (error) {
+      // Host-local diagnostic: operation, error class and a short sanitized reason. No request body or token.
+      console.warn(JSON.stringify({ event: "workspace-operation-failed", operation: String(request.url).slice(0, 30),
+        errorName: error instanceof Error ? error.name.replace(/[^A-Za-z0-9]/g, "").slice(0, 60) : typeof error,
+        reason: error instanceof Error ? error.message.replace(/[^A-Za-z0-9 .,:_()\/-]/g, "").slice(0, 300) : undefined }));
       if (error instanceof LimaPathError) {
         response.writeHead(422, { "content-type": "application/json" }).end(JSON.stringify({ code: "workspace_path_too_long" }));
         return;
@@ -131,8 +146,11 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
     throw new Error("Cannot find limactl. Install Lima on the host or set LIMACTL_PATH to its executable before starting the workspace provider.");
   }
+  // The blueprint file names the method tools this installation runs; without it no method is installed.
+  const methods = process.env.WORKSPACE_BLUEPRINT_FILE
+    ? installedMethodsFromBlueprint(JSON.parse(readFileSync(process.env.WORKSPACE_BLUEPRINT_FILE, "utf8"))) : undefined;
   const server = workspaceServer({
-    provider, token: WORKSPACE_PROVIDER_TOKEN, installationId: BLUEPRINT_INSTALLATION_ID, sourceRoot,
+    provider, token: WORKSPACE_PROVIDER_TOKEN, installationId: BLUEPRINT_INSTALLATION_ID, sourceRoot, ...(methods ? { methods } : {}),
   }).listen(Number(process.env.WORKSPACE_PROVIDER_PORT ?? 4511), "127.0.0.1");
   process.on("SIGTERM", () => { void provider.close().finally(() => server.close()); });
   process.on("SIGINT", () => { void provider.close().finally(() => server.close()); });

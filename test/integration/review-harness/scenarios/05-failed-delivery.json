@@ -1,0 +1,17 @@
+{
+  "id": "S05",
+  "number": 5,
+  "title": "Failed delivery",
+  "covers": ["FR-024"],
+  "blueprint": "software-development",
+  "runner": "delivery",
+  "setup": {"participants": ["qa", "team-lead"]},
+  "steps": [
+    {"actor": "user", "action": "post-text", "to": ["qa"], "text": "Review the empty export behavior."}
+  ],
+  "scripts": {
+    "qa": {"fail": true},
+    "team-lead": {"reply": "QA could not respond to the current request."}
+  },
+  "expect": {"deliveries": ["qa", "team-lead"], "invoked": ["qa", "team-lead"], "failed": ["qa"]}
+}

@@ -1,0 +1,205 @@
+{
+  "id": "S37",
+  "number": 37,
+  "runner": "stage",
+  "title": "Existing pattern",
+  "covers": [
+    "FR-028"
+  ],
+  "blueprint": "software-development",
+  "setup": {
+    "stage": "design",
+    "round": 1,
+    "participants": [
+      "pm",
+      "qa",
+      "architect"
+    ],
+    "priorStages": [
+      "brief"
+    ]
+  },
+  "steps": [
+    {
+      "actor": "bot:architect",
+      "action": "provider-receipt",
+      "role": "architect",
+      "step": "pattern-scan"
+    },
+    {
+      "actor": "bot:team-lead",
+      "action": "post",
+      "type": "review-request",
+      "to": [
+        "pm",
+        "qa",
+        "architect"
+      ],
+      "payload": {
+        "stage": "design",
+        "round": 1,
+        "work": "$work",
+        "areas": [
+          "functional"
+        ],
+        "items": [
+          "r1"
+        ]
+      }
+    },
+    {
+      "actor": "bot:pm",
+      "action": "post",
+      "type": "confidence-assessment",
+      "to": [
+        "team-lead"
+      ],
+      "payload": {
+        "stage": "design",
+        "round": 1,
+        "score": 9,
+        "explanation": "The design covers the stated scope.",
+        "items": [
+          "r1"
+        ],
+        "inputDigest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      }
+    },
+    {
+      "actor": "bot:qa",
+      "action": "post",
+      "type": "confidence-assessment",
+      "to": [
+        "team-lead"
+      ],
+      "payload": {
+        "stage": "design",
+        "round": 1,
+        "score": 9,
+        "explanation": "The design covers the stated scope.",
+        "items": [
+          "r1"
+        ],
+        "inputDigest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      }
+    },
+    {
+      "actor": "bot:architect",
+      "action": "post",
+      "type": "confidence-assessment",
+      "to": [
+        "team-lead"
+      ],
+      "payload": {
+        "stage": "design",
+        "round": 1,
+        "score": 9,
+        "explanation": "The design covers the stated scope.",
+        "items": [
+          "r1"
+        ],
+        "inputDigest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      }
+    },
+    {
+      "actor": "bot:team-lead",
+      "action": "post",
+      "type": "stage-result",
+      "to": [
+        "user"
+      ],
+      "payload": {
+        "stage": "design",
+        "round": 1,
+        "mean": 9,
+        "participants": [
+          {
+            "role": "pm",
+            "score": 9
+          },
+          {
+            "role": "qa",
+            "score": 9
+          },
+          {
+            "role": "architect",
+            "score": 9
+          }
+        ],
+        "work": "$work"
+      },
+      "note": "Every score is in but no pattern decision is recorded"
+    },
+    {
+      "actor": "bot:architect",
+      "action": "post",
+      "type": "pattern-decision",
+      "to": [
+        "team-lead",
+        "pm"
+      ],
+      "payload": {
+        "concern": "Pagination",
+        "kind": "existing",
+        "reason": "The task list already paginates",
+        "references": [
+          "src/tasks/list.ts"
+        ]
+      }
+    },
+    {
+      "actor": "bot:team-lead",
+      "action": "post",
+      "type": "stage-result",
+      "to": [
+        "user"
+      ],
+      "payload": {
+        "stage": "design",
+        "round": 1,
+        "mean": 9,
+        "participants": [
+          {
+            "role": "pm",
+            "score": 9
+          },
+          {
+            "role": "qa",
+            "score": 9
+          },
+          {
+            "role": "architect",
+            "score": 9
+          }
+        ],
+        "work": "$work"
+      },
+      "note": "An existing pattern needs no user decision"
+    }
+  ],
+  "expect": {
+    "refused": [
+      {
+        "step": 6,
+        "rule": "design_pattern_pending"
+      }
+    ],
+    "entries": [
+      {
+        "type": "pattern-decision",
+        "from": "architect",
+        "to": [
+          "team-lead",
+          "pm"
+        ]
+      },
+      {
+        "type": "stage-result",
+        "from": "team-lead",
+        "to": [
+          "user"
+        ]
+      }
+    ]
+  }
+}

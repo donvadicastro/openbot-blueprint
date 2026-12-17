@@ -1,0 +1,141 @@
+{
+  "id": "S42",
+  "number": 42,
+  "runner": "stage",
+  "title": "Conflict",
+  "covers": [
+    "FR-031"
+  ],
+  "blueprint": "software-development",
+  "setup": {
+    "stage": "brief",
+    "round": 1,
+    "participants": [
+      "pm",
+      "qa"
+    ]
+  },
+  "steps": [
+    {
+      "actor": "user",
+      "action": "post-text-to",
+      "to": [
+        "pm"
+      ],
+      "text": "When you write a brief, list the acceptance cases first."
+    },
+    {
+      "actor": "bot:pm",
+      "action": "remember",
+      "role": "pm",
+      "payload": {
+        "source": "$step1",
+        "problem": "Cases were missed",
+        "resolution": "List acceptance cases first",
+        "appliesWhen": "Writing any brief"
+      }
+    },
+    {
+      "actor": "user",
+      "action": "post-text-to",
+      "to": [
+        "pm"
+      ],
+      "text": "Reviewers want edge cases first, please change that."
+    },
+    {
+      "actor": "bot:pm",
+      "action": "remember",
+      "role": "pm",
+      "payload": {
+        "source": "$step3",
+        "problem": "Reviewers wanted edge cases first",
+        "resolution": "List edge cases first",
+        "appliesWhen": "Writing any brief",
+        "replace": "$step2"
+      },
+      "note": "A replacement without a reason"
+    },
+    {
+      "actor": "bot:pm",
+      "action": "remember",
+      "role": "pm",
+      "payload": {
+        "source": "$step3",
+        "problem": "Reviewers wanted edge cases first",
+        "resolution": "List edge cases first",
+        "appliesWhen": "Writing any brief",
+        "replace": "$step2",
+        "reason": "The user's newer feedback changes the order."
+      }
+    },
+    {
+      "actor": "engine",
+      "action": "check-memory",
+      "role": "pm",
+      "note": "The newest feedback wins"
+    },
+    {
+      "actor": "user",
+      "action": "post-text-to",
+      "to": [
+        "pm"
+      ],
+      "text": "Go back to the earlier rule."
+    },
+    {
+      "actor": "bot:pm",
+      "action": "remember",
+      "role": "pm",
+      "payload": {
+        "source": "$step7",
+        "problem": "Cases were missed",
+        "resolution": "List acceptance cases first",
+        "appliesWhen": "Writing any brief",
+        "replace": "$step5",
+        "reason": "The user asked to go back to the earlier rule."
+      }
+    },
+    {
+      "actor": "engine",
+      "action": "check-memory",
+      "role": "pm",
+      "note": "The replacement is reversed"
+    }
+  ],
+  "expect": {
+    "refused": [
+      {
+        "step": 4,
+        "rule": "invalid_memory",
+        "instruction": "why"
+      }
+    ],
+    "memoryStatements": [
+      {
+        "step": 5,
+        "replaces": 2,
+        "reasonIncludes": "newer feedback"
+      },
+      {
+        "step": 8,
+        "replaces": 5,
+        "reasonIncludes": "go back"
+      }
+    ],
+    "memory": [
+      {
+        "step": 6,
+        "count": 1,
+        "includes": "edge cases first",
+        "excludes": "acceptance cases first"
+      },
+      {
+        "step": 9,
+        "count": 1,
+        "includes": "acceptance cases first",
+        "excludes": "edge cases"
+      }
+    ]
+  }
+}

@@ -95,7 +95,7 @@ export function readinessOperations(module: ProductModule, probe?: ReadinessProb
       );
       const present = new Set(artifacts.map(artifact => artifact.typeKey));
       const missingArtifacts = definition.business!.initialization.requiredArtifacts.filter(type => !present.has(type));
-      const stale = reports.length !== definition.business!.roles.length || definition.business!.roles.some(role =>
+      const stale = definition.business!.roles.filter(role => role.requiredForReadiness !== false).some(role =>
         !reports.some(report => report.roleKey === role.id && report.status === "Ready")) ||
         missingArtifacts.length > 0 || (definition.business!.initialization.workspace.kind === "vm" && workspace?.state !== "Ready");
       const visibleProject = project.state === "Operational" && stale ? { ...project, state: "Initializing" as const } : project;
@@ -210,7 +210,7 @@ export function readinessOperations(module: ProductModule, probe?: ReadinessProb
         : [];
       const reusableDigests = new Map(reusableReports.map(report => [report.assignmentId, report.inputDigest]));
       const sourceScoped = business.artifactTypes?.some(item => item.id === "source-code") ?? false;
-      let reused = 0;
+      const readyAssignments = new Set<string>();
       const reports: ReadinessReport[] = [];
       for (const role of business.roles) {
         const assignment = assignments.find(item => item.roleKey === role.id);
@@ -234,7 +234,7 @@ export function readinessOperations(module: ProductModule, probe?: ReadinessProb
           workspace: (workspace ?? null) as unknown as JsonValue,
         });
         if (reusableDigests.get(assignment.id) === inputDigest) {
-          reused++;
+          readyAssignments.add(assignment.id);
           continue;
         }
         let probeFailed = false;
@@ -266,6 +266,7 @@ export function readinessOperations(module: ProductModule, probe?: ReadinessProb
               : !allChecksPassed ? (typeof result.reason === "string" && result.reason.trim() ? result.reason.slice(0, 4000) : "The assigned bot reported an incomplete readiness check.")
                 : undefined;
         const ready = !reason && allChecksPassed;
+        if (ready) readyAssignments.add(assignment.id);
         // Summary extras are kept only on a valid Ready report and never change its status
         const passedIds = new Set(checks.filter(check => check.passed).map(check => check.id));
         reports.push({
@@ -310,9 +311,8 @@ export function readinessOperations(module: ProductModule, probe?: ReadinessProb
         // Blueprint-default interests, including explicit empty sets, are registered for the acting manager
         await seedDefaultInterests(transaction, projectId, business, actor.id, currentAssignments);
         const allReady = workspaceReady && !missingArtifacts.length
-          && assignments.length === business.roles.length
-          && reports.length + reused === business.roles.length
-          && reports.every(report => report.status === "Ready");
+          && business.roles.filter(role => role.requiredForReadiness !== false).every(role =>
+            assignments.some(assignment => assignment.roleKey === role.id && readyAssignments.has(assignment.id)));
         await transaction.unsafe(
           "update bp_projects set state=$2,revision=revision+1 where id=$1",
           [projectId, allReady ? "Operational" : "Initializing"],

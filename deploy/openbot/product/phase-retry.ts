@@ -3,6 +3,7 @@ import { ProductError, type ProductQuery } from './access.js';
 import type { ActionResult } from './actions.js';
 import type { PhaseRequest, resolvePhaseActivity } from './phase-activity.js';
 import { requireLeadAdmission } from './lead-requests.js';
+import { recordFailure } from './thread-deliveries.js';
 
 /** Retry or stop only a turn that has not reserved an effect or produced output. */
 export async function settleIncompletePhase(tx: ProductQuery, request: PhaseRequest, result: ActionResult,
@@ -21,9 +22,15 @@ export async function settleIncompletePhase(tx: ProductQuery, request: PhaseRequ
   const attemptNumber = lineage?.attemptNumber ?? 1;
   if (!Number.isSafeInteger(attemptNumber) || attemptNumber < 1 || attemptNumber > policy.maxAttempts) throw new ProductError(409, 'workflow_plan_invalid', 'The specialist retry history is invalid.');
   let outcome: { kind: 'advance'; nextPhase: string; delaySeconds?: number } | { kind: 'blocked'; reason: string };
+  const maxAttempts = phase.plan.reviewed
+    ? Math.min(policy.maxAttempts, 1 + (phase.definition.business?.messageLimits?.maxRetries ?? 3)) : policy.maxAttempts;
+  if (phase.delivery?.claimId) {
+    await recordFailure(tx, { projectId: request.projectId, deliveryId: phase.delivery.deliveryId,
+      claimId: phase.delivery.claimId, errorClass: 'turn-failed' });
+  }
   if (result.status === 'blocked') {
     outcome = { kind: 'blocked', reason: result.reason?.trim() || 'The specialist is blocked.' };
-  } else if (attemptNumber >= policy.maxAttempts) {
+  } else if (attemptNumber >= maxAttempts) {
     outcome = { kind: 'blocked', reason: `The specialist failed after ${attemptNumber} attempt${attemptNumber === 1 ? '' : 's'}.` };
   } else if (!await retryAdmitted(tx, request, phase)) {
     // The request that covered this phase is gone or its authority lapsed; admit no new attempt.
@@ -40,7 +47,8 @@ export async function settleIncompletePhase(tx: ProductQuery, request: PhaseRequ
       values($1,$2,$3,$4,$5,$6)`, [request.projectId,request.runId,occurrenceId,lineage?.root ?? phase.occurrenceId,phase.occurrenceId,attemptNumber + 1]);
     await tx.unsafe(`insert into bp_workflow_transitions(project_id,run_id,sequence,from_phase,to_phase,reason,evidence)
       values($1,$2,$3,$4,$4,'Safe specialist retry',$5::text::jsonb)`, [request.projectId,request.runId,request.occurrence,request.phase,JSON.stringify(result.evidence)]);
-    outcome = { kind: 'advance', nextPhase: request.phase, ...(policy.delaySeconds ? { delaySeconds: policy.delaySeconds } : {}) };
+    // A reviewed retry is an awaiting-assignment occurrence. An elapsed timer cannot run a bot.
+    outcome = { kind: 'advance', nextPhase: request.phase, ...(!phase.plan.reviewed && policy.delaySeconds ? { delaySeconds: policy.delaySeconds } : {}) };
   }
   await tx.unsafe(`update bp_action_attempts set state='Completed',reason=$5,finished_at=now()
     where project_id=$1 and run_id=$2 and occurrence_id=$3 and attempt=$4`, [request.projectId,request.runId,phase.occurrenceId,phase.attempt,result.reason?.trim() || (result.status === 'blocked' ? 'Specialist blocked' : 'Specialist failed')]);

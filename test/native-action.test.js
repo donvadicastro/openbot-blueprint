@@ -1,14 +1,19 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, writeFile, rm } from 'node:fs/promises';
+import { copyFile, cp, mkdir, mkdtemp, writeFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
 const directory = await mkdtemp(join(tmpdir(), 'openbot-native-action-'));
-execFileSync(resolve('node_modules/.bin/tsc'), ['--ignoreConfig', '--strict', '--skipLibCheck', '--types', 'node', '--target', 'ES2022', '--module', 'NodeNext', '--moduleResolution', 'NodeNext', '--rootDir', resolve('deploy/openbot/product'), '--outDir', directory, resolve('deploy/openbot/product/native-action.ts')]);
+const source = join(directory, 'source');
+const output = join(directory, 'out');
+await cp(resolve('deploy/openbot/product'), source, { recursive: true });
+await mkdir(join(source, 'contract'), { recursive: true });
+for (const name of ['types.ts', 'readiness.ts']) await copyFile(resolve('src', name), join(source, 'contract', name));
 await writeFile(join(directory, 'package.json'), '{"type":"module"}');
-const { requireNativeWorkspaceAction } = await import(pathToFileURL(join(directory, 'native-action.js')).href);
+execFileSync(resolve('node_modules/.bin/tsc'), ['--ignoreConfig', '--strict', '--skipLibCheck', '--types', 'node', '--target', 'ES2022', '--module', 'NodeNext', '--moduleResolution', 'NodeNext', '--rootDir', source, '--outDir', output, join(source, 'native-action.ts')]);
+const { requireNativeWorkspaceAction } = await import(pathToFileURL(join(output, 'native-action.js')).href);
 test.after(() => rm(directory, { recursive: true, force: true }));
 
 test('workspace actions require a server-bound active native run and assignment', async () => {

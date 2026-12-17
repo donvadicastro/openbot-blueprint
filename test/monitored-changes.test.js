@@ -11,7 +11,7 @@ const tsc = (root, out, files) => execFileSync(resolve('node_modules/.bin/tsc'),
   '--moduleResolution', 'NodeNext', '--rootDir', root, '--outDir', out, ...files.map(file => resolve(root, file))], { stdio: 'pipe' });
 tsc('deploy/openbot/product', directory, ['monitored-changes.ts', 'monitor-sources.ts', 'chat-events.ts', 'dispatch-scheduler.ts', 'native-workflow-tool.ts', 'workflow-routing.ts', 'delegation-guard.ts']);
 // The server image installs the shared contract under product/contract.
-tsc('src', join(directory, 'contract'), ['blueprint-contract.ts', 'business.ts', 'schema.ts', 'types.ts', 'readiness.ts']);
+tsc('src', join(directory, 'contract'), ['blueprint-contract.ts', 'review-contract.ts', 'business.ts', 'schema.ts', 'types.ts', 'readiness.ts']);
 await writeFile(join(directory, 'package.json'), '{"type":"module"}');
 await mkdir(join(directory, 'contract'), { recursive: true });
 const load = name => import(pathToFileURL(join(directory, name)).href);
@@ -160,6 +160,7 @@ test('declaration matching rechecks current authority in the query itself', () =
 function dispatchDb({ ready = true, row, matches = [fileInterest], lead = [{ id: 'lead', botId: 'team-lead' }] } = {}) {
   return fake([
     ['to_regclass', [{ ready }]],
+    ['/*config:read*/', []],
     ['from bp_monitor_changes\n        where (state=', row ? [row] : []],
     ['from bp_monitor_declarations d', matches],
     ['select a.id,a.native_bot_id as "botId" from bp_assignments', lead],
@@ -351,7 +352,7 @@ test('blueprint defaults register for each assignment once, including the explic
   ]);
   const assignments = blueprint.business.roles.map(role => ({ id: role.id === 'qa' ? 'seeded' : `assignment-${role.id}`, roleKey: role.id }));
   await changes.seedDefaultInterests(db, 'project', blueprint.business, 'manager', assignments);
-  assert.deepEqual(sets.map(args => args[1]).sort(), ['assignment-engineer', 'assignment-pm', 'assignment-release', 'assignment-team-lead']);
+  assert.deepEqual(sets.map(args => args[1]).sort(), assignments.filter(assignment => assignment.id !== 'seeded').map(assignment => assignment.id).sort());
   assert.ok(sets.every(args => args[2] === 1 && args[3] === 'blueprint' && args[4] === 'manager'));
   assert.equal(ran(db, 'insert into bp_monitor_declarations').length, blueprint.business.roles.find(role => role.id === 'team-lead').interests.items.length);
   // A definition published before interests were declared registers the explicit empty set.
@@ -447,6 +448,7 @@ test('a change-driven request goes through the same signed path and rolls back w
     if (sql.includes('from bp_conversations')) return [{ projectId: 'project', assignmentId: 'lead' }];
     if (sql.includes('from bp_projects')) return [{ id: 'project', state: 'Operational', permissions: ['read', 'work'] }];
     if (sql.includes('from bp_assignments a')) return [{ role: 'team-lead', leadRole: 'team-lead' }];
+    if (sql.includes("e.records @> '[{\"type\":\"monitored-change\"}]'")) return [];
     throw Error('unexpected');
   } }); } };
   module.store = { async mutate(_actor, projectId, _permission, key, payload) { saved.push({ projectId, key, payload }); return { status: 'saved', notice: 'pending', requestId: 'request' }; } };

@@ -8,7 +8,8 @@ for (const name of ['software-development', 'software-development-custom-bot']) 
     const base = new URL(`../blueprints/${name}/`, import.meta.url);
     const blueprint = JSON.parse(await readFile(new URL('blueprint.json', base), 'utf8'));
     const business = blueprint.business;
-    assert.deepEqual(business.roles.map(role => role.id), ['team-lead', 'pm', 'engineer', 'qa', 'release']);
+    assert.deepEqual(business.roles.filter(role => role.requiredForReadiness !== false).map(role => role.id), ['team-lead', 'pm', 'engineer', 'qa', 'release']);
+    assert.deepEqual(business.roles.filter(role => role.requiredForReadiness === false).map(role => role.id), ['architect', 'business-analyst', 'security']);
     assert.equal(business.teamLeadRole, 'team-lead');
     assert.deepEqual(business.initialization.requiredArtifacts, ['source-code']);
     assert.deepEqual(business.initialization.recommendedArtifacts, [

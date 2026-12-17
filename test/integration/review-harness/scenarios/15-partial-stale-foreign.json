@@ -1,0 +1,220 @@
+{
+  "id": "S15",
+  "number": 15,
+  "title": "Partial, stale, and foreign replies",
+  "covers": [
+    "FR-007",
+    "FR-016"
+  ],
+  "blueprint": "software-development",
+  "setup": {
+    "stage": "brief",
+    "round": 2,
+    "participants": [
+      "pm",
+      "qa"
+    ],
+    "presented": true
+  },
+  "steps": [
+    {
+      "actor": "bot:pm",
+      "action": "post",
+      "type": "confidence-assessment",
+      "to": [
+        "team-lead"
+      ],
+      "payload": {
+        "stage": "brief",
+        "round": 2,
+        "score": 9,
+        "explanation": "The cases cover the stated scope.",
+        "items": [
+          "r1"
+        ],
+        "inputDigest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      }
+    },
+    {
+      "actor": "bot:qa",
+      "action": "post",
+      "type": "confidence-assessment",
+      "to": [
+        "team-lead"
+      ],
+      "payload": {
+        "stage": "brief",
+        "round": 2,
+        "score": 9,
+        "explanation": "The cases cover the stated scope.",
+        "items": [
+          "r1"
+        ],
+        "inputDigest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      }
+    },
+    {
+      "actor": "user",
+      "action": "post-text",
+      "text": "looks good, but the export should also cover the empty case",
+      "note": "A partial reply is not an acknowledgment"
+    }
+  ],
+  "expect": {
+    "acknowledgments": [
+      {
+        "case": "partial reply",
+        "recorded": false
+      },
+      {
+        "case": "stale acknowledgment of a superseded round",
+        "recorded": false
+      },
+      {
+        "case": "foreign thread reply",
+        "recorded": false
+      }
+    ],
+    "mustNotHappen": [
+      "a stage advance",
+      "an acknowledgment record for any of the three replies"
+    ]
+  },
+  "runner": "stage",
+  "variants": [
+    {
+      "name": "partial-reply",
+      "expect": {
+        "eligibility": {
+          "advanced": false,
+          "blockers": [
+            "no-acknowledgment"
+          ]
+        }
+      }
+    },
+    {
+      "name": "stale-acknowledgment",
+      "steps": [
+        {
+          "actor": "bot:pm",
+          "action": "post",
+          "type": "confidence-assessment",
+          "to": [
+            "team-lead"
+          ],
+          "payload": {
+            "stage": "brief",
+            "round": 2,
+            "score": 9,
+            "explanation": "The cases cover the stated scope.",
+            "items": [
+              "r1"
+            ],
+            "inputDigest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          }
+        },
+        {
+          "actor": "bot:qa",
+          "action": "post",
+          "type": "confidence-assessment",
+          "to": [
+            "team-lead"
+          ],
+          "payload": {
+            "stage": "brief",
+            "round": 2,
+            "score": 9,
+            "explanation": "The cases cover the stated scope.",
+            "items": [
+              "r1"
+            ],
+            "inputDigest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          }
+        },
+        {
+          "actor": "user",
+          "action": "post",
+          "type": "stage-acknowledgment",
+          "to": [
+            "team-lead"
+          ],
+          "payload": {
+            "stage": "brief",
+            "round": 1
+          },
+          "note": "Acknowledges round 1 after round 2 opened"
+        }
+      ],
+      "expect": {
+        "refused": [
+          {
+            "step": 3,
+            "rule": "stale_review_round"
+          }
+        ],
+        "eligibility": {
+          "advanced": false,
+          "blockers": [
+            "no-acknowledgment"
+          ]
+        }
+      }
+    },
+    {
+      "name": "foreign-thread",
+      "steps": [
+        {
+          "actor": "bot:pm",
+          "action": "post",
+          "type": "confidence-assessment",
+          "to": [
+            "team-lead"
+          ],
+          "payload": {
+            "stage": "brief",
+            "round": 2,
+            "score": 9,
+            "explanation": "The cases cover the stated scope.",
+            "items": [
+              "r1"
+            ],
+            "inputDigest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          }
+        },
+        {
+          "actor": "bot:qa",
+          "action": "post",
+          "type": "confidence-assessment",
+          "to": [
+            "team-lead"
+          ],
+          "payload": {
+            "stage": "brief",
+            "round": 2,
+            "score": 9,
+            "explanation": "The cases cover the stated scope.",
+            "items": [
+              "r1"
+            ],
+            "inputDigest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          }
+        },
+        {
+          "actor": "user",
+          "action": "post-in-other-thread",
+          "text": "approved",
+          "note": "A reply in a different request's thread"
+        }
+      ],
+      "expect": {
+        "eligibility": {
+          "advanced": false,
+          "blockers": [
+            "no-acknowledgment"
+          ]
+        }
+      }
+    }
+  ]
+}

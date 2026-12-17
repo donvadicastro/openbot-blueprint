@@ -1,0 +1,228 @@
+{
+  "id": "S32",
+  "number": 32,
+  "runner": "stage",
+  "title": "Area slices",
+  "covers": [
+    "FR-026"
+  ],
+  "blueprint": "software-development",
+  "setup": {
+    "stage": "brief",
+    "round": 1,
+    "participants": [
+      "pm",
+      "qa"
+    ],
+    "extraRoles": [
+      "security"
+    ]
+  },
+  "steps": [
+    {
+      "actor": "bot:pm",
+      "action": "provider-receipt",
+      "role": "pm",
+      "step": "specify"
+    },
+    {
+      "actor": "bot:pm",
+      "action": "seed-brief",
+      "note": "r3 has no area tag",
+      "payload": {
+        "revision": 1,
+        "items": [
+          {
+            "id": "r1",
+            "kind": "requirement",
+            "text": "CSV export",
+            "areas": [
+              "functional"
+            ]
+          },
+          {
+            "id": "r2",
+            "kind": "constraint",
+            "text": "Exports are limited to authorized rows",
+            "areas": [
+              "security"
+            ]
+          },
+          {
+            "id": "r3",
+            "kind": "assumption",
+            "text": "Exports are small",
+            "areas": []
+          },
+          {
+            "id": "c1",
+            "kind": "acceptance-case",
+            "text": "Export lists tasks",
+            "areas": [
+              "functional"
+            ],
+            "requirement": "r1",
+            "expected": "A file with one row per task",
+            "caseKind": "primary"
+          }
+        ]
+      }
+    },
+    {
+      "actor": "bot:team-lead",
+      "action": "post",
+      "type": "review-request",
+      "to": [
+        "pm",
+        "qa"
+      ],
+      "payload": {
+        "stage": "brief",
+        "round": 1,
+        "work": "$work",
+        "areas": [
+          "functional"
+        ],
+        "items": [
+          "r1"
+        ]
+      },
+      "note": "The untagged item is reported to Team Lead before review starts"
+    },
+    {
+      "actor": "bot:pm",
+      "action": "seed-brief",
+      "note": "Every item now has an area",
+      "payload": {
+        "revision": 2,
+        "items": [
+          {
+            "id": "r1",
+            "kind": "requirement",
+            "text": "CSV export",
+            "areas": [
+              "functional"
+            ]
+          },
+          {
+            "id": "r2",
+            "kind": "constraint",
+            "text": "Exports are limited to authorized rows",
+            "areas": [
+              "security"
+            ]
+          },
+          {
+            "id": "r3",
+            "kind": "assumption",
+            "text": "Exports are small",
+            "areas": [
+              "functional"
+            ]
+          },
+          {
+            "id": "c1",
+            "kind": "acceptance-case",
+            "text": "Export lists tasks",
+            "areas": [
+              "functional"
+            ],
+            "requirement": "r1",
+            "expected": "A file with one row per task",
+            "caseKind": "primary"
+          }
+        ]
+      }
+    },
+    {
+      "actor": "bot:team-lead",
+      "action": "post",
+      "type": "review-request",
+      "to": [
+        "qa"
+      ],
+      "payload": {
+        "stage": "brief",
+        "round": 1,
+        "work": "$work2",
+        "areas": [
+          "security"
+        ],
+        "items": [
+          "r1"
+        ]
+      },
+      "note": "r1 does not match the security area"
+    },
+    {
+      "actor": "bot:team-lead",
+      "action": "post",
+      "type": "review-request",
+      "to": [
+        "qa"
+      ],
+      "payload": {
+        "stage": "brief",
+        "round": 1,
+        "work": "$work2",
+        "areas": [
+          "security"
+        ],
+        "items": [
+          "r2"
+        ]
+      },
+      "note": "QA receives only the security slice"
+    },
+    {
+      "actor": "bot:qa",
+      "action": "post",
+      "type": "review-finding",
+      "to": [
+        "team-lead"
+      ],
+      "payload": {
+        "stage": "brief",
+        "round": 1,
+        "item": "r1",
+        "reason": "The export format is not stated",
+        "requestedChange": "State the format",
+        "owner": "pm",
+        "blocking": false
+      },
+      "note": "A finding on an item outside QA's area"
+    }
+  ],
+  "expect": {
+    "refused": [
+      {
+        "step": 3,
+        "rule": "brief_items_untagged",
+        "instruction": "r3"
+      },
+      {
+        "step": 5,
+        "rule": "review_slice_invalid",
+        "instruction": "r1"
+      }
+    ],
+    "slices": [
+      {
+        "role": "qa",
+        "areas": [
+          "security"
+        ],
+        "items": [
+          "r2"
+        ]
+      }
+    ],
+    "findings": [
+      {
+        "id": "$step7",
+        "blocking": false
+      }
+    ],
+    "reviewRequestEntries": 1
+  }
+}

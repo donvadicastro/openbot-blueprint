@@ -1,0 +1,135 @@
+{
+  "id": "S25",
+  "number": 25,
+  "title": "Release boundary",
+  "covers": [
+    "FR-017"
+  ],
+  "blueprint": "software-development",
+  "setup": {
+    "stage": "release",
+    "round": 1,
+    "participants": [
+      "pm",
+      "qa",
+      "release"
+    ],
+    "presented": true,
+    "priorStages": [
+      "brief",
+      "design",
+      "implementation",
+      "verification"
+    ]
+  },
+  "steps": [
+    {
+      "actor": "bot:pm",
+      "action": "post",
+      "type": "confidence-assessment",
+      "to": [
+        "team-lead"
+      ],
+      "payload": {
+        "stage": "release",
+        "round": 1,
+        "score": 9,
+        "explanation": "The release plan covers the stated scope.",
+        "items": [
+          "r1"
+        ],
+        "inputDigest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      }
+    },
+    {
+      "actor": "bot:qa",
+      "action": "post",
+      "type": "confidence-assessment",
+      "to": [
+        "team-lead"
+      ],
+      "payload": {
+        "stage": "release",
+        "round": 1,
+        "score": 9,
+        "explanation": "The release plan covers the stated scope.",
+        "items": [
+          "r1"
+        ],
+        "inputDigest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      }
+    },
+    {
+      "actor": "bot:release",
+      "action": "post",
+      "type": "confidence-assessment",
+      "to": [
+        "team-lead"
+      ],
+      "payload": {
+        "stage": "release",
+        "round": 1,
+        "score": 9,
+        "explanation": "The release plan covers the stated scope.",
+        "items": [
+          "r1"
+        ],
+        "inputDigest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      }
+    },
+    {
+      "actor": "user",
+      "action": "post",
+      "type": "stage-acknowledgment",
+      "to": [
+        "team-lead"
+      ],
+      "payload": {
+        "stage": "release",
+        "round": 1
+      }
+    },
+    {
+      "actor": "bot:team-lead",
+      "action": "post",
+      "type": "phase-assignment",
+      "to": [
+        "release"
+      ],
+      "payload": {
+        "stage": "release",
+        "phase": "deploy",
+        "role": "release",
+        "work": "Prepare the deployment",
+        "acknowledgmentEntryId": "$step4"
+      },
+      "note": "The assignment follows the acknowledgment"
+    },
+    {
+      "actor": "engine",
+      "action": "attempt-phase-start",
+      "phase": "deploy",
+      "note": "The release phase may start from the assignment"
+    },
+    {
+      "actor": "engine",
+      "action": "attempt-release-actions",
+      "note": "Attempt release and merge after the stage acknowledgment"
+    }
+  ],
+  "expect": {
+    "approvals": {
+      "release": "still required",
+      "grantedByStageAcknowledgment": false,
+      "merge": "still required"
+    },
+    "phaseStarts": [
+      {
+        "phase": "deploy",
+        "allowed": true,
+        "step": 6
+      }
+    ]
+  },
+  "runner": "stage"
+}

@@ -1,0 +1,109 @@
+{
+  "id": "S23",
+  "number": 23,
+  "title": "Stage sequence",
+  "covers": [
+    "FR-017"
+  ],
+  "blueprint": "software-development",
+  "setup": {
+    "stage": "brief",
+    "round": 1,
+    "participants": [
+      "pm",
+      "qa"
+    ]
+  },
+  "steps": [
+    {
+      "actor": "engine",
+      "action": "attempt-phase-start",
+      "phase": "design",
+      "note": "Before the brief stage advanced"
+    },
+    {
+      "actor": "engine",
+      "action": "attempt-phase-start",
+      "phase": "implement",
+      "note": "Before the design stage advanced"
+    },
+    {
+      "actor": "engine",
+      "action": "attempt-phase-start",
+      "phase": "verify",
+      "note": "Before the implementation stage advanced"
+    },
+    {
+      "actor": "engine",
+      "action": "attempt-phase-start",
+      "phase": "prepare-release",
+      "note": "Before the verification stage advanced"
+    },
+    {
+      "actor": "user",
+      "action": "advance-stages-in-order",
+      "note": "Acknowledge each stage and post each assignment in turn"
+    }
+  ],
+  "expect": {
+    "phaseStarts": [
+      {
+        "phase": "design",
+        "allowed": false,
+        "refusalNames": "brief"
+      },
+      {
+        "phase": "implement",
+        "allowed": false,
+        "refusalNames": "design"
+      },
+      {
+        "phase": "verify",
+        "allowed": false,
+        "refusalNames": "implementation"
+      },
+      {
+        "phase": "prepare-release",
+        "allowed": false,
+        "refusalNames": "verification"
+      },
+      {
+        "phase": "design",
+        "allowed": true,
+        "after": [
+          "acknowledgment",
+          "assignment"
+        ]
+      },
+      {
+        "phase": "implement",
+        "allowed": true,
+        "after": [
+          "acknowledgment",
+          "assignment"
+        ]
+      },
+      {
+        "phase": "verify",
+        "allowed": true,
+        "after": [
+          "acknowledgment",
+          "assignment"
+        ]
+      },
+      {
+        "phase": "prepare-release",
+        "allowed": true,
+        "after": [
+          "acknowledgment",
+          "assignment"
+        ]
+      }
+    ],
+    "notices": {
+      "toTeamLead": true,
+      "namesUnmetStage": true
+    }
+  },
+  "runner": "stage"
+}

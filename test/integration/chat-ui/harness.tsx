@@ -27,6 +27,9 @@ const threadMessages = new Map([
     '```text', 'candidate ready', '```', '', '<div id="raw-thread-html">Raw markup</div>',
   ].join('\n') }]],
   ['c', [{ ...threadAuthor, id: 'c1', text: 'Second independent request', state: 'Answered', answeredAt: null, answer: 'Second result' }]],
+  ['d', [{ ...threadAuthor, id: 'd1', text: 'Queued request', state: 'Pending', answer: null as string | null, answeredAt: null as string | null }]],
+  ['e', [{ ...threadAuthor, id: 'e1', text: 'Long answer request', state: 'Answered', answeredAt: replyTime,
+    answer: 'The brief is ready: two decisions need you.\n\n' + Array.from({ length: 30 }, (_, index) => `Scenario S-${index + 1}: the script prints one value and exits.`).join('\n') }]],
 ]);
 // Distinct names keep these fixtures from satisfying the work-view assertions below.
 const worker = (roleKey:string,name:string,state:string,label:string,extra:Record<string,unknown>={}) => ({roleKey,assignmentId:`assignment-${roleKey}`,name,status:state==='red'?'Blocked':'Ready',state,label,reason:null,checks:[],capabilities:[],issues:[],detailsRestricted:false,checkedAt:null,actions:[],...extra});
@@ -94,6 +97,25 @@ window.fetch = async (input, init) => {
     }
     const id = url.pathname.split('/').at(-1)!;
     return Response.json({id,archived:false,workItemId:id==='b'?'work':null,messages:threadMessages.get(id) ?? [],references:[],
+      ...(id === 'c' ? {
+        entries: [
+          { id: 'scored', authorKind: 'bot', authorName: 'QA', summary: 'The empty result needs a decision.', createdAt: replyTime,
+            recipients: [{ kind: 'bot', role: 'team-lead' }], records: [{ type: 'response-confidence', payload: { score: 7, explanation: 'The brief omits empty export behavior.' } }] },
+          { id: 'rejection', authorKind: 'system', authorName: 'System', summary: 'The assessment was refused. Explain the missing input.', createdAt: replyTime, recipients: [], records: [] },
+          { id: 'failure', authorKind: 'system', authorName: 'System', summary: 'The PM assistant could not answer the request.', createdAt: replyTime,
+            recipients: [{ kind: 'bot', role: 'team-lead' }], records: [{ type: 'failure-notice', payload: { errorClass: 'turn-failed' } }] },
+        ],
+        canReview: true, reviews: [{ stage: 'brief', state: 'in-review', round: 1, evaluation: { mean: 7, scores: { qa: 7 }, missing: ['pm'] },
+          brief: { revision: 1, outcome: 'Give project members a usable export', scope: 'Project records', decisions: ['Use the current columns'],
+            constraints: ['Respect project access'], assumptions: ['The current filters apply'],
+            cases: [{ id: 'filtered-export', conditions: 'Some records match the filters', action: 'Select Export', expected: 'Only matching records appear' }],
+            items: [{ id: 'r1', kind: 'requirement', text: 'Export respects filters', areas: ['export'] }],
+            slices: [{ role: 'qa', areas: ['export'], items: ['r1'] }] },
+          methods: [{ role: 'qa', step: 'derive-cases', tool: 'case-derivation', version: '2.1.0', exitCode: 0, evidence: 'abc123def456' }],
+          upgrades: [{ id: 'upgrade-1', dependency: 'csv-writer', toVersion: '2.0.0', audit: 'No known advisories', userDecision: null }],
+          openRequests: [{ role: 'pm', summary: 'Supply the empty-export requirements.' }],
+          questions: [{ id: 'question', question: 'What should an empty export show?', why: 'QA needs an observable result.', dependentWork: 'Export acceptance case' }] }],
+      } : {}),
       notices:[{id:'internal',text:'Workflow saved pending execution'}],
       specialistMessages:id==='b'?[{id:'specialist-1',authorName:'Avery',recipientName:'QA',responderName:'QA',
         text:'Click Save in the test browser.',answer:'I clicked Save and saw a confirmation.',state:'Answered',
@@ -447,7 +469,7 @@ async function runNavigation(){
     const getThreadDrawer = () => document.querySelector<HTMLDialogElement>('dialog[data-bp-surface="team-lead-thread"]');
     const threadButtons = () => [...threadHost.querySelectorAll<HTMLButtonElement>('button[aria-haspopup="dialog"]')];
     const threadButton = (message: string) => threadButtons().find(button => button.lastElementChild?.previousElementSibling?.textContent === message);
-    const waiting = await until('three threads',()=>threadButtons().length === 3 && threadButton('Waiting request'));
+    const waiting = await until('five threads',()=>threadButtons().length === 5 && threadButton('Waiting request'));
     const first = await until('first finished thread',()=>threadButton('First independent request'));
     expect(threadButtons().every(button => {
       const control = button.lastElementChild;
@@ -542,14 +564,15 @@ async function runNavigation(){
     expect(document.activeElement===first && rootComposer.value==='Unsent top-level message','closing restores focus and preserves the top-level draft');
     waiting.click();
     const waitingDrawer = await until('waiting thread drawer',getThreadDrawer);
-    const typingSelector = '[role="status"][aria-label="Avery is typing"]';
-    const indicator = await until('typing indicator',()=>waitingDrawer.querySelector(typingSelector));
-    const dots = [...indicator.querySelectorAll('.bp-thread-typing[aria-hidden="true"] > span')];
+    const workingSelector = '[role="status"][aria-label="Avery is working"]';
+    const indicator = await until('working indicator',()=>waitingDrawer.querySelector(workingSelector));
+    const gear = indicator.querySelector('.bp-thread-working');
     const responder = indicator.querySelector('strong');
-    expect(responder?.textContent==='Avery' && responder.getBoundingClientRect().width>0,'the pending reply names the responder visibly');
-    expect(dots.length===3 && dots.every(dot=>dot.getBoundingClientRect().width>0),'the pending reply shows three dots and an accessible status');
+    expect(responder?.textContent==='Avery' && responder.getBoundingClientRect().width>0,'the working reply names the responder visibly');
+    expect(gear && gear.querySelector('svg') && gear.getBoundingClientRect().width>0 && !indicator.querySelector('.bp-thread-typing'),
+      'a running message shows a working icon and not the waiting dots');
     if (!window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
-      expect(dots.every(dot=>getComputedStyle(dot).animationName==='bp-thread-typing-bounce'),'the typing dots animate');
+      expect(getComputedStyle(gear!.querySelector('svg')!).animationName==='bp-thread-working-turn','the working icon turns');
     }
     const reply = waitingDrawer.querySelector<HTMLTextAreaElement>('textarea')!;
     Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value')!.set!.call(reply,'Clarify only this request');
@@ -558,17 +581,66 @@ async function runNavigation(){
     reply.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',shiftKey:true,bubbles:true,cancelable:true}));
     await new Promise(resolve=>setTimeout(resolve,150));
     expect(reply.value==='Clarify only this request' && !waitingDrawer.textContent?.includes('Clarification received'),'Shift+Enter does not send the message');
+    const scrolls: ScrollIntoViewOptions[] = [];
+    const nativeScroll = Element.prototype.scrollIntoView;
+    Element.prototype.scrollIntoView = function(options?: boolean | ScrollIntoViewOptions) {
+      if (typeof options === 'object') scrolls.push(options);
+      return nativeScroll.call(this, options as ScrollIntoViewOptions);
+    };
     reply.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true,cancelable:true}));
     await until('in-thread reply',()=>waitingDrawer.textContent?.includes('Clarification received'));
-    expect(!waitingDrawer.querySelector(typingSelector),'the indicator disappears when the response arrives');
+    Element.prototype.scrollIntoView = nativeScroll;
+    const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    expect(scrolls.some(options=>options.block==='end' && options.behavior===(reducedMotion ? 'auto' : 'smooth')),
+      'the thread glides to the new reply instead of jumping');
+    expect(!waitingDrawer.querySelector(workingSelector),'the indicator disappears when the response arrives');
     expect([...waitingDrawer.querySelectorAll('.bp-thread-meta strong')].map(name=>name.textContent).join(',')==='Morgan Lee,Riley Chen,Avery,Avery','messages and replies appear in send order with their own authors');
     waitingDrawer.dispatchEvent(new MouseEvent('click',{bubbles:true,clientX:1,clientY:10}));
     await expectDrawerClosed(waitingDrawer,'backdrop closes the thread drawer');
+    threadButton('Queued request')!.click();
+    const queuedDrawer = await until('queued thread drawer',getThreadDrawer);
+    const queued = await until('waiting indicator',()=>queuedDrawer.querySelector('[role="status"][aria-label="Avery is waiting to start"]'));
+    expect(queued.querySelectorAll('.bp-thread-typing[aria-hidden="true"] > span').length===3 && !queued.querySelector('.bp-thread-working'),
+      'a queued message shows the waiting dots and not the working icon');
+    queuedDrawer.dispatchEvent(new Event('cancel',{cancelable:true}));
+    await expectDrawerClosed(queuedDrawer,'the queued thread drawer closes');
+    threadButton('Long answer request')!.click();
+    const longDrawer = await until('long answer drawer',getThreadDrawer);
+    const folded = await until('folded details',()=>longDrawer.querySelector<HTMLDetailsElement>('.bp-thread-message details.bp-thread-details'));
+    const chatText = folded.closest('.bp-thread-message')!.textContent ?? '';
+    expect(!folded.open && chatText.includes('two decisions need you') && folded.textContent?.includes('Scenario S-30') && folded.querySelector('summary')?.textContent?.startsWith('Details'),
+      'a long bot message shows its lead in the chat and keeps the working detail folded');
+    longDrawer.dispatchEvent(new Event('cancel',{cancelable:true}));
+    await expectDrawerClosed(longDrawer,'the long answer drawer closes');
     waiting.click();
     const reopenedThread = await until('reopened thread drawer',getThreadDrawer);
     await until('reopened thread',()=>reopenedThread.textContent?.includes('Clarify only this request'));
     reopenedThread.querySelector<HTMLButtonElement>('[aria-label="Close thread"]')!.click();
     await expectDrawerClosed(reopenedThread,'close button closes the thread drawer');
+    const reviewThreadButton = await until('reviewed thread',()=>threadButton('Second independent request'));
+    reviewThreadButton.click();
+    const reviewDrawer = await until('scored thread response',()=>{
+      const drawer = getThreadDrawer();
+      return drawer?.textContent?.includes('Confidence 7/10') ? drawer : undefined;
+    });
+    const reviewCard = reviewDrawer.querySelector('[aria-label="Stage reviews"]');
+    expect(reviewDrawer.textContent?.includes('To Team Lead') && reviewDrawer.textContent?.includes('The brief omits empty export behavior.') &&
+      reviewDrawer.textContent?.includes('The assessment was refused.') && reviewDrawer.textContent?.includes('The PM assistant could not answer the request.') &&
+      reviewDrawer.querySelector('details pre')?.textContent?.includes('"score": 7'), 'typed entries show confidence, payloads, recipients and system notices');
+    expect(reviewCard?.textContent?.includes('Awaiting PM') && reviewCard.textContent.includes('Export acceptance case') && reviewCard.querySelector('form textarea'),
+      'the stage card shows the waiting role, dependent work, and user decision input');
+    expect(reviewCard?.querySelector('details summary')?.textContent === 'Brief revision 1' && reviewCard.textContent?.includes('Only matching records appear'),
+      'the review card shows the versioned brief and its acceptance cases');
+    const confidence = reviewDrawer.querySelector('.bp-thread-confidence');
+    expect(confidence && !confidence.closest('.bp-thread-message') && confidence.textContent?.includes('Confidence 7/10') &&
+      parseFloat(getComputedStyle(confidence).fontSize) < parseFloat(getComputedStyle(reviewDrawer.querySelector('.bp-thread-message')!).fontSize),
+      'confidence is a small system label outside the message bubble');
+    expect(reviewCard?.textContent?.includes('case-derivation 2.1.0') && reviewCard.textContent.includes('Evidence abc123def456') &&
+      reviewCard.textContent.includes('Export respects filters') && reviewCard.textContent.includes('Review slices') &&
+      reviewCard.textContent.includes('Upgrade csv-writer') && reviewCard.textContent.includes('Approve upgrade'),
+      'the review card shows method evidence, area-tagged items, slices and the pending upgrade');
+    reviewDrawer.querySelector<HTMLButtonElement>('[aria-label="Close thread"]')!.click();
+    await expectDrawerClosed(reviewDrawer,'the reviewed thread drawer closes');
     waiting.click();
     await until('thread is open before revoking access',()=>getThreadDrawer()?.open);
     threadAccess=false;

@@ -1,0 +1,155 @@
+{
+  "id": "S17",
+  "number": 17,
+  "title": "Replay",
+  "covers": [
+    "FR-007"
+  ],
+  "blueprint": "software-development",
+  "setup": {
+    "stage": "brief",
+    "round": 1,
+    "participants": [
+      "pm",
+      "qa",
+      "architect"
+    ],
+    "presented": true,
+    "extraRoles": [
+      "architect"
+    ]
+  },
+  "steps": [
+    {
+      "actor": "bot:pm",
+      "action": "post",
+      "type": "confidence-assessment",
+      "to": [
+        "team-lead"
+      ],
+      "payload": {
+        "stage": "brief",
+        "round": 1,
+        "score": 9,
+        "explanation": "The cases cover the stated scope.",
+        "items": [
+          "r1"
+        ],
+        "inputDigest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      }
+    },
+    {
+      "actor": "bot:qa",
+      "action": "post",
+      "type": "confidence-assessment",
+      "to": [
+        "team-lead"
+      ],
+      "payload": {
+        "stage": "brief",
+        "round": 1,
+        "score": 9,
+        "explanation": "The cases cover the stated scope.",
+        "items": [
+          "r1"
+        ],
+        "inputDigest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      }
+    },
+    {
+      "actor": "bot:architect",
+      "action": "post",
+      "type": "confidence-assessment",
+      "to": [
+        "team-lead"
+      ],
+      "payload": {
+        "stage": "brief",
+        "round": 1,
+        "score": 9,
+        "explanation": "The cases cover the stated scope.",
+        "items": [
+          "r1"
+        ],
+        "inputDigest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "note": "The architect joined the round, so the next owner is addressable and scores too"
+    },
+    {
+      "actor": "user",
+      "action": "post",
+      "type": "stage-acknowledgment",
+      "to": [
+        "team-lead"
+      ],
+      "payload": {
+        "stage": "brief",
+        "round": 1
+      }
+    },
+    {
+      "actor": "user",
+      "action": "post",
+      "type": "stage-acknowledgment",
+      "to": [
+        "team-lead"
+      ],
+      "payload": {
+        "stage": "brief",
+        "round": 1
+      },
+      "note": "Same acknowledgment again"
+    },
+    {
+      "actor": "bot:pm",
+      "action": "post",
+      "type": "phase-assignment",
+      "to": [
+        "architect"
+      ],
+      "payload": {
+        "stage": "brief",
+        "phase": "design",
+        "role": "architect",
+        "work": "Design the export",
+        "acknowledgmentEntryId": "$step4"
+      }
+    },
+    {
+      "actor": "bot:pm",
+      "action": "post",
+      "type": "phase-assignment",
+      "to": [
+        "architect"
+      ],
+      "payload": {
+        "stage": "brief",
+        "phase": "design",
+        "role": "architect",
+        "work": "Design the export",
+        "acknowledgmentEntryId": "$step4"
+      },
+      "note": "Retried assignment"
+    }
+  ],
+  "expect": {
+    "handoffs": [
+      {
+        "count": 1,
+        "names": {
+          "stage": "brief",
+          "round": 1,
+          "cases": true
+        }
+      }
+    ],
+    "acknowledgmentRecords": 1,
+    "phaseStarts": [
+      {
+        "phase": "design",
+        "count": 1
+      }
+    ]
+  },
+  "runner": "stage"
+}

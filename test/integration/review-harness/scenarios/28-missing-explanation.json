@@ -1,0 +1,16 @@
+{
+  "id": "S28",
+  "number": 28,
+  "title": "Missing confidence and explanation",
+  "covers": ["FR-010", "FR-011"],
+  "blueprint": "software-development",
+  "runner": "delivery",
+  "setup": {"participants": ["qa"]},
+  "steps": [
+    {"actor": "user", "action": "post-text", "to": ["qa"], "text": "Review the export acceptance cases for gaps."}
+  ],
+  "scripts": {
+    "qa": {"reply": "The existing cases cover the requested export behavior.", "rejectedScores": ["no-explanation", "missing"]}
+  },
+  "expect": {"deliveries": ["qa"], "invoked": ["qa"], "corrections": ["invalid_confidence", "confidence_required"]}
+}

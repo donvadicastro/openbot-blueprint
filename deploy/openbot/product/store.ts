@@ -176,10 +176,9 @@ export function createProductStore(database: ProductDatabase) {
         select p.id, p.installation_id as "installationId", p.blueprint_key as "blueprintKey",
           p.blueprint_version as "blueprintVersion", p.name,
           case when p.state='Operational' and (
-            (select count(*) from bp_assignments a where a.project_id=p.id) <>
-              jsonb_array_length(coalesce(b.definition#>'{business,roles}','[]'::jsonb))
-            or exists (select 1 from jsonb_array_elements(coalesce(b.definition#>'{business,roles}','[]'::jsonb)) role
-              where not exists (select 1 from bp_assignments a join bp_readiness r on r.project_id=a.project_id and r.assignment_id=a.id
+            exists (select 1 from jsonb_array_elements(coalesce(b.definition#>'{business,roles}','[]'::jsonb)) role
+              where role->>'requiredForReadiness' is distinct from 'false'
+              and not exists (select 1 from bp_assignments a join bp_readiness r on r.project_id=a.project_id and r.assignment_id=a.id
                 where a.project_id=p.id and a.role_key=role->>'id' and r.status='Ready' and r.assignment_revision=a.revision))
             or exists (select 1 from jsonb_array_elements_text(coalesce(b.definition#>'{business,initialization,requiredArtifacts}','[]'::jsonb)) needed(type_key)
               where not exists (select 1 from bp_artifacts a where a.project_id=p.id and a.type_key=needed.type_key and a.status='supplied'))

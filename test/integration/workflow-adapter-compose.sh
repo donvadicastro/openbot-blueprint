@@ -69,7 +69,8 @@ cleanup() {
   return "$result"
 }
 trap cleanup EXIT HUP INT TERM
-compose up -d --build workflow-worker
+compose up -d --build --wait temporal workflow-fixture
+compose up -d --no-deps --build workflow-worker
 attempt=0
 while :; do
   state=$(compose exec -T workflow-fixture bun -e 'try { const r=await fetch("http://127.0.0.1:4320/fixture-status"); const v=await r.json(); if(v.engineState==="uncertain" && v.turns===0 && v.effects===0) console.log("blocked"); } catch {}' 2>/dev/null || true)

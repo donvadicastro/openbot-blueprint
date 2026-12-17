@@ -1,0 +1,14 @@
+{
+  "id": "S01",
+  "number": 1,
+  "title": "Named recipients only",
+  "covers": ["FR-020"],
+  "blueprint": "software-development",
+  "runner": "delivery",
+  "setup": {"participants": ["qa", "pm", "team-lead"]},
+  "steps": [
+    {"actor": "user", "action": "post-text", "to": ["qa"], "text": "Identify the expected empty export behavior from the brief."}
+  ],
+  "scripts": {"qa": {"reply": "The brief leaves the empty export behavior open."}},
+  "expect": {"deliveries": ["qa"], "invoked": ["qa"]}
+}

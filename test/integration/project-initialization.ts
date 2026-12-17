@@ -1337,7 +1337,8 @@ if (conflict.status !== 'needs-clarification' || !conflict.conflictId || conflic
 if (!conflictedEntry || !(conflictedEntry as any).conflicted) throw Error('pending conflict was hidden or not flagged as conflicted'); }
 const conflictedReply = await callNativeProjectTool(serviceModule, actor, { ...signedCall, name: 'project_memory' });
 const conflictedPayload = JSON.parse(conflictedReply!.text);
-if (!conflictedPayload.conflicts.some((item: any) => item.id === conflict.conflictId && item.current.includes('intermittent') && item.proposed.includes('Never'))) throw Error('bot could not inspect feedback conflict');
+// A bot reads every active entry of its own assignment and no parked proposal
+if (conflictedPayload.conflicts || !conflictedPayload.guidance.some((item: any) => item.id === memory.id && item.guidance.includes('intermittent'))) throw Error('bot memory read did not return its whole active memory');
 let unresolvedRejected = false;
 try { await recordGuidance(serviceModule, actor, serviceProject.id, serviceAssignment.id, { guidance: 'Replacement.', source, entryId: memory.id, expectedRevision: 2 }, 'feedback-unresolved'); }
 catch (error: any) { unresolvedRejected = error.code === 'guidance_conflict_pending'; }
@@ -1364,10 +1365,12 @@ if (process.env.LIVE_WORKFLOW_MODEL && process.env.LIVE_FEEDBACK) {
 const [resolvedConflict] = await database.unsafe<{ state: string; revision: number }>('select state,resolution_revision as revision from bp_memory_conflicts where id=$1', [conflict.conflictId]);
 if (resolvedConflict.state !== 'Resolved' || resolvedConflict.revision !== 3) throw Error('conflict resolution history was not retained');
 await database.unsafe("insert into group_messages values ($1,$2,$3,null,'completed')", ['bot-feedback-1', selection.channelId, actor.id]);
-const botFeedbackCall = { name: 'project_memory_propose', actorId: actor.id, botId: verifiedCall.run.botId, run: verifiedCall.run, args: { messageId: 'bot-feedback-1', guidance: 'Use concise status updates.' } };
+const botFeedbackCall = { name: 'project_remember_feedback', actorId: actor.id, botId: verifiedCall.run.botId, run: verifiedCall.run, args: { messageId: 'bot-feedback-1', problem: 'Status updates run long', resolution: 'Use concise status updates', appliesWhen: 'Writing a status update' } };
+// A message that is not a mirrored thread entry naming this bot cannot create memory
 const botFeedback = await callNativeFeedbackTool(serviceModule, actor, botFeedbackCall);
-const botFeedbackRetry = await callNativeFeedbackTool(serviceModule, actor, botFeedbackCall);
-if (botFeedback?.isError || botFeedbackRetry?.isError || JSON.parse(botFeedback!.text).id !== JSON.parse(botFeedbackRetry!.text).id) throw Error('verified bot feedback was not recorded idempotently');
+if (!botFeedback?.isError) throw Error('memory was written from a message that is not a thread entry naming the bot');
+const retiredTool = await callNativeFeedbackTool(serviceModule, actor, { ...botFeedbackCall, name: 'project_memory_propose' });
+if (retiredTool && !retiredTool.isError) throw Error('the retired propose-and-park tool still accepted feedback');
 const forgedBotFeedback = await callNativeFeedbackTool(serviceModule, actor, { ...botFeedbackCall, args: { ...botFeedbackCall.args, projectId: 'other-project' } });
 if (!forgedBotFeedback?.isError) throw Error('bot selected its own feedback project');
 await database.unsafe("insert into bp_assignments(project_id,id,role_key,native_bot_id) values($1,'shadow-memory','shadow-role',$2)", [serviceProject.id, serviceAssignment.botId]);
@@ -1378,7 +1381,7 @@ catch (error: any) { ambiguousMemoryRejected = error.code === 'project_not_found
 if (!ambiguousMemoryRejected) throw Error('shared bot memory accepted an ambiguous assignment');
 const mainRoleMemory = await botGuidance(serviceModule, actor, selection.channelId, serviceAssignment.botId, serviceAssignment.id);
 const shadowMemory = await botGuidance(serviceModule, actor, selection.channelId, serviceAssignment.botId, 'shadow-memory');
-if (mainRoleMemory.length !== 3 || shadowMemory.length !== 1 || shadowMemory[0].guidance !== 'Separate role guidance.') throw Error('shared bot guidance leaked between assignments');
+if (mainRoleMemory.length !== 2 || shadowMemory.length !== 1 || shadowMemory[0].guidance !== 'Separate role guidance.') throw Error('shared bot guidance leaked between assignments');
 if ((await currentGuidance(serviceModule, actor, serviceProject.id, 'another-assignment')).length) throw Error('guidance leaked to another assignment');
 await database.unsafe("insert into users values ('other')");
 await database.unsafe("insert into bp_memberships(project_id,user_id,permissions) values ($1,'other',array['read','feedback'])", [serviceProject.id]);
@@ -1633,6 +1636,32 @@ const sweOperations = projectOperations(sweModule, async input => {
   await database.unsafe('insert into bp_conversations(project_id,native_channel_id,team_lead_assignment_id) values($1,$2,$3)', [input.projectId, channel, input.assignmentId]);
 });
 const sweProject = await sweOperations.create(actor, { name: 'SWE readiness fixture' }, 'swe-readiness-fixture');
+const reviewedMessage = await database.begin(tx => acceptTeamLeadMessage(tx, actor, sweProject.id, sweProject.teamLeadChannelId,
+  { messageId: 'reviewed-intake-fixture', text: 'What is the current project status?' }));
+const reviewedDispatch = createTeamLeadTurnDispatch(database, async turn => {
+  if (turn.threadId !== reviewedMessage.threadId || !turn.deliveryId) throw Error('The reviewed Lead turn ran without its named delivery');
+  await database.begin(tx => readTeamLeadTurnContext(tx, actor, turn));
+  const { sendThreadBotMessage } = await import('/app/server/src/product/thread-bot-turns.ts');
+  const text = 'Project status is available.';
+  const { message } = await database.begin(tx => sendThreadBotMessage(tx, actor, {
+    projectId: turn.projectId, threadId: turn.threadId, id: turn.deliveryId!, entryId: turn.entryId!,
+    assignmentId: turn.assignmentId!, claimId: turn.claimId,
+  }, { recipients: ['user'], summary: text, confidence: { score: 8 } }, { actorId: actor.id, botId: turn.botId }));
+  if (!message.ok) throw Error(message.rejection.rule);
+  return { text, replyEntryId: message.entryId };
+});
+if (!await reviewedDispatch()) throw Error('The reviewed Lead delivery was not dispatched');
+let reviewedAnswer;
+for (let attempt = 0; attempt < 40; attempt++) {
+  const reviewThread = await database.begin(tx => readTeamLeadThread(tx, actor, sweProject.id, sweProject.teamLeadChannelId, reviewedMessage.threadId));
+  reviewedAnswer = reviewThread.entries.find(entry => entry.authorKind === 'bot');
+  if (reviewedAnswer) break;
+  await new Promise(resolve => setTimeout(resolve, 25));
+}
+if (reviewedAnswer?.summary !== 'Project status is available.' || !reviewedAnswer.answersEntryId) throw Error('The Lead reply did not answer the reviewed entry');
+const [reviewedDelivery] = await database.unsafe<{ state: string; answer: string }>(`
+  select state,answered_by_entry_id as answer from bp_thread_deliveries where project_id=$1 and thread_id=$2`, [sweProject.id, reviewedMessage.threadId]);
+if (reviewedDelivery?.state !== 'Answered' || reviewedDelivery.answer !== reviewedAnswer.id) throw Error('The reviewed Lead delivery did not finish with its reply');
 const sweLeadBot = sweModule.definition.business.roles.find(role => role.id === sweModule.definition.business!.teamLeadRole)!.agentId;
 const sweSetupThread = 'swe-readiness-setup-thread';
 await database.unsafe('insert into intelligence_channel_mappings values ($1,$2,$3)', [sweProject.teamLeadChannelId, actor.id, sweSetupThread]);
@@ -1659,7 +1688,7 @@ const sweReadiness = readinessOperations(sweModule, async input => {
     checks: input.checks.map(check => ({ id: check.id, passed: input.roleKey !== blockedRole, evidence: 'fixture check' })) };
 });
 const sweReady = await sweReadiness.refresh(actor, sweProject.id);
-if (sweReady.project.state !== 'Operational' || sweReady.reports.length !== 5 || sweReady.reports.some(report => report.status !== 'Ready')) throw Error('all SWE specialists did not report readiness');
+if (sweReady.project.state !== 'Operational' || sweReady.reports.length !== sweModule.definition.business.roles.length || sweReady.reports.some(report => report.status !== 'Ready')) throw Error('all SWE specialists did not report readiness');
 readinessProbes.length = 0;
 const reusedReadiness = await sweReadiness.refresh(actor,sweProject.id);
 if (readinessProbes.length || reusedReadiness.reports.some((report,index) => String(report.checkedAt) !== String(sweReady.reports[index]?.checkedAt))) {
@@ -1696,7 +1725,7 @@ if (process.env.LIVE_WORKFLOW_MODEL && process.env.LIVE_READINESS) {
   }, () => crypto.randomUUID(), input => verifyReadinessWorkspace(sweModule, input));
   await database.unsafe("update bp_readiness set input_digest='live-fixture-recheck' where project_id=$1",[sweProject.id]);
   const liveReady = await readinessOperations(sweModule, probe).refresh(actor, sweProject.id);
-  if (liveReady.project.state !== 'Operational' || liveReady.reports.length !== 5 || liveReady.reports.some(report => report.status !== 'Ready')) {
+  if (liveReady.project.state !== 'Operational' || liveReady.reports.length !== sweModule.definition.business.roles.length || liveReady.reports.some(report => report.status !== 'Ready')) {
     throw Error(`Live specialist readiness did not complete: ${JSON.stringify(liveReady.reports.map(report => ({ role: report.roleKey, status: report.status, evidence: report.evidence })))}`);
   }
   if (process.env.LIVE_REAL_READINESS === '1') {
@@ -1711,10 +1740,11 @@ for (const role of sweModule.definition.business.roles) {
   await database.unsafe('update bp_assignments set revision=revision+1 where project_id=$1 and role_key=$2',[sweProject.id,role.id]);
   blockedRole = role.id;
   const blocked = await sweReadiness.refresh(actor, sweProject.id);
-  if (blocked.project.state !== 'Initializing' || !blocked.reports.some(report => report.roleKey === role.id && report.status === 'Blocked')) throw Error(`blocked SWE role did not hold initialization: ${role.id}`);
+  const required = role.requiredForReadiness !== false;
+  if (blocked.project.state !== (required ? 'Initializing' : 'Operational') || !blocked.reports.some(report => report.roleKey === role.id && report.status === 'Blocked')) throw Error(`incorrect SWE readiness for blocked role: ${role.id}`);
   let refused = false;
   try { await database.begin(tx => requireReadyReports(tx, sweProject.id, sweModule.definition.business!.roles)); } catch (error: any) { refused = error.code === 'readiness_stale'; }
-  if (!refused) throw Error(`blocked SWE role did not hold work: ${role.id}`);
+  if (refused !== required) throw Error(`incorrect SWE admission for blocked role: ${role.id}`);
 }
 blockedRole = '';
 if ((await sweReadiness.refresh(actor, sweProject.id)).project.state !== 'Operational') throw Error('corrected SWE reports did not restore readiness');
@@ -1738,14 +1768,14 @@ if (process.env.LIVE_WORKFLOW_MODEL && process.env.LIVE_SWE_PM) {
   const pmRequest = { ...initial, phase: 'discover', occurrence: 2, operationKey: `${selected.runId}:2` };
   const pmPrompt = await Bun.file('/swe-fixture/prompts/product-manager.md').text();
   const outcome = await createPhaseExecutor(sweModule, turn => runLiveWorkflowTurn({ ...turn, systemPrompt: pmPrompt })).execute(pmRequest);
-  if (outcome.kind !== 'advance' || outcome.nextPhase !== 'implement') throw Error(`Live PM did not hand a validated brief to Engineering: ${JSON.stringify(outcome)}`);
+  if (outcome.kind !== 'advance' || outcome.nextPhase !== 'design') throw Error(`Live PM did not hand a validated brief to the Architect: ${JSON.stringify(outcome)}`);
   const [handoff] = await database.unsafe<{ revision: string; scope: string; scenarios: number }>(`select ref->>'revisionId' as revision,
     r.payload->>'scope' as scope,jsonb_array_length(r.payload->'scenarios') as scenarios
     from bp_phase_occurrences o join bp_action_attempts a on (a.project_id,a.run_id,a.occurrence_id)=(o.project_id,o.run_id,o.id),
       jsonb_array_elements(a.input_revisions) ref join bp_artifact_revisions r on r.project_id=$1 and r.id=ref->>'revisionId'
-    where o.project_id=$1 and o.run_id=$2 and o.phase_key='implement' and ref->>'type'='change-brief'`, [sweProject.id,selected.runId]);
-  if (!handoff?.revision || !handoff.scope || handoff.scenarios < 1) throw Error('Engineering did not receive the saved PM brief revision and scenarios.');
-  console.log('Live PM produced a validated change brief and handed it to Engineering.');
+    where o.project_id=$1 and o.run_id=$2 and o.phase_key='design' and ref->>'type'='change-brief'`, [sweProject.id,selected.runId]);
+  if (!handoff?.revision || !handoff.scope || handoff.scenarios < 1) throw Error('The Architect did not receive the saved PM brief revision and scenarios.');
+  console.log('Live PM produced a validated change brief and handed it to the Architect.');
 }
 const releaseAction = sweModule.definition.business.actions.find(action => action.id === 'prepare-release')!;
 const releaseSetupInputs = await database.begin(tx => resolveWorkflowInputs(tx, sweProject.id, null, actor.id, sweModule.definition.business!, 'release',
@@ -1754,7 +1784,8 @@ if (releaseSetupInputs.length !== 2 || !releaseSetupInputs.every(item => item.re
 const [qaAssignment] = await database.unsafe<{ id: string }>("select id from bp_assignments where project_id=$1 and role_key='qa'", [sweProject.id]);
 const briefPayload = { scope: 'Exercise the fixture', scenarios: [{ id: 'scenario-one', expected: 'fixture passes' }, { id: 'scenario-two', expected: 'second fixture passes' }] };
 const candidatePayload = { revision: 'a'.repeat(40), briefRevision: 'brief-record-revision', sourceRevision: 'source-1' };
-for (const [id,type,payload] of [['brief-record','change-brief',briefPayload],['candidate-record','candidate',candidatePayload]] as const) {
+const designPayload = { scope: briefPayload.scope, approach: 'Use the existing fixture runner.', tradeoffs: [] };
+for (const [id,type,payload] of [['brief-record','change-brief',briefPayload],['candidate-record','candidate',candidatePayload],['design-record','design-plan',designPayload]] as const) {
   await database.unsafe("insert into bp_artifacts(project_id,id,type_key,source,status) values($1,$2,$3,'{}'::jsonb,'supplied')", [sweProject.id,id,type]);
   await database.unsafe('insert into bp_artifact_revisions(project_id,artifact_id,id,digest,payload,created_by) values($1,$2,$3,$4,$5::text::jsonb,$6)', [sweProject.id,id,`${id}-revision`,contentDigest(payload),JSON.stringify(payload),actor.id]);
 }
@@ -1766,7 +1797,8 @@ await database.unsafe('insert into bp_work_items(project_id,id,native_channel_id
 await database.unsafe("insert into bp_workflow_runs(project_id,id,work_item_id,blueprint_key,blueprint_version,workflow_key,plan_digest,plan,current_phase,state,revision) values($1,'qa-executor','qa-executor-item',$2,$3,'feature-development',$4,$5::text::jsonb,'verify','Running',2)", [sweProject.id,sweProject.blueprintKey,sweProject.blueprintVersion,qaDigest,JSON.stringify(qaPlan)]);
 await database.unsafe("insert into bp_phase_occurrences(project_id,run_id,id,phase_key,occurrence,action_key,assignment_id,operation_key) values($1,'qa-executor','qa-prior','clarify',100,'clarify',$2,'qa-executor:100')", [sweProject.id,qaAssignment.id]);
 await database.unsafe("insert into bp_action_attempts(project_id,run_id,occurrence_id,attempt,state) values($1,'qa-executor','qa-prior',1,'Completed')", [sweProject.id]);
-await database.unsafe("insert into bp_phase_results(project_id,run_id,occurrence_id,attempt,result_digest,result) values($1,'qa-executor','qa-prior',1,$2,$3::text::jsonb)", [sweProject.id,contentDigest({ outputs: [{ type: 'change-brief', revisionId: 'brief-record-revision' }] }),JSON.stringify({ outputs: [{ type: 'change-brief', revisionId: 'brief-record-revision' }] })]);
+const priorQaInputs = { outputs: [{ type: 'change-brief', revisionId: 'brief-record-revision' }, { type: 'design-plan', revisionId: 'design-record-revision' }] };
+await database.unsafe("insert into bp_phase_results(project_id,run_id,occurrence_id,attempt,result_digest,result) values($1,'qa-executor','qa-prior',1,$2,$3::text::jsonb)", [sweProject.id,contentDigest(priorQaInputs),JSON.stringify(priorQaInputs)]);
 await database.unsafe("insert into bp_phase_occurrences(project_id,run_id,id,phase_key,occurrence,action_key,assignment_id,operation_key) values($1,'qa-executor','qa-executor-occurrence','verify',1,'verify',$2,'qa-executor:1')", [sweProject.id,qaAssignment.id]);
 await legacyRequest(database, sweProject.id, 'qa-executor');
 await database.unsafe("insert into bp_action_attempts(project_id,run_id,occurrence_id,attempt,state,input_revisions) values($1,'qa-executor','qa-executor-occurrence',1,'Pending',$2::text::jsonb)", [sweProject.id,JSON.stringify(qaInputs)]);

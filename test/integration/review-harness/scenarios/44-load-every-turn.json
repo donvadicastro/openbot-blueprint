@@ -1,0 +1,80 @@
+{
+  "id": "S44",
+  "number": 44,
+  "runner": "stage",
+  "title": "Load every turn",
+  "covers": [
+    "FR-032"
+  ],
+  "blueprint": "software-development",
+  "setup": {
+    "stage": "brief",
+    "round": 1,
+    "participants": [
+      "pm",
+      "qa"
+    ]
+  },
+  "steps": [
+    {
+      "actor": "user",
+      "action": "post-text-to",
+      "to": [
+        "pm"
+      ],
+      "text": "When you write a brief, list the acceptance cases first."
+    },
+    {
+      "actor": "bot:pm",
+      "action": "remember",
+      "role": "pm",
+      "payload": {
+        "source": "$step1",
+        "problem": "Cases were missed",
+        "resolution": "List acceptance cases first",
+        "appliesWhen": "Writing any brief"
+      }
+    },
+    {
+      "actor": "engine",
+      "action": "run-turn",
+      "role": "pm",
+      "note": "The remembered entry is loaded for the turn"
+    },
+    {
+      "actor": "user",
+      "action": "post-text-to",
+      "to": [
+        "pm"
+      ],
+      "text": "Please write the brief for the CSV export."
+    },
+    {
+      "actor": "engine",
+      "action": "run-turn",
+      "role": "pm",
+      "payload": {
+        "memoryUnavailable": true
+      },
+      "note": "The memory cannot be loaded, so the turn does not run"
+    }
+  ],
+  "expect": {
+    "turns": [
+      {
+        "step": 3,
+        "memoryEntries": 1,
+        "state": "Answered",
+        "noticeTo": []
+      },
+      {
+        "step": 5,
+        "state": "Failed",
+        "errorClass": "memory-unavailable",
+        "noticeTo": [
+          "team-lead"
+        ]
+      }
+    ]
+  }
+}

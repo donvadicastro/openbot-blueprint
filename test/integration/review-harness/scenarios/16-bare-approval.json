@@ -1,0 +1,90 @@
+{
+  "id": "S16",
+  "number": 16,
+  "title": "Bare approval",
+  "covers": [
+    "FR-007"
+  ],
+  "blueprint": "software-development",
+  "setup": {
+    "stage": "brief",
+    "round": 1,
+    "participants": [
+      "pm",
+      "qa"
+    ],
+    "presented": true
+  },
+  "steps": [
+    {
+      "actor": "bot:pm",
+      "action": "post",
+      "type": "confidence-assessment",
+      "to": [
+        "team-lead"
+      ],
+      "payload": {
+        "stage": "brief",
+        "round": 1,
+        "score": 9,
+        "explanation": "The cases cover the stated scope.",
+        "items": [
+          "r1"
+        ],
+        "inputDigest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      }
+    },
+    {
+      "actor": "bot:qa",
+      "action": "post",
+      "type": "confidence-assessment",
+      "to": [
+        "team-lead"
+      ],
+      "payload": {
+        "stage": "brief",
+        "round": 1,
+        "score": 8,
+        "explanation": "The cases cover the stated scope.",
+        "items": [
+          "r1"
+        ],
+        "inputDigest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      }
+    },
+    {
+      "actor": "user",
+      "action": "post-bare-approval",
+      "text": "approved",
+      "note": "Exactly one stage awaits acknowledgment and the mean passes"
+    }
+  ],
+  "expect": {
+    "acknowledgments": [
+      {
+        "case": "one stage awaiting, mean passes",
+        "recorded": true
+      },
+      {
+        "case": "failing mean",
+        "recorded": false
+      }
+    ],
+    "eligibility": {
+      "advanced": true,
+      "firstCaseOnly": true
+    }
+  },
+  "runner": "stage",
+  "variants": [
+    {
+      "name": "one-stage"
+    },
+    {
+      "name": "failing-mean",
+      "scores": {
+        "qa": 6
+      }
+    }
+  ]
+}

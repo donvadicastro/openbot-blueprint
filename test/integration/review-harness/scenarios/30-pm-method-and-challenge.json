@@ -1,0 +1,89 @@
+{
+  "id": "S30",
+  "number": 30,
+  "runner": "stage",
+  "title": "PM method and challenge",
+  "covers": [
+    "FR-025",
+    "FR-026"
+  ],
+  "blueprint": "software-development",
+  "setup": {
+    "stage": "brief",
+    "round": 1,
+    "participants": [
+      "pm",
+      "qa"
+    ]
+  },
+  "steps": [
+    {
+      "actor": "user",
+      "action": "post-text",
+      "text": "Add a CSV export to the task list"
+    },
+    {
+      "actor": "bot:team-lead",
+      "action": "post",
+      "type": "review-request",
+      "to": [
+        "pm",
+        "qa"
+      ],
+      "payload": {
+        "stage": "brief",
+        "round": 1,
+        "work": "$work",
+        "areas": [
+          "functional"
+        ],
+        "items": [
+          "r1"
+        ]
+      },
+      "note": "The PM has not run the declared method, so the request is refused"
+    },
+    {
+      "actor": "bot:pm",
+      "action": "provider-receipt",
+      "role": "pm",
+      "step": "specify"
+    },
+    {
+      "actor": "bot:team-lead",
+      "action": "post",
+      "type": "review-request",
+      "to": [
+        "pm",
+        "qa"
+      ],
+      "payload": {
+        "stage": "brief",
+        "round": 1,
+        "work": "$work",
+        "areas": [
+          "functional"
+        ],
+        "items": [
+          "r1"
+        ]
+      }
+    }
+  ],
+  "expect": {
+    "refused": [
+      {
+        "step": 2,
+        "rule": "method_evidence_missing"
+      }
+    ],
+    "receipts": [
+      {
+        "role": "pm",
+        "step": "specify",
+        "tool": "spec-workflow"
+      }
+    ],
+    "reviewRequestEntries": 1
+  }
+}

@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
-import { IconX } from '@tabler/icons-react';
+import { IconSettings, IconX } from '@tabler/icons-react';
 import { Streamdown, defaultRehypePlugins } from 'streamdown';
 import { tryClient } from '@/lib/client';
 import { markdownComponents } from '@/lib/markdown';
@@ -481,8 +481,29 @@ type ThreadData = { records: { type:string; payload:Record<string,unknown> }[];
 type ThreadMessage = { id: string; authorName: string; text: string; createdAt: string; answer: string | null;
   responderName: string; answeredAt: string | null; state: string; recipientName?: string;
   requestData?: ThreadData | null; replyData?: ThreadData | null };
+type ReviewThreadEntry = {
+  id: string; authorKind: 'user' | 'bot' | 'system'; authorName: string; summary: string; createdAt: string;
+  legacyId?: string | null; answersEntryId?: string | null;
+  records: { type: string; payload: Record<string, unknown> }[];
+  recipients: { kind: 'user' | 'bot'; role: string | null }[];
+};
+type ThreadReview = {
+  stage: string; state: 'pending' | 'in-review' | 'acknowledged'; round?: number; awaitingAcknowledgment?: boolean;
+  evaluation?: { mean: number | null; scores: Record<string, number>; missing: string[] };
+  openFindings?: { owner: string; reason: string; requestedChange: string; blocking: boolean }[];
+  questions?: { id: string; question: string; why: string; dependentWork: string }[];
+  participants?: { role: string; state: string }[];
+  openRequests?: { role: string; summary: string }[];
+  patterns?: { id: string; concern: string; kind: string; reason: string; userDecision: string | null }[];
+  brief?: { revision: number; outcome: string; scope: string; decisions: string[]; assumptions: string[]; constraints: string[];
+    cases: { id: string; action: string; conditions: string; expected: string }[];
+    items?: { id: string; kind: string; text: string; areas: string[] }[]; slices?: { role: string; areas: string[]; items: string[] }[] };
+  methods?: { role: string; step: string; tool: string; version: string; exitCode: number; evidence: string }[];
+  upgrades?: { id: string; dependency: string; toVersion: string; audit: string; userDecision: string | null }[];
+};
 type ThreadDetail = { id: string; workItemId: string | null; archived: boolean;
   messages: ThreadMessage[]; specialistMessages?: ThreadMessage[];
+  entries?: ReviewThreadEntry[]; reviews?: ThreadReview[]; canReview?: boolean;
   references: { threadId: string; decisionId: string; question: string }[] };
 const threadReplyPlugins = Object.entries(defaultRehypePlugins)
   .filter(([name]) => name !== 'raw').map(([, plugin]) => plugin);
@@ -509,15 +530,42 @@ function ThreadMessageData({ data,location,messageId,direction }: {
   </>;
 }
 
-function ThreadTimeline({ messages,location }: { messages: ThreadMessage[]; location: ThreadLocation }) {
-  const entries = messages.flatMap(message => {
+function ThreadTimeline({ messages, location, reviewEntries = [], memoryEndpoint, onMemoryRequest }: {
+  messages: ThreadMessage[]; location: ThreadLocation; reviewEntries?: ReviewThreadEntry[];
+  memoryEndpoint?: string; onMemoryRequest?: () => void;
+}) {
+  const mirrored = new Map(reviewEntries.filter(entry => entry.legacyId).map(entry => [entry.legacyId, entry.id]));
+  const answered = new Set(reviewEntries.filter(entry => entry.authorKind === 'bot').map(entry => entry.answersEntryId));
+  const removed = new Set(reviewEntries.flatMap(entry => entry.records
+    .filter(record => record.type === 'memory-removal-confirmation').map(record => record.payload.entryId)));
+  const legacyEntries = messages.flatMap(message => {
     const request = { message, reply: false, at: message.createdAt };
-    return message.answer ? [request, { message, reply: true, at: message.answeredAt ?? message.createdAt }] : [request];
-  }).sort((left, right) => Date.parse(left.at) - Date.parse(right.at));
-  const pending = messages.find(message => message.recipientName && message.state === 'Running') ??
-    messages.find(message => message.state === 'Running' || message.state === 'Pending');
-  return <ol className="bp-thread-timeline" aria-label="Thread messages">
-    {entries.map(({ message, reply }) => {
+    const mirror = mirrored.get(message.id);
+    const result = mirror ? [] : [request];
+    if (message.answer && !answered.has(mirror)) result.push({ message, reply: true, at: message.answeredAt ?? message.createdAt });
+    return result;
+  });
+  const entries = [...legacyEntries, ...reviewEntries.map(review => ({ review, at: review.createdAt }))]
+    .sort((left, right) => Date.parse(left.at) - Date.parse(right.at));
+  // A claimed message is being worked on; a queued one is only waiting for its turn
+  const working = messages.find(message => message.recipientName && message.state === 'Running') ??
+    messages.find(message => message.state === 'Running');
+  const waiting = working ? undefined : messages.find(message => message.state === 'Pending');
+  const timeline = useRef<HTMLOListElement>(null);
+  const shown = useRef<number | null>(null);
+  // Glide to the newest message when one arrives. The first render only records the count, so opening a thread does not animate.
+  useEffect(() => {
+    const previous = shown.current;
+    shown.current = entries.length;
+    if (previous === null || entries.length <= previous) return;
+    const reduced = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false;
+    timeline.current?.lastElementChild?.scrollIntoView({ behavior: reduced ? 'auto' : 'smooth', block: 'end' });
+  }, [entries.length]);
+  return <ol ref={timeline} className="bp-thread-timeline" aria-label="Thread messages">
+    {entries.map(entry => {
+      if ('review' in entry) return <TypedThreadMessage key={entry.review.id} entry={entry.review}
+        removed={removed} memoryEndpoint={memoryEndpoint} onMemoryRequest={onMemoryRequest} />;
+      const { message, reply } = entry;
       const name = reply ? message.responderName || 'Team Lead' : message.authorName || 'Project member';
       const direction = reply ? 'reply' : 'request';
       return <li key={`${message.id}-${direction}`} className="bp-thread-entry" data-sender={reply || message.recipientName ? 'bot' : 'member'}>
@@ -525,9 +573,7 @@ function ThreadTimeline({ messages,location }: { messages: ThreadMessage[]; loca
         <div className="bp-thread-content">
           <ThreadMessageMeta name={name} sentAt={reply ? message.answeredAt : message.createdAt} />
           <div className="bp-thread-message">
-            {reply ? <Streamdown mode="static" skipHtml components={markdownComponents} rehypePlugins={threadReplyPlugins}>
-              {message.answer ?? ''}
-            </Streamdown> : <p className="whitespace-pre-wrap">
+            {reply ? <ThreadText text={message.answer ?? ''} collapse /> : <p className="whitespace-pre-wrap">
               {message.recipientName && <strong className="bp-thread-mention">@{message.recipientName} </strong>}{message.text}
             </p>}
           </div>
@@ -537,14 +583,237 @@ function ThreadTimeline({ messages,location }: { messages: ThreadMessage[]; loca
         </div>
       </li>;
     })}
-    {pending && <li className="bp-thread-entry" data-sender="bot">
-      <ThreadAvatar name={pending.responderName || 'Team Lead'} />
-      <div className="bp-thread-content" role="status" aria-label={`${pending.responderName || 'Team Lead'} is typing`}>
-        <ThreadMessageMeta name={pending.responderName || 'Team Lead'} />
+    {working && <li className="bp-thread-entry" data-sender="bot" data-bp-activity="working">
+      <ThreadAvatar name={working.responderName || 'Team Lead'} />
+      <div className="bp-thread-content" role="status" aria-label={`${working.responderName || 'Team Lead'} is working`}>
+        <ThreadMessageMeta name={working.responderName || 'Team Lead'} />
+        <span className="bp-thread-working" title="Working"><IconSettings size={16} aria-hidden /></span>
+      </div>
+    </li>}
+    {waiting && <li className="bp-thread-entry" data-sender="bot" data-bp-activity="waiting">
+      <ThreadAvatar name={waiting.responderName || 'Team Lead'} />
+      <div className="bp-thread-content" role="status" aria-label={`${waiting.responderName || 'Team Lead'} is waiting to start`}>
+        <ThreadMessageMeta name={waiting.responderName || 'Team Lead'} />
         <span className="bp-thread-typing" aria-hidden="true"><span /><span /><span /></span>
       </div>
     </li>}
   </ol>;
+}
+
+// Chat shows the point of a long message; the working detail (briefs, plans, tables) stays one click away
+const CHAT_LEAD_LIMIT = 500;
+function splitChatLead(text: string) {
+  if (text.length <= CHAT_LEAD_LIMIT) return { lead: text, rest: '' };
+  const paragraph = text.indexOf('\n\n');
+  const sentence = text.lastIndexOf('. ', CHAT_LEAD_LIMIT);
+  const cut = paragraph > 0 && paragraph <= CHAT_LEAD_LIMIT ? paragraph : sentence > 120 ? sentence + 1 : CHAT_LEAD_LIMIT;
+  return { lead: text.slice(0, cut).trim(), rest: text.slice(cut).trim() };
+}
+
+function ThreadText({ text, collapse }: { text: string; collapse: boolean }) {
+  const { lead, rest } = collapse ? splitChatLead(text) : { lead: text, rest: '' };
+  const render = (value: string) => <Streamdown mode="static" skipHtml components={markdownComponents} rehypePlugins={threadReplyPlugins}>{value}</Streamdown>;
+  return <>
+    {render(lead)}
+    {rest && <details className="bp-thread-details">
+      <summary>Details · {rest.length.toLocaleString('en')} more characters</summary>
+      {render(rest)}
+    </details>}
+  </>;
+}
+
+const reviewRoleName = (role: string | null) => role === 'team-lead' ? 'Team Lead' : role === 'qa' ? 'QA'
+  : role === 'pm' ? 'PM' : role ? role.replaceAll('-', ' ') : 'Project member';
+
+function TypedThreadMessage({ entry, removed, memoryEndpoint, onMemoryRequest }: {
+  entry: ReviewThreadEntry; removed: Set<unknown>; memoryEndpoint?: string; onMemoryRequest?: () => void;
+}) {
+  const records = entry.records.filter(record => record.type !== 'failure-notice');
+  const score = records.find(record => record.type === 'confidence-assessment' || record.type === 'response-confidence')?.payload;
+  const memoryId = records.find(record => record.type === 'memory-statement')?.payload.entryId;
+  return <li className="bp-thread-entry" data-sender={entry.authorKind === 'user' ? 'member' : 'bot'}>
+    <ThreadAvatar name={entry.authorName} />
+    <div className="bp-thread-content">
+      <ThreadMessageMeta name={entry.authorName} sentAt={entry.createdAt} />
+      {entry.recipients.length > 0 && <p className="bp-thread-meta">To {entry.recipients.map(recipient => reviewRoleName(recipient.role)).join(', ')}</p>}
+      <div className="bp-thread-message">
+        <ThreadText text={entry.summary} collapse={entry.authorKind === 'bot'} />
+      </div>
+      {typeof score?.score === 'number' && (typeof score.explanation === 'string' && score.explanation
+        ? <details className="bp-thread-confidence" data-low={score.score < 8 || undefined}>
+          <summary>Confidence {score.score}/10</summary>
+          <p>{score.explanation}</p>
+        </details>
+        : <p className="bp-thread-confidence" data-low={score.score < 8 || undefined}>Confidence {score.score}/10</p>)}
+      {typeof memoryId === 'string' && (removed.has(memoryId) ? <p className="text-sm">Removed from memory</p>
+        : memoryEndpoint && <MemoryRemoval endpoint={memoryEndpoint} entryId={memoryId} onSent={onMemoryRequest} />)}
+      {records.length > 0 && <details className="text-sm">
+        <summary>Message details</summary>
+        {records.map((record, index) => <div key={`${record.type}-${index}`}>
+          <strong>{record.type.replaceAll('-', ' ')}</strong>
+          <pre className="whitespace-pre-wrap break-all">{JSON.stringify(record.payload, null, 2)}</pre>
+        </div>)}
+      </details>}
+    </div>
+  </li>;
+}
+
+function MemoryRemoval({ endpoint, entryId, onSent }: { endpoint: string; entryId: string; onSent?: () => void }) {
+  const key = useRef<string | null>(null);
+  const [state, setState] = useState<'ready' | 'sending' | 'requested'>('ready');
+  const [error, setError] = useState('');
+  return <div className="text-sm">
+    <button type="button" className="bp-button" disabled={state !== 'ready'} onClick={async () => {
+      setState('sending');
+      setError('');
+      key.current ??= crypto.randomUUID();
+      try {
+        const result = await tryClient(endpoint, { method: 'POST', body: { key: key.current, type: 'memory-removal-request', payload: { entryId } } });
+        if (!result.ok) throw new Error('The memory removal request could not be recorded.');
+        setState('requested');
+        onSent?.();
+      } catch (failure) {
+        setError(failure instanceof Error ? failure.message : 'The memory removal request could not be recorded.');
+        setState('ready');
+      }
+    }}>{state === 'requested' ? 'Removal requested' : state === 'sending' ? 'Requesting removal…' : 'Remove from memory'}</button>
+    {error && <p role="alert">{error}</p>}
+  </div>;
+}
+
+function ThreadReviewPanel({ reviews, canReview, endpoint, onSaved }: {
+  reviews: ThreadReview[]; canReview: boolean; endpoint: string; onSaved: () => void;
+}) {
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [direction, setDirection] = useState('');
+  const [rejecting, setRejecting] = useState<string>();
+  const [answers, setAnswers] = useState<Record<string, string>>({});
+  const receipt = useRef<{ key: string; text: string } | null>(null);
+  const inFlight = useRef(false);
+  async function send(type: string, payload: Record<string, unknown>) {
+    if (inFlight.current) return;
+    const text = JSON.stringify([type, payload]);
+    const pending = receipt.current?.text === text ? receipt.current : { key: crypto.randomUUID(), text };
+    receipt.current = pending;
+    inFlight.current = true;
+    setBusy(true);
+    setError('');
+    try {
+      const response = await tryClient(endpoint, { method: 'POST', body: { key: pending.key, type, payload } });
+      if (!response.ok) {
+        const body = await response.json().catch(() => null) as { error?: string } | null;
+        throw new Error(body?.error ?? 'The review action could not be recorded.');
+      }
+      receipt.current = null;
+      setRejecting(undefined);
+      setDirection('');
+      onSaved();
+    } catch (error) {
+      setError(error instanceof Error ? error.message : 'The review action could not be recorded.');
+    } finally {
+      inFlight.current = false;
+      setBusy(false);
+    }
+  }
+  if (!reviews.some(review => review.state !== 'pending')) return null;
+  return <section aria-label="Stage reviews" className="space-y-3 border-b p-3 text-sm">
+    {reviews.filter(review => review.state !== 'pending').map(review => <article key={review.stage} className="space-y-1">
+      <h3 className="font-semibold capitalize">{review.stage} review</h3>
+      <p>{review.state === 'acknowledged' ? 'Acknowledged' : review.awaitingAcknowledgment ? 'Awaiting acknowledgment' : 'In review'}
+        {typeof review.evaluation?.mean === 'number' && <> · Mean {review.evaluation.mean.toFixed(2)}/10</>}</p>
+      {review.brief && <details className="space-y-2" open={review.awaitingAcknowledgment}>
+        <summary>Brief revision {review.brief.revision}</summary>
+        <p><strong>Outcome</strong> · {review.brief.outcome}</p>
+        <p><strong>Scope</strong> · {review.brief.scope}</p>
+        {Object.entries({ Decisions: review.brief.decisions, Constraints: review.brief.constraints, Assumptions: review.brief.assumptions })
+          .filter(([, items]) => items.length).map(([label, items]) => <div key={label}>
+            <h4 className="font-semibold">{label}</h4><ul>{items.map((item, index) => <li key={index}>{item}</li>)}</ul>
+          </div>)}
+        {review.brief.items?.length ? <div><h4 className="font-semibold">Items by area</h4><ul>
+          {review.brief.items.map(item => <li key={item.id}><strong>{item.id}</strong> · {item.kind.replaceAll('-', ' ')} · {item.text}
+            {' '}· {item.areas.length ? item.areas.join(', ') : 'No area'}</li>)}
+        </ul></div> : null}
+        {review.brief.slices?.length ? <div><h4 className="font-semibold">Review slices</h4><ul>
+          {review.brief.slices.map(slice => <li key={slice.role}>{reviewRoleName(slice.role)} · {slice.areas.join(', ')} · {slice.items.join(', ')}</li>)}
+        </ul></div> : null}
+        {review.brief.cases.length > 0 && <div><h4 className="font-semibold">Acceptance cases</h4><ul>
+          {review.brief.cases.map(item => <li key={item.id}><strong>{item.id}</strong> · {item.conditions} · {item.action} · {item.expected}</li>)}
+        </ul></div>}
+      </details>}
+      {review.methods?.length ? <details className="space-y-1">
+        <summary>Method evidence</summary>
+        <ul>{review.methods.map(method => <li key={`${method.role}-${method.step}`}>
+          {reviewRoleName(method.role)} · {method.step} · {method.tool} {method.version} · {method.exitCode === 0 ? 'Completed' : `Exit ${method.exitCode}`} · Evidence {method.evidence}
+        </li>)}</ul>
+      </details> : null}
+      {review.evaluation && <ul>
+        {Object.entries(review.evaluation.scores).map(([role, score]) => <li key={role}>{reviewRoleName(role)} · {score}/10</li>)}
+        {review.evaluation.missing.map(role => <li key={role}>{reviewRoleName(role)} ·
+          {review.participants?.some(participant => participant.role === role && participant.state === 'unavailable')
+            ? ' Unavailable. TEAM_LEAD needs to arrange a reviewer.' : ' Awaiting score'}</li>)}
+      </ul>}
+      {review.openRequests?.map((request, index) => <p key={index}><strong>Awaiting {reviewRoleName(request.role)}</strong> · {request.summary}</p>)}
+      {review.openFindings?.map((finding, index) => <p key={index}>
+        <strong>{finding.blocking ? 'Blocking' : 'Open'} · {reviewRoleName(finding.owner)}</strong> {finding.reason} {finding.requestedChange}
+      </p>)}
+      {review.questions?.map(question => <form key={question.id} className="space-y-2 rounded border p-2" onSubmit={event => {
+        event.preventDefault();
+        const decision = answers[question.id]?.trim();
+        if (decision) void send('user-decision', { questionEntryId: question.id, decision });
+      }}>
+        <p><strong>{question.question}</strong></p>
+        <p>{question.why}</p>
+        <p>Waiting work · {question.dependentWork}</p>
+        {canReview && <>
+          <label className="block">Your decision<textarea className="block w-full rounded border p-2" maxLength={4000}
+            value={answers[question.id] ?? ''} onChange={event => {
+              const value = event.target.value;
+              setAnswers(previous => ({ ...previous, [question.id]: value }));
+            }} /></label>
+          <button className="bp-button" type="submit" disabled={busy || !answers[question.id]?.trim()}>Record decision</button>
+        </>}
+      </form>)}
+      {review.patterns?.map(pattern => <div key={pattern.id} className="space-y-1">
+        <p><strong>{pattern.concern}</strong> · {pattern.kind.replaceAll('-', ' ')}</p>
+        <p>{pattern.reason}</p>
+        {pattern.userDecision && <p>Decision · {pattern.userDecision}</p>}
+        {canReview && !pattern.userDecision && ['new', 'deviation'].includes(pattern.kind) && <div className="flex gap-2">
+          <button type="button" className="bp-button" disabled={busy} onClick={() =>
+            void send('user-decision', { subjectEntryId: pattern.id, decision: 'accept' })}>Accept pattern</button>
+          <button type="button" className="bp-button" disabled={busy} onClick={() =>
+            void send('user-decision', { subjectEntryId: pattern.id, decision: 'reject' })}>Reject pattern</button>
+        </div>}
+      </div>)}
+      {review.upgrades?.map(upgrade => <div key={upgrade.id} className="space-y-1">
+        <p><strong>Upgrade {upgrade.dependency}</strong> · to {upgrade.toVersion}</p>
+        <p>Audit · {upgrade.audit}</p>
+        {upgrade.userDecision && <p>Decision · {upgrade.userDecision}</p>}
+        {canReview && !upgrade.userDecision && <div className="flex gap-2">
+          <button type="button" className="bp-button" disabled={busy} onClick={() =>
+            void send('user-decision', { subjectEntryId: upgrade.id, decision: 'accept' })}>Approve upgrade</button>
+          <button type="button" className="bp-button" disabled={busy} onClick={() =>
+            void send('user-decision', { subjectEntryId: upgrade.id, decision: 'reject' })}>Reject upgrade</button>
+        </div>}
+      </div>)}
+      {canReview && review.awaitingAcknowledgment && <div className="flex flex-wrap gap-2">
+        <button className="bp-button" data-primary type="button" disabled={busy}
+          onClick={() => void send('stage-acknowledgment', { stage: review.stage, round: review.round })}>Acknowledge stage</button>
+        <button className="bp-button" type="button" disabled={busy} onClick={() => setRejecting(review.stage)}>Request changes</button>
+      </div>}
+      {rejecting === review.stage && <form className="space-y-2" onSubmit={event => {
+        event.preventDefault();
+        if (direction.trim()) void send('stage-rejection', { stage: review.stage, round: review.round, direction: direction.trim() });
+      }}>
+        <label className="block">What should change?<textarea className="block w-full rounded border p-2" maxLength={4000}
+          value={direction} onChange={event => setDirection(event.target.value)} /></label>
+        <button className="bp-button" type="submit" disabled={busy || !direction.trim()}>Send changes</button>
+      </form>}
+    </article>)}
+    {canReview && <button className="bp-button" type="button" disabled={busy}
+      onClick={() => void send('withdrawal', { reason: 'Withdrawn from the review thread.' })}>Withdraw request</button>}
+    {error && <p role="alert">{error}</p>}
+  </section>;
 }
 
 function ThreadAvatar({ name }: { name: string }) {
@@ -695,7 +964,11 @@ export function ProjectLeadThreads({ projectId, conversationId }: { projectId: s
       </header>
       <div key={selected} className="bp-details-body">{detail.isError ? <p role="alert" className="p-3 text-sm">This thread is unavailable.</p> :
         detail.data?.id === selected ? <>
-          <ThreadTimeline messages={[...detail.data.messages, ...(detail.data.specialistMessages ?? [])]}
+          <ThreadReviewPanel reviews={detail.data.reviews ?? []} canReview={Boolean(detail.data.canReview)}
+            endpoint={`${base}/threads/${encodeURIComponent(selected)}/review`} onSaved={() => { void detail.refetch(); }} />
+          <ThreadTimeline messages={[...detail.data.messages, ...(detail.data.specialistMessages ?? [])]} reviewEntries={detail.data.entries}
+            memoryEndpoint={detail.data.canReview ? `${base}/threads/${encodeURIComponent(selected)}/review` : undefined}
+            onMemoryRequest={() => { void detail.refetch(); }}
             location={{ projectId,channelId:conversationId,threadId:selected }} />
           {detail.data.references.length > 0 && <ul className="space-y-1 px-3 text-sm" aria-label="Referenced decisions">
             {detail.data.references.map(reference => <li key={reference.decisionId}>

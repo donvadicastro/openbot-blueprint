@@ -1,0 +1,134 @@
+{
+  "id": "S14",
+  "number": 14,
+  "title": "One low score",
+  "covers": [
+    "FR-010",
+    "FR-011"
+  ],
+  "blueprint": "software-development",
+  "setup": {
+    "stage": "brief",
+    "round": 1,
+    "participants": [
+      "pm",
+      "qa"
+    ],
+    "extraRoles": [
+      "business-analyst"
+    ]
+  },
+  "steps": [
+    {
+      "actor": "bot:pm",
+      "action": "post",
+      "type": "confidence-assessment",
+      "to": [
+        "team-lead"
+      ],
+      "payload": {
+        "stage": "brief",
+        "round": 1,
+        "score": 9,
+        "explanation": "The cases cover the stated scope.",
+        "items": [
+          "r1"
+        ],
+        "inputDigest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      }
+    },
+    {
+      "actor": "bot:qa",
+      "action": "post",
+      "type": "confidence-assessment",
+      "to": [
+        "team-lead"
+      ],
+      "payload": {
+        "stage": "brief",
+        "round": 1,
+        "score": 9,
+        "explanation": "The cases cover the stated scope.",
+        "items": [
+          "r1"
+        ],
+        "inputDigest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      }
+    },
+    {
+      "actor": "bot:business-analyst",
+      "action": "post",
+      "type": "confidence-assessment",
+      "to": [
+        "team-lead"
+      ],
+      "payload": {
+        "stage": "brief",
+        "round": 1,
+        "score": 6,
+        "explanation": "No case covers the empty export, so the stated scope is incomplete.",
+        "items": [
+          "r1"
+        ],
+        "inputDigest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      }
+    },
+    {
+      "actor": "bot:team-lead",
+      "action": "post",
+      "type": "review-request",
+      "to": [
+        "business-analyst"
+      ],
+      "payload": {
+        "stage": "brief",
+        "round": 1,
+        "work": "Clarify the empty export case",
+        "areas": [
+          "functional"
+        ],
+        "items": [
+          "r1"
+        ]
+      },
+      "note": "The clarification opens on the stated reason"
+    },
+    {
+      "actor": "engine",
+      "action": "evaluate",
+      "note": "Then score exactly 8 from every participant."
+    }
+  ],
+  "expect": {
+    "means": [
+      {
+        "scores": [
+          9,
+          9,
+          6
+        ],
+        "mean": 8.0,
+        "passes": true
+      },
+      {
+        "scores": [
+          8,
+          8,
+          8
+        ],
+        "mean": 8.0,
+        "passes": true
+      }
+    ],
+    "clarifications": {
+      "opened": [
+        {
+          "role": "business-analyst",
+          "scoreBelow8": true
+        }
+      ],
+      "notOpenedAtScore": 8
+    }
+  },
+  "runner": "gate"
+}

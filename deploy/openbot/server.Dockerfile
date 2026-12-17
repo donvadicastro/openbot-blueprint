@@ -75,7 +75,7 @@ COPY deploy/openbot/team-intake/project-folders.ts server/src/channels/project-f
 COPY src/setup-form.ts src/readiness.ts server/src/channels/
 COPY deploy/openbot/product server/src/product
 COPY src/feedback-context.ts server/src/product/feedback-context.ts
-COPY src/types.ts src/schema.ts src/business.ts src/blueprint-contract.ts src/readiness.ts server/src/product/contract/
+COPY src/types.ts src/schema.ts src/business.ts src/blueprint-contract.ts src/review-contract.ts src/readiness.ts server/src/product/contract/
 COPY schemas/blueprint.schema.json server/src/product/contract/blueprint.schema.json
 RUN bun /tmp/team-intake-install.ts server
 

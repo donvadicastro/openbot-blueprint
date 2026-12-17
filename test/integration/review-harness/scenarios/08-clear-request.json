@@ -1,0 +1,108 @@
+{
+  "id": "S08",
+  "number": 8,
+  "title": "Clear request",
+  "covers": [
+    "FR-002",
+    "SC-003"
+  ],
+  "blueprint": "software-development",
+  "setup": {
+    "stage": "brief",
+    "round": 1,
+    "participants": [
+      "pm",
+      "qa"
+    ],
+    "presented": true
+  },
+  "steps": [
+    {
+      "actor": "user",
+      "action": "post-text",
+      "text": "Add a CSV export to the task list with a button, the current filters applied, and an empty-state message"
+    },
+    {
+      "actor": "bot:pm",
+      "action": "post",
+      "type": "brief-structure",
+      "to": [
+        "team-lead",
+        "qa"
+      ],
+      "payload": {
+        "briefRevision": "1",
+        "items": [
+          {
+            "id": "r1",
+            "text": "CSV export honours filters",
+            "kind": "requirement",
+            "areas": [
+              "functional"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "actor": "bot:pm",
+      "action": "post",
+      "type": "confidence-assessment",
+      "to": [
+        "team-lead"
+      ],
+      "payload": {
+        "stage": "brief",
+        "round": 1,
+        "score": 9,
+        "explanation": "The cases cover the stated scope.",
+        "items": [
+          "r1"
+        ],
+        "inputDigest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      }
+    },
+    {
+      "actor": "bot:qa",
+      "action": "post",
+      "type": "confidence-assessment",
+      "to": [
+        "team-lead"
+      ],
+      "payload": {
+        "stage": "brief",
+        "round": 1,
+        "score": 9,
+        "explanation": "The cases cover the stated scope.",
+        "items": [
+          "r1"
+        ],
+        "inputDigest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      }
+    },
+    {
+      "actor": "user",
+      "action": "post-bare-approval",
+      "text": "approved",
+      "note": "The user acknowledges the presented stage"
+    }
+  ],
+  "expect": {
+    "questions": 0,
+    "means": [
+      {
+        "scores": [
+          9,
+          9
+        ],
+        "mean": 9.0,
+        "passes": true
+      }
+    ],
+    "eligibility": {
+      "advanced": true
+    },
+    "acknowledgmentRecords": 1
+  },
+  "runner": "stage"
+}

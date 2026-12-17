@@ -213,13 +213,13 @@ function declaresField(schema: Record<string, unknown>, field: string): boolean 
 }
 
 /** Reject assertions that the dependency-free runtime cannot enforce. */
-function validateDataSchema(root: Record<string, unknown>, label: string): string[] {
+export function validateDataSchema(root: Record<string, unknown>, label: string): string[] {
   const errors: string[] = [];
   const nodes: Record<string, unknown>[] = [];
   const definitions = isObject(root.$defs) ? root.$defs : {};
   const supported = new Set([
     '$ref', '$defs', '$schema', '$id', '$comment', 'title', 'description', 'default', 'examples',
-    'type', 'enum', 'const', 'minLength', 'pattern', 'minimum', 'minItems', 'uniqueItems',
+    'type', 'enum', 'const', 'minLength', 'pattern', 'minimum', 'maximum', 'minItems', 'uniqueItems',
     'items', 'properties', 'required', 'additionalProperties', 'oneOf',
   ]);
   const primitive = (value: unknown) => value === null || ['string', 'number', 'boolean'].includes(typeof value);
@@ -228,7 +228,7 @@ function validateDataSchema(root: Record<string, unknown>, label: string): strin
     if (!isObject(value)) { fail(path, 'expected a schema object'); return; }
     nodes.push(value);
     for (const key of Object.keys(value)) if (!supported.has(key)) fail(path, `unsupported schema keyword ${key}`);
-    if (value.type !== undefined && (typeof value.type !== 'string' || !['object', 'array', 'string', 'number', 'boolean', 'null'].includes(value.type))) {
+    if (value.type !== undefined && (typeof value.type !== 'string' || !['object', 'array', 'string', 'number', 'integer', 'boolean', 'null'].includes(value.type))) {
       fail(path, 'unsupported schema type');
     }
     if (value.$ref !== undefined) {
@@ -243,7 +243,9 @@ function validateDataSchema(root: Record<string, unknown>, label: string): strin
     for (const keyword of ['minLength', 'minItems']) {
       if (value[keyword] !== undefined && (typeof value[keyword] !== 'number' || !Number.isInteger(value[keyword]) || Number(value[keyword]) < 0)) fail(path, `${keyword} requires a nonnegative integer`);
     }
-    if (value.minimum !== undefined && (typeof value.minimum !== 'number' || !Number.isFinite(value.minimum))) fail(path, 'minimum requires a finite number');
+    for (const keyword of ['minimum', 'maximum']) {
+      if (value[keyword] !== undefined && (typeof value[keyword] !== 'number' || !Number.isFinite(value[keyword]))) fail(path, `${keyword} requires a finite number`);
+    }
     for (const keyword of ['uniqueItems', 'additionalProperties']) {
       if (value[keyword] !== undefined && typeof value[keyword] !== 'boolean') fail(path, `${keyword} requires a boolean`);
     }

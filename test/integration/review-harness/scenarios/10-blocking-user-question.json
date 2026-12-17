@@ -1,0 +1,17 @@
+{
+  "id": "S10",
+  "number": 10,
+  "title": "Conflict and escalation to the user",
+  "covers": ["FR-005", "FR-014", "FR-015"],
+  "blueprint": "software-development",
+  "runner": "escalation",
+  "setup": {"participants": ["qa", "pm", "team-lead", "business-analyst"]},
+  "steps": [
+    {"actor": "bot:team-lead", "action": "post", "type": "participant-proposal", "to": ["user"], "payload": {"stage": "brief", "round": 1, "participants": [{"role": "business-analyst", "reason": "Check for missing requirements.", "minimum": false}]}},
+    {"actor": "bot:qa", "action": "post", "type": "review-finding", "to": ["team-lead"], "payload": {"stage": "brief", "round": 1, "item": "empty-export", "reason": "The request does not define an empty export.", "requestedChange": "Ask for the expected result.", "owner": "pm", "blocking": true}},
+    {"actor": "bot:team-lead", "action": "post", "type": "blocking-question", "to": ["user"], "payload": {"stage": "brief", "round": 1, "findingEntryId": "$step2", "question": "What should users see when the export has no records?", "why": "QA needs the expected result to write the test.", "dependentWork": "Empty export acceptance case and implementation"}},
+    {"actor": "bot:pm", "action": "post", "type": "finding-answer", "to": ["team-lead"], "payload": {"findingEntryId": "$step2", "revision": {"artifactId": "unverified", "revisionId": "unverified-draft"}, "answer": "Assume it downloads a blank file."}},
+    {"actor": "user", "action": "post", "type": "user-decision", "to": ["team-lead", "pm", "qa"], "payload": {"questionEntryId": "$step3", "decision": "Show a message that there are no records to export.", "scope": "Empty export acceptance case and implementation"}}
+  ],
+  "expect": {"botResolutionRefused": true, "blockingUntilUserDecision": true, "reviewStillRequired": true}
+}

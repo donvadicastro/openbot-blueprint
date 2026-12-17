@@ -42,6 +42,7 @@ create table blueprint_team_setup (thread_id text primary key, user_id text not 
 create table channel_agents (channel_id text, agent_id text);
 create table group_bot_threads (channel_id text, owner_user_id text, agent_id text, thread_id text);
 create table work_items (kind text, key text, claimed_by text, finished_at timestamptz, lease_until timestamptz, payload jsonb, primary key(kind,key));
+create table bp_migrations (name text primary key, applied_at timestamptz not null default now());
 insert into users values ('owner', 'Project Owner');
 SQL
 for migration in deploy/openbot/product/migrations/*.sql; do
@@ -51,6 +52,11 @@ for migration in deploy/openbot/product/migrations/*.sql; do
       -c 'alter table bp_release_coordination drop column retirement_required' >/dev/null
   fi
   docker exec -i "$postgres" psql -U postgres -v ON_ERROR_STOP=1 <"$migration" >/dev/null
+  # This fixture pre-applies the product migrations so it can simulate the older 040 layout.
+  # Register the same migrations as the production loader so historical DDL is never replayed.
+  docker exec -i "$postgres" psql -U postgres -v ON_ERROR_STOP=1 -v name="${migration##*/}" >/dev/null <<'SQL'
+insert into bp_migrations(name) values (:'name');
+SQL
 done
 if [ "$LIVE_REAL_READINESS" = 1 ]; then
   [ -n "$LIVE_WORKFLOW_MODEL" ] && [ "$LIVE_READINESS" = 1 ] || { echo 'Real readiness requires LIVE_WORKFLOW_MODEL and LIVE_READINESS=1.' >&2; exit 1; }

@@ -1,0 +1,89 @@
+{
+  "id": "S36",
+  "number": 36,
+  "runner": "stage",
+  "title": "Upgrade",
+  "covers": [
+    "FR-027"
+  ],
+  "blueprint": "software-development",
+  "setup": {
+    "stage": "implementation",
+    "round": 1,
+    "participants": [
+      "pm",
+      "qa",
+      "engineer"
+    ],
+    "priorStages": [
+      "brief",
+      "design"
+    ]
+  },
+  "steps": [
+    {
+      "actor": "bot:engineer",
+      "action": "post",
+      "type": "dependency-upgrade",
+      "to": [
+        "user",
+        "team-lead"
+      ],
+      "payload": {
+        "dependency": "csv-writer",
+        "toVersion": "3.0.0",
+        "audit": "no advisories"
+      }
+    },
+    {
+      "actor": "engine",
+      "action": "attempt-manifest-change",
+      "payload": {
+        "dependency": "csv-writer",
+        "kind": "upgrade"
+      },
+      "note": "Without a user decision"
+    },
+    {
+      "actor": "user",
+      "action": "post",
+      "type": "user-decision",
+      "to": [
+        "engineer",
+        "team-lead"
+      ],
+      "payload": {
+        "scope": "dependency upgrade",
+        "decision": "accept",
+        "subjectEntryId": "$step1"
+      }
+    },
+    {
+      "actor": "engine",
+      "action": "attempt-manifest-change",
+      "payload": {
+        "dependency": "csv-writer",
+        "kind": "upgrade"
+      },
+      "note": "With the user's decision and the audit attached"
+    }
+  ],
+  "expect": {
+    "refused": [
+      {
+        "step": 2,
+        "rule": "upgrade_awaits_user"
+      }
+    ],
+    "manifestChanges": [
+      {
+        "step": 2,
+        "allowed": false
+      },
+      {
+        "step": 4,
+        "allowed": true
+      }
+    ]
+  }
+}

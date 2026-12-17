@@ -5,7 +5,7 @@ import { validateSchema, type Schema } from "./contract/schema.js";
 import { resolvePhaseActivity, type PhaseRequest } from "./phase-activity.js";
 import { requireCandidateProvenance } from "./swe-candidate.js";
 import { requireQaOutput } from "./swe-qa.js";
-import { requireChangeBrief } from "./swe-brief.js";
+import { readReviewedBrief, requireChangeBrief } from "./swe-brief.js";
 import { requireDeploymentOutput } from "./release-effect.js";
 
 /** Called by a trusted phase runner inside a transaction, never with bot-selected identities. */
@@ -31,7 +31,10 @@ export async function savePhaseOutput(tx: ProductQuery, request: PhaseRequest, t
     const detail = schemaErrors.slice(0, 3).map(error => error.replace(/[^\w$.\[\]:,<>=() -]/g, '').slice(0, 100)).join('; ');
     throw new ProductError(422, 'invalid_output', `The output does not match the declared schema: ${detail}. Correct those fields and save again.`);
   }
-  if (phase.definition.projectType === 'software-development' && typeKey === 'change-brief') requireChangeBrief(payload);
+  if (phase.definition.projectType === 'software-development' && typeKey === 'change-brief') {
+    if (phase.plan.reviewed) readReviewedBrief(payload, phase.definition.business?.areaTags ?? []);
+    else requireChangeBrief(payload);
+  }
   if (phase.definition.projectType === 'software-development' && typeKey === 'candidate') {
     await requireCandidateProvenance(tx, request, phase, payload);
   }

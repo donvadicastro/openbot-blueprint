@@ -15,12 +15,14 @@ function plan(value: RunInput) {
   return typeof value.planDigest === 'string' && /^[a-f0-9]{64}$/.test(value.planDigest)
     && typeof value.initialPhase === 'string' && /^[a-zA-Z0-9-]{1,80}$/.test(value.initialPhase)
     && Array.isArray(value.phaseIds) && value.phaseIds.length > 0 && value.phaseIds.length <= 200
+    && (value.reviewed === undefined || value.reviewed === true)
     && value.phaseIds.every(id => typeof id === 'string' && /^[a-zA-Z0-9-]{1,80}$/.test(id))
     && value.phaseIds.includes(value.initialPhase) && new Set(value.phaseIds).size === value.phaseIds.length;
 }
 function samePlan(left: RunInput, right: RunInput) {
   return left.installationId === right.installationId && left.projectId === right.projectId && left.runId === right.runId
     && left.planDigest === right.planDigest && left.initialPhase === right.initialPhase
+    && left.reviewed === right.reviewed
     && Array.isArray(left.phaseIds) && left.phaseIds.length === right.phaseIds.length
     && left.phaseIds.every((id, index) => id === right.phaseIds[index]);
 }
@@ -65,6 +67,21 @@ export function workflowGateway(client: WorkflowClient, token: string, taskQueue
       if (binding.installationId !== run.installationId || binding.projectId !== run.projectId || binding.runId !== run.runId) return reply(response, 404, { error: 'Run not found.' });
       const snapshot = await handle.query<WorkflowSnapshot>('snapshot');
       if (request.url === '/status') return reply(response, 200, { snapshot });
+      if (request.url === '/assignment') {
+        const { phase, occurrence, key } = payload;
+        if (!binding.reviewed || run.planDigest !== binding.planDigest || typeof phase !== 'string' || !binding.phaseIds.includes(phase)
+            || !Number.isSafeInteger(occurrence) || (occurrence as number) < 1 || typeof key !== 'string' || !/^[A-Za-z0-9_-]{1,200}$/.test(key)) {
+          return reply(response, 409, { error: 'Invalid phase assignment binding.' });
+        }
+        const previous = await handle.query<string | undefined, [number]>('assignmentFor', occurrence as number);
+        if (previous) return previous === key
+          ? reply(response, 202, { accepted: true }) : reply(response, 409, { error: 'This phase already has another assignment.' });
+        if (!snapshot.awaitingAssignment || snapshot.phase !== phase || snapshot.occurrence !== occurrence) {
+          return reply(response, 409, { error: 'This run is not waiting for that phase assignment.' });
+        }
+        await handle.signal('assignPhase', phase, occurrence, key);
+        return reply(response, 202, { accepted: true });
+      }
       if (request.url === '/coordination-resume') {
         const holdId = payload.holdId;
         if (run.planDigest !== binding.planDigest || typeof holdId !== 'string' || !/^[a-f0-9-]{36}$/.test(holdId)) {

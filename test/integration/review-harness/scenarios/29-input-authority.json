@@ -1,0 +1,102 @@
+{
+  "id": "S29",
+  "number": 29,
+  "title": "Input authority",
+  "covers": [
+    "FR-014"
+  ],
+  "blueprint": "software-development",
+  "setup": {
+    "stage": "brief",
+    "round": 1,
+    "participants": [
+      "pm",
+      "qa"
+    ]
+  },
+  "steps": [
+    {
+      "actor": "user",
+      "action": "post-text",
+      "text": "Draft the brief for the export feature",
+      "note": "The user's instruction the handoffs refer to"
+    },
+    {
+      "actor": "bot:team-lead",
+      "action": "post",
+      "type": "input-handoff",
+      "to": [
+        "pm"
+      ],
+      "payload": {
+        "sourceType": "direct-report-guidance",
+        "sourceRef": "$step1",
+        "guidance": "Cover the empty export case"
+      },
+      "note": "TEAM_LEAD guidance to its direct report PM"
+    },
+    {
+      "actor": "bot:team-lead",
+      "action": "post",
+      "type": "input-handoff",
+      "to": [
+        "engineer"
+      ],
+      "payload": {
+        "sourceType": "direct-report-guidance",
+        "sourceRef": "$step1",
+        "guidance": "Start the code"
+      },
+      "note": "TEAM_LEAD guidance to a role that is not a direct report"
+    },
+    {
+      "actor": "bot:pm",
+      "action": "post",
+      "type": "input-handoff",
+      "to": [
+        "qa"
+      ],
+      "payload": {
+        "sourceType": "user-instruction",
+        "sourceRef": "$step1"
+      },
+      "note": "An attributed handoff"
+    },
+    {
+      "actor": "bot:pm",
+      "action": "post",
+      "type": "input-handoff",
+      "to": [
+        "qa"
+      ],
+      "payload": {
+        "sourceType": "confirmed-decision",
+        "sourceRef": "unconfirmed-proposal"
+      },
+      "note": "A proposal nobody confirmed"
+    }
+  ],
+  "expect": {
+    "refused": [
+      {
+        "step": 3,
+        "rule": "guidance-not-authorized"
+      },
+      {
+        "step": 5,
+        "rule": "reference-unresolved"
+      }
+    ],
+    "inputHandoffs": [
+      {
+        "recipient": "pm",
+        "type": "direct-report-guidance"
+      },
+      {
+        "recipient": "qa",
+        "type": "user-instruction"
+      }
+    ]
+  },
+  "runner": "stage"
+}

@@ -68,6 +68,10 @@
         "action": "discover"
       },
       {
+        "id": "design",
+        "action": "design"
+      },
+      {
         "id": "implement",
         "action": "implement"
       },
@@ -114,7 +118,7 @@
       },
       {
         "from": "discover",
-        "to": "implement",
+        "to": "design",
         "when": {
           "status": "succeeded"
         }
@@ -241,6 +245,13 @@
         "when": {
           "status": "failed",
           "decision": "recheck-integration"
+        }
+      },
+      {
+        "from": "design",
+        "to": "implement",
+        "when": {
+          "status": "succeeded"
         }
       }
     ]

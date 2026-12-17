@@ -1,0 +1,74 @@
+{
+  "id": "S06",
+  "number": 6,
+  "title": "Awaiting and retry",
+  "covers": [
+    "FR-022"
+  ],
+  "blueprint": "software-development",
+  "setup": {
+    "stage": "brief",
+    "round": 1,
+    "participants": [
+      "pm",
+      "qa"
+    ],
+    "presented": true
+  },
+  "steps": [
+    {
+      "actor": "engine",
+      "action": "idle",
+      "note": "The fixture's review request to QA has no answer. Nothing happens until TEAM_LEAD acts."
+    },
+    {
+      "actor": "bot:team-lead",
+      "action": "lead-awaiting",
+      "to": [
+        "user"
+      ],
+      "note": "TEAM_LEAD tells the user which replies are outstanding"
+    },
+    {
+      "actor": "bot:team-lead",
+      "action": "lead-retry",
+      "to": [
+        "qa"
+      ],
+      "note": "TEAM_LEAD repeats the request once"
+    },
+    {
+      "actor": "bot:qa",
+      "action": "answer",
+      "note": "QA answers the original request"
+    },
+    {
+      "actor": "bot:team-lead",
+      "action": "lead-retry",
+      "to": [
+        "qa"
+      ],
+      "note": "A reminder sent after the answer is closed without running QA"
+    }
+  ],
+  "expect": {
+    "awaiting": {
+      "showsAge": true,
+      "names": "qa"
+    },
+    "reminders": [
+      {
+        "role": "qa",
+        "count": 2
+      }
+    ],
+    "requestStates": [
+      {
+        "role": "qa",
+        "state": "Answered"
+      }
+    ],
+    "reminderSkipped": true
+  },
+  "runner": "stage"
+}

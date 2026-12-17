@@ -1,5 +1,6 @@
 import { ProductError } from "./access.js";
 import type { BusinessAction, BusinessWorkflow } from "./contract/types.js";
+import type { ResponseConfidence } from "./confidence.js";
 
 export type ActionBinding = { projectId: string; runId: string; occurrenceId: string; assignmentId: string; actionId: string; attempt: number; runRevision: number };
 export type ActionResult = ActionBinding & {
@@ -9,6 +10,7 @@ export type ActionResult = ActionBinding & {
   question?: string;
   reason?: string;
   summary?: string;
+  confidence?: ResponseConfidence;
 };
 
 /** The caller resolves authorized, immutable revisions and locks the matching run before accepting a result. */

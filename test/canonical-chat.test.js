@@ -10,10 +10,10 @@ const directory = await mkdtemp(join(tmpdir(), 'blueprint-canonical-chat-'));
 const source = join(directory,'source');
 await mkdir(join(source,'contract'),{ recursive:true });
 await writeFile(join(source,'package.json'),'{"type":"module"}');
-for (const name of ['canonical-chat.ts','team-lead-threads.ts','thread-specialist-data.ts','access.ts','store.ts']) {
+for (const name of ['canonical-chat.ts','team-lead-threads.ts','thread-specialist-data.ts','access.ts','store.ts','thread-entries.ts','thread-deliveries.ts', 'thread-review-entries.ts', 'brief-structure.ts', 'swe-brief.ts', 'stage-review.ts', 'stage-gate.ts', 'pattern-decisions.ts','dependency-decisions.ts', 'method-evidence.ts', 'stage-participants.ts', 'user-decisions.ts', 'confidence.ts','message-types.ts']) {
   await copyFile(resolve('deploy/openbot/product',name),join(source,name));
 }
-await copyFile(resolve('src/schema.ts'),join(source,'contract/schema.ts'));
+for (const name of ['schema.ts','types.ts','readiness.ts']) await copyFile(resolve('src',name),join(source,'contract',name));
 execFileSync(resolve('node_modules/.bin/tsc'), [
   '--ignoreConfig', '--strict', '--skipLibCheck', '--types', 'node',
   '--target', 'ES2022', '--module', 'NodeNext', '--moduleResolution', 'NodeNext',
@@ -144,11 +144,19 @@ test('a source channel cannot be linked to a second project', async () => {
 });
 
 test('thread intake reuses only the same message, never matches separate messages by text', async () => {
-  const roots = new Map(), messages = new Map(), turns = new Map();
+  const roots = new Map(), messages = new Map(), turns = new Map(), mirrored = new Map(), deliveries = [];
   let allowed = true;
   const tx = { async unsafe(sql, args = []) {
+    const tag = /^\s*\/\*(\S+)\*\//.exec(sql)?.[1];
+    if (tag === 'config:read') return [{ definition: { business: { teamLeadRole: 'team-lead', roles: [{ id: 'team-lead' }], messageTypes: [{ id: 'review-request' }] } } }];
+    if (tag === 'thread:read') return roots.has(args[1]) ? [{ id: args[1] }] : [];
+    if (tag === 'entry:legacy') return mirrored.has(args[2]) ? [{ entryId: mirrored.get(args[2]).entryId, digest: mirrored.get(args[2]).digest }] : [];
+    if (tag === 'roster:read') return [{ id: 'lead-assignment', role: 'team-lead' }];
+    if (tag === 'entry:insert') { mirrored.set(args[15], { entryId: args[2], digest: args[12] }); return []; }
+    if (tag === 'recipient:insert' || tag === 'lock' || tag === 'round:participants') return [];
+    if (tag === 'delivery:insert') { deliveries.push({ entryId: args[3], recipient: args[4] }); return []; }
     if (sql.includes('from bp_projects p join bp_memberships')) return allowed ? [{ id: 'project', state: 'Operational', permissions: ['read', 'work'] }] : [];
-    if (sql.includes('from bp_project_chats')) return args[1] === 'channel' ? [{ channelId: 'channel', botId: 'lead' }] : [];
+    if (sql.includes('from bp_project_chats')) return args[1] === 'channel' ? [{ channelId: 'channel', botId: 'lead', leadAssignmentId: 'lead-assignment' }] : [];
     if (sql.includes('pg_advisory_xact_lock')) return [];
     if (sql.includes('join bp_team_lead_turns')) return messages.has(args[2]) ? [messages.get(args[2])] : [];
     if (sql.includes('from bp_team_lead_threads')) return roots.has(args[2]) ? [roots.get(args[2])] : [];
@@ -180,4 +188,7 @@ test('thread intake reuses only the same message, never matches separate message
   await assert.rejects(intake(root), error => error.status === 404);
   assert.equal(roots.size, 2);
   assert.equal(turns.size, 3);
+  // Each accepted message was mirrored once into the entry log, and replays added nothing
+  assert.deepEqual([...mirrored.keys()].sort(), ['m1', 'm2', 'm3']);
+  assert.deepEqual(deliveries, [...mirrored.values()].map(({ entryId }) => ({ entryId, recipient: 'lead-assignment' })));
 });

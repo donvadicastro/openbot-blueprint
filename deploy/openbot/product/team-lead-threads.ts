@@ -1,6 +1,8 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { ProductError, requireOperational, requirePermission, requireProject, type ProductActor, type ProductQuery } from './access.js';
 import { contentDigest, type JsonValue, type ProductDatabase } from './store.js';
+import { acceptEntry, readEntryConfig, mirrorUserMessage, readThreadEntries } from './thread-entries.js';
+import { recordFailure, recordReply, requireClaimedDelivery, type ErrorClass } from './thread-deliveries.js';
 import { projectThreadData, readSpecialistModels, readThreadRevisions, threadModelsFor, validateThreadData, type ThreadData } from './thread-specialist-data.js';
 
 type ThreadMessageInput = { messageId: string; text: string; threadId?: string };
@@ -11,8 +13,8 @@ const validId = (id: unknown): id is string => typeof id === 'string' && /^[A-Za
 
 async function requireChannel(tx: ProductQuery, actor: ProductActor, projectId: string, channelId: string) {
   const project = await requireProject(tx, actor, projectId);
-  const [channel] = await tx.unsafe<{ channelId: string; botId: string }>(`
-    select pc.native_channel_id as "channelId",a.native_bot_id as "botId" from bp_project_chats pc
+  const [channel] = await tx.unsafe<{ channelId: string; botId: string; leadAssignmentId: string }>(`
+    select pc.native_channel_id as "channelId",a.native_bot_id as "botId",pc.team_lead_assignment_id as "leadAssignmentId" from bp_project_chats pc
     join bp_assignments a on (a.project_id,a.id)=(pc.project_id,pc.team_lead_assignment_id)
     join channel_agents ca on ca.channel_id=pc.native_channel_id and ca.agent_id=a.native_bot_id
     join channel_memberships cm on cm.channel_id=pc.native_channel_id and cm.user_id=$3
@@ -22,13 +24,41 @@ async function requireChannel(tx: ProductQuery, actor: ProductActor, projectId: 
   return { ...channel, project };
 }
 
+export async function enqueueMonitoredThread(tx: ProductQuery, actor: ProductActor, channelId: string, change: {
+  projectId: string; changeId: string; leadAssignmentId: string; leadBotId: string; principalId: string;
+}) {
+  const config = await readEntryConfig(tx, change.projectId);
+  if (!config?.types.some(type => type.id === 'monitored-change')) return false;
+  const { project, botId, leadAssignmentId } = await requireChannel(tx, actor, change.projectId, channelId);
+  requirePermission(project, 'work');
+  requireOperational(project);
+  if (botId !== change.leadBotId || leadAssignmentId !== change.leadAssignmentId || actor.id !== change.principalId) throw missingThread();
+  const [receipt] = await tx.unsafe(`
+    select id from bp_monitor_changes where project_id=$1 and id=$2 and principal_id=$3 and state='Evaluating' for update`,
+  [change.projectId, change.changeId, actor.id]);
+  if (!receipt) throw missingThread();
+  const threadId = createHash('sha256').update(JSON.stringify([change.projectId, 'monitored-change', change.changeId])).digest('hex');
+  await tx.unsafe(`insert into bp_team_lead_threads(project_id,id,channel_id,root_message_id,author_id)
+    values($1,$2,$3,$4,$5) on conflict do nothing`, [change.projectId, threadId, channelId, threadId, actor.id]);
+  const result = await acceptEntry(tx, config, {
+    projectId: change.projectId, threadId, idempotencyKey: change.changeId, author: { kind: 'system' },
+    recipients: [{ kind: 'bot', assignmentId: leadAssignmentId }],
+    summary: 'A monitored project change is ready for Team Lead evaluation.',
+    records: [{ type: 'monitored-change', payload: { changeId: change.changeId } }],
+  });
+  if (!result.ok) throw new ProductError(409, 'change_delivery_refused', 'The monitored change could not be recorded in the thread.');
+  await tx.unsafe(`update bp_monitor_changes set evaluation_lease_until=now()+make_interval(mins=>$3::integer),updated_at=now()
+    where project_id=$1 and id=$2`, [change.projectId, change.changeId, config.limits.leaseMinutes ?? 40]);
+  return true;
+}
+
 /** Native authenticated ingress supplies the actor, canonical channel and durable message ID. */
 export async function acceptTeamLeadMessage(tx: ProductQuery, actor: ProductActor, projectId: string, channelId: string, input: ThreadMessageInput) {
   if (!input || !validId(input.messageId) || (input.threadId !== undefined && !validId(input.threadId)) ||
       typeof input.text !== 'string' || !input.text.trim() || input.text.length > 20000 || input.text.includes('\0')) {
     throw new ProductError(422, 'invalid_thread_message', 'Enter a message for the Team Lead.');
   }
-  const { project, botId } = await requireChannel(tx, actor, projectId, channelId);
+  const { project, botId, leadAssignmentId } = await requireChannel(tx, actor, projectId, channelId);
   if (project.state === 'Archived') throw new ProductError(409, 'project_archived', 'This project is archived.');
   const text = input.text.trim(), digest = contentDigest([actor.id, channelId, input.threadId ?? null, text]);
   await tx.unsafe('select pg_advisory_xact_lock(hashtextextended($1,0))', [`lead-message:${channelId}:${input.messageId}`]);
@@ -57,11 +87,52 @@ export async function acceptTeamLeadMessage(tx: ProductQuery, actor: ProductActo
   await tx.unsafe(`insert into bp_team_lead_turns(project_id,channel_id,thread_id,message_id,run_id,bot_id,turn_cutoff)
     values($1,$2,$3,$4,$5,$6,clock_timestamp())`, [projectId, channelId, threadId, input.messageId, runId, botId]);
   await tx.unsafe('insert into bp_team_lead_turn_intents(project_id,run_id) values($1,$2)', [projectId, runId]);
+  // Keep the turn as the native work and history binding. For reviewed blueprints its execution also requires the named delivery.
+  const entries = await readEntryConfig(tx, projectId);
+  if (entries?.types.length && input.threadId && project.permissions.includes('approve')
+      && /^(approved|approve|acknowledged|i approve|i acknowledge)[.!]?$/i.test(text)) {
+    const { acceptUserReviewControl, readThreadReviews } = await import('./thread-review-entries.js');
+    const waiting = (await readThreadReviews(tx, { projectId, threadId }, actor)).filter(stage => 'awaitingAcknowledgment' in stage && stage.awaitingAcknowledgment);
+    if (waiting.length === 1) {
+      const [review] = waiting;
+      const result = await acceptUserReviewControl(tx, actor, { projectId, threadId }, {
+        key: input.messageId, type: 'stage-acknowledgment', payload: { stage: review.stage, round: review.round }, originalText: text,
+      }, leadAssignmentId);
+      if (!result.ok) throw new ProductError(422, 'review_acknowledgment_refused', result.rejection.rule);
+      return { threadId, messageId: input.messageId };
+    }
+  }
+  if (entries) await mirrorUserMessage(tx, entries, { projectId, threadId, userId: actor.id, leadAssignmentId, messageId: input.messageId, text });
   return { threadId, messageId: input.messageId };
 }
 
+export async function acceptTeamLeadReviewControl(tx: ProductQuery, actor: ProductActor, projectId: string, channelId: string, threadId: string, input: unknown) {
+  const { project, leadAssignmentId } = await requireChannel(tx, actor, projectId, channelId);
+  requirePermission(project, 'approve');
+  if (project.state === 'Archived') throw new ProductError(409, 'project_archived', 'This project is archived.');
+  if (!input || typeof input !== 'object' || Array.isArray(input)) throw new ProductError(422, 'invalid_review_control', 'Choose a review action.');
+  const control = input as Record<string, unknown>;
+  if (!validId(control.key) || typeof control.type !== 'string' || !control.payload || typeof control.payload !== 'object' || Array.isArray(control.payload)) {
+    throw new ProductError(422, 'invalid_review_control', 'Choose a review action and provide its required details.');
+  }
+  const [thread] = await tx.unsafe(`select id from bp_team_lead_threads where project_id=$1 and id=$2 and channel_id=$3 for share`,
+    [projectId, threadId, channelId]);
+  if (!thread) throw missingThread();
+  const { acceptUserReviewControl } = await import('./thread-review-entries.js');
+  return acceptUserReviewControl(tx, actor, { projectId, threadId },
+    { key: control.key, type: control.type, payload: control.payload as Record<string, unknown> }, leadAssignmentId);
+}
+
 type ThreadTurn = { projectId: string; channelId: string; threadId: string; messageId: string; runId: string; botId: string;
-  authorId: string; rootMessageId: string; claimId: string; turnCutoff: string };
+  authorId: string; rootMessageId: string; claimId: string; turnCutoff: string;
+  deliveryId?: string | null; entryId?: string | null; assignmentId?: string | null };
+
+// Earlier turns and blueprints without typed messages have no delivery binding.
+const leadDeliveryJoin = `left join bp_thread_entries e on (e.project_id,e.thread_id)=(t.project_id,t.thread_id)
+    and e.legacy_source='lead-message' and e.legacy_id=t.message_id
+  left join bp_project_chats pc on (pc.project_id,pc.native_channel_id)=(t.project_id,t.channel_id)
+  left join bp_thread_deliveries d on (d.project_id,d.thread_id,d.entry_id,d.recipient_assignment_id)=
+    (e.project_id,e.thread_id,e.entry_id,pc.team_lead_assignment_id)`;
 
 export async function requireTeamLeadTurn(tx: ProductQuery, input: {
   projectId: string; channelId: string; authorId: string; botId: string; runId: string; claimId: string;
@@ -71,7 +142,9 @@ export async function requireTeamLeadTurn(tx: ProductQuery, input: {
     join bp_team_lead_turn_intents i on (i.project_id,i.run_id)=(t.project_id,t.run_id)
     join bp_team_lead_threads h on (h.project_id,h.id)=(t.project_id,t.thread_id)
     join bp_team_lead_thread_messages m on (m.project_id,m.channel_id,m.message_id)=(t.project_id,t.channel_id,t.message_id)
+    ${leadDeliveryJoin}
     where t.project_id=$1 and t.channel_id=$2 and m.author_id=$3 and t.bot_id=$4 and t.run_id=$5
+      and (d.id is null or (d.claim_id=i.claim_id and d.state='Running' and d.lease_until>now()))
       and i.claim_id=$6 and i.state='Running' and i.lease_until>now() for share of i`,
   [input.projectId, input.channelId, input.authorId, input.botId, input.runId, input.claimId]);
   if (!binding) throw missingThread();
@@ -81,51 +154,76 @@ export async function requireTeamLeadTurn(tx: ProductQuery, input: {
 export async function claimTeamLeadTurn(tx: ProductQuery): Promise<ThreadTurn | undefined> {
   const claimId = randomUUID();
   await tx.unsafe(`with unavailable as (
-    select i.project_id,i.run_id from bp_team_lead_turn_intents i
+    select i.project_id,i.run_id,d.id as delivery_id,d.lease_until as delivery_lease from bp_team_lead_turn_intents i
     join bp_team_lead_turns t on (t.project_id,t.run_id)=(i.project_id,i.run_id)
     join bp_team_lead_thread_messages m on (m.project_id,m.channel_id,m.message_id)=(t.project_id,t.channel_id,t.message_id)
-    where (i.state='Pending' or (i.state='Running' and i.lease_until<=now())) and (i.attempts>=3 or not exists (
+    ${leadDeliveryJoin}
+    where (i.state='Pending' or (i.state='Running' and i.lease_until<=now())) and (i.attempts>=3
+      or (d.id is not null and (d.state='Failed' or d.lease_until<=now())) or not exists (
       select 1 from bp_projects p
       join bp_memberships pm on pm.project_id=p.id and pm.user_id=m.author_id and 'read'=any(pm.permissions)
       join channel_memberships cm on cm.channel_id=t.channel_id and cm.user_id=m.author_id
       join channels c on c.id=t.channel_id and c.deleted_at is null
       where p.id=t.project_id and p.state<>'Archived'))
     limit 20 for update of i skip locked
+  ), failed_delivery as (
+    update bp_thread_deliveries d set state='Failed',claim_id=null,lease_until=null,updated_at=clock_timestamp(),
+      error_class=case when u.delivery_lease<=now() then 'lease-expired' else 'turn-failed' end
+    from unavailable u where (d.project_id,d.id)=(u.project_id,u.delivery_id) and d.state in ('Pending','Running')
   ) update bp_team_lead_turn_intents i set state='Failed',claim_id=null,lease_until=null
     from unavailable u where (i.project_id,i.run_id)=(u.project_id,u.run_id)`);
   const [turn] = await tx.unsafe<ThreadTurn>(`
     with picked as (
-      select i.project_id,i.run_id,t.channel_id,t.thread_id,t.message_id,t.bot_id,t.turn_cutoff,m.author_id,h.root_message_id
+      select i.project_id,i.run_id,t.channel_id,t.thread_id,t.message_id,t.bot_id,t.turn_cutoff,m.author_id,h.root_message_id,
+        d.id as delivery_id,d.entry_id,d.recipient_assignment_id,
+        now()+make_interval(mins=>coalesce((b.definition#>>'{business,messageLimits,leaseMinutes}')::integer,40)) as lease_until
       from bp_team_lead_turn_intents i
       join bp_team_lead_turns t on (t.project_id,t.run_id)=(i.project_id,i.run_id)
       join bp_team_lead_thread_messages m on (m.project_id,m.channel_id,m.message_id)=(t.project_id,t.channel_id,t.message_id)
       join bp_team_lead_threads h on (h.project_id,h.id)=(t.project_id,t.thread_id)
       join bp_projects p on p.id=t.project_id and p.state<>'Archived'
+      join bp_blueprint_versions b on (p.blueprint_key,p.blueprint_version)=(b.blueprint_key,b.version)
       join bp_memberships pm on pm.project_id=p.id and pm.user_id=m.author_id and 'read'=any(pm.permissions)
       join channel_memberships cm on cm.channel_id=t.channel_id and cm.user_id=m.author_id
       join channels c on c.id=t.channel_id and c.deleted_at is null
+      ${leadDeliveryJoin}
       where ((i.state='Pending' and i.next_attempt_at<=now()) or (i.state='Running' and i.lease_until<=now()))
+        and (d.id is null or (i.state='Pending' and d.state='Pending'))
+        and not exists (
+          select 1 from bp_thread_deliveries ahead
+          where (ahead.project_id,ahead.thread_id,ahead.recipient_assignment_id)=(d.project_id,d.thread_id,d.recipient_assignment_id)
+            and (ahead.state='Running' or (ahead.state='Pending' and (ahead.created_at,ahead.id)<(d.created_at,d.id))))
         and not exists (
           select 1 from bp_team_lead_turns other
           join bp_team_lead_turn_intents pending on (pending.project_id,pending.run_id)=(other.project_id,other.run_id)
           where (other.project_id,other.thread_id)=(t.project_id,t.thread_id)
             and (other.turn_cutoff,other.run_id)<(t.turn_cutoff,t.run_id) and pending.state in ('Pending','Running'))
       order by t.turn_cutoff,t.run_id limit 1 for update of i skip locked
+    ), claimed_delivery as (
+      update bp_thread_deliveries d set state='Running',attempts=d.attempts+1,claim_id=$1,
+        lease_until=t.lease_until,updated_at=clock_timestamp()
+      from picked t where (d.project_id,d.id)=(t.project_id,t.delivery_id) and d.state='Pending'
+      returning d.project_id,d.id
     )
-    update bp_team_lead_turn_intents i set state='Running',attempts=i.attempts+1,claim_id=$1,lease_until=now()+interval '40 minutes'
+    update bp_team_lead_turn_intents i set state='Running',attempts=i.attempts+1,claim_id=$1,lease_until=t.lease_until
     from picked t where (i.project_id,i.run_id)=(t.project_id,t.run_id)
+      and (t.delivery_id is null or exists (select 1 from claimed_delivery d where (d.project_id,d.id)=(t.project_id,t.delivery_id)))
     returning i.project_id as "projectId",t.channel_id as "channelId",t.thread_id as "threadId",
       t.message_id as "messageId",i.run_id as "runId",t.bot_id as "botId",t.author_id as "authorId",
-      t.root_message_id as "rootMessageId",i.claim_id as "claimId",t.turn_cutoff::text as "turnCutoff"`, [claimId]);
+      t.root_message_id as "rootMessageId",i.claim_id as "claimId",t.turn_cutoff::text as "turnCutoff",
+      t.delivery_id as "deliveryId",t.entry_id as "entryId",t.recipient_assignment_id as "assignmentId"`, [claimId]);
   return turn;
 }
 
 export async function readTeamLeadTurnContext(tx: ProductQuery, actor: ProductActor, turn: ThreadTurn) {
   const channel = await requireChannel(tx, actor, turn.projectId, turn.channelId);
   if (actor.id !== turn.authorId || channel.botId !== turn.botId || channel.project.state === 'Archived') throw missingThread();
-  const [claim] = await tx.unsafe(`select 1 from bp_team_lead_turn_intents where project_id=$1 and run_id=$2
-    and claim_id=$3 and state='Running' and lease_until>now() for share`, [turn.projectId, turn.runId, turn.claimId]);
-  if (!claim) throw missingThread();
+  await requireTeamLeadTurn(tx, turn);
+  if (turn.deliveryId) {
+    if (turn.assignmentId !== channel.leadAssignmentId) throw missingThread();
+    const delivery = await requireClaimedDelivery(tx, { ...turn, assignmentId: channel.leadAssignmentId, deliveryId: turn.deliveryId });
+    if (delivery.threadId !== turn.threadId || delivery.entryId !== turn.entryId) throw missingThread();
+  }
   const messages = await tx.unsafe<{ id: string; text: string; answer: string | null }>(`
     select id,text,answer from (
       select m.message_id as id,left(m.body,case when m.message_id in ($4,$5) then 20000 else 2000 end) as text,
@@ -212,6 +310,7 @@ async function readThreadWorkflowMessages(tx: ProductQuery, actor: ProductActor,
     left join agents lead on lead.id=lead_assignment.native_bot_id
     left join agents bot on bot.id=assignment.native_bot_id
     where link.project_id=$1 and link.thread_id=$2 and assignment.id<>lead_assignment.id
+      and run.plan->>'reviewed' is distinct from 'true'
       and ($6::text is null or o.id||':'||receipt.attempt=$6)
       and not (blueprint.definition->>'projectType'='software-development' and o.action_key in ('integrate','deploy'))
       and ($5::timestamptz is null or
@@ -489,29 +588,74 @@ export async function readTeamLeadThread(tx: ProductQuery, actor: ProductActor, 
   const references = await authorizedThreadDecisions(tx, actor, projectId, threadId);
   const specialistMessages = await readSpecialistMessages(tx,actor,projectId,threadId,100);
   const workflowMessages = head.workItemId ? await readThreadWorkflowMessages(tx,actor,projectId,threadId,100) : [];
-  return { ...head, archived: project.state === 'Archived', messages, specialistMessages: [...specialistMessages,...workflowMessages], references };
+  const rows = await readThreadEntries(tx, projectId, threadId);
+  const visible = await readThreadRevisions(tx, actor, projectId, rows.flatMap(entry => entry.artifacts));
+  const entries = rows.map(entry => projectThreadData({ artifacts: entry.artifacts }, visible) ? entry : {
+    ...entry, summary: 'This message includes restricted project data.', artifacts: [], records: [],
+  });
+  const { readThreadReviews } = await import('./thread-review-entries.js');
+  const reviews = await readThreadReviews(tx, { projectId, threadId }, actor);
+  return { ...head, archived: project.state === 'Archived', canReview: project.permissions.includes('approve') && project.state !== 'Archived',
+    messages, specialistMessages: [...specialistMessages,...workflowMessages], references, entries, reviews };
 }
 
-export type TeamLeadTurnHandler = (turn: ThreadTurn) => Promise<string>;
+type TeamLeadReply = { text: string; replyEntryId: string };
+export type TeamLeadTurnHandler = (turn: ThreadTurn) => Promise<string | TeamLeadReply>;
 
-/** Called by the durable scheduler. A lost worker leaves the lease available for recovery. */
+async function finishLeadTurn(database: ProductDatabase, turn: ThreadTurn, answer: string, replyEntryId?: string) {
+  await database.begin(async tx => {
+    await requireTeamLeadTurn(tx, turn);
+    if (turn.deliveryId && turn.entryId && turn.assignmentId) {
+      const config = await readEntryConfig(tx, turn.projectId);
+      if (!config) throw missingThread();
+      if (!replyEntryId && config.types.some(type => type.id === 'response-confidence')) {
+        throw new ProductError(422, 'invalid_reply', 'The Team Lead did not submit a scored thread reply.');
+      }
+      const reply = replyEntryId ? { ok: true as const, entryId: replyEntryId } : await acceptEntry(tx, config, {
+        ...turn, entryId: undefined, idempotencyKey: turn.runId, answersEntryId: turn.entryId,
+        author: { kind: 'bot', assignmentId: turn.assignmentId, role: config.leadRole },
+        recipients: [{ kind: 'user', userId: turn.authorId }], summary: answer.slice(0, 20000),
+      });
+      if (!reply.ok) throw new ProductError(422, 'invalid_reply', reply.rejection.rule);
+      await recordReply(tx, { ...turn, deliveryId: turn.deliveryId, replyEntryId: reply.entryId });
+    }
+    await tx.unsafe(`update bp_team_lead_turn_intents set state='Answered',answer=$4,answered_at=clock_timestamp(),claim_id=null,lease_until=null
+      where (project_id,run_id,claim_id)=($1,$2,$3) and state='Running'`,
+    [turn.projectId, turn.runId, turn.claimId, answer.slice(0, 64000)]);
+  });
+}
+
+async function failLeadTurn(database: ProductDatabase, turn: ThreadTurn, errorClass: ErrorClass) {
+  await database.begin(async tx => {
+    if (turn.deliveryId) {
+      await requireTeamLeadTurn(tx, turn);
+      await recordFailure(tx, { ...turn, deliveryId: turn.deliveryId, errorClass });
+    }
+    await tx.unsafe(`update bp_team_lead_turn_intents set state=case when $4::boolean or attempts>=3 then 'Failed' else 'Pending' end,
+      claim_id=null,lease_until=null,next_attempt_at=now()+interval '30 seconds'
+      where (project_id,run_id,claim_id)=($1,$2,$3) and state='Running'`, [turn.projectId, turn.runId, turn.claimId, Boolean(turn.deliveryId)]);
+  });
+}
+
+/** Called by the durable scheduler. Reviewed deliveries expire without automatically running the bot again. */
 export function createTeamLeadTurnDispatch(database: ProductDatabase, handle: TeamLeadTurnHandler) {
   let active = 0;
   return async function dispatch() {
     if (active >= 3) return false;
-    const turn = await database.begin(claimTeamLeadTurn);
-    if (!turn) return false;
     active++;
-    void handle(turn).then(async answer => {
-      if (!answer.trim()) throw new Error('Empty Team Lead response');
-      await database.unsafe(`update bp_team_lead_turn_intents set state='Answered',answer=$4,answered_at=clock_timestamp(),claim_id=null,lease_until=null
-        where (project_id,run_id,claim_id)=($1,$2,$3) and state='Running'`,
-      [turn.projectId, turn.runId, turn.claimId, answer.trim().slice(0, 64000)]);
-    }).catch(async () => {
-      await database.unsafe(`update bp_team_lead_turn_intents set state=case when attempts>=3 then 'Failed' else 'Pending' end,
-        claim_id=null,lease_until=null,next_attempt_at=now()+interval '30 seconds'
-        where (project_id,run_id,claim_id)=($1,$2,$3) and state='Running'`, [turn.projectId, turn.runId, turn.claimId]);
-    }).catch(() => { /* A database outage leaves the durable lease recoverable. */ }).finally(() => { active--; });
+    let turn: ThreadTurn | undefined;
+    try { turn = await database.begin(claimTeamLeadTurn); }
+    finally { if (!turn) active--; }
+    if (!turn) return false;
+    const claimed = turn;
+    void Promise.resolve().then(async () => {
+      const reply = await handle(claimed);
+      const answer = (typeof reply === 'string' ? reply : reply.text).trim();
+      if (!answer) throw new ProductError(422, 'invalid_reply', 'The Team Lead returned an empty response.');
+      await finishLeadTurn(database, claimed, answer, typeof reply === 'string' ? undefined : reply.replyEntryId);
+    }).catch(error => failLeadTurn(database, claimed, error instanceof ProductError && error.code === 'invalid_reply' ? 'invalid-reply'
+      : error instanceof ProductError && error.code === 'memory_unavailable' ? 'memory-unavailable' : 'turn-failed'))
+      .catch(() => { /* A database outage leaves the durable lease recoverable. */ }).finally(() => { active--; });
     return true;
   };
 }

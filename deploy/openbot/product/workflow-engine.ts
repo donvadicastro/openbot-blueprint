@@ -10,7 +10,7 @@ import { requireStrategyAdmission } from './work-strategy.js';
 type PendingRun = {
   projectId: string; runId: string; occurrenceId: string; attempt: number; installationId: string;
   phaseKey: string; actionId: string; assignmentId: string; assignmentRole: string; assignmentBot: string;
-  planDigest: string; plan: { workflow?: { startPhase?: unknown; phases?: unknown } }; definition: Blueprint;
+  planDigest: string; plan: { workflow?: { startPhase?: unknown; phases?: unknown }; reviewed?: true }; definition: Blueprint;
 };
 
 /** Dispatch a durable initial intent. A failed or ambiguous call leaves it pending for safe retry. */
@@ -85,7 +85,7 @@ export async function dispatchPendingWorkflow(module: ProductModule) {
       method: 'POST', redirect: 'error', signal: AbortSignal.timeout(15000),
       headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` },
       body: JSON.stringify({ run: { installationId: run.installationId, projectId: run.projectId, runId: run.runId,
-        planDigest: run.planDigest, initialPhase: workflow.startPhase, phaseIds } }),
+        planDigest: run.planDigest, initialPhase: workflow.startPhase, phaseIds, ...(run.plan.reviewed ? { reviewed: true } : {}) } }),
     });
     if (!response.ok) throw new ProductError(409, 'workflow_unavailable', 'The workflow engine did not confirm dispatch.');
     const result = await response.json() as { workflowId?: unknown; existing?: unknown };
@@ -108,4 +108,44 @@ export async function dispatchPendingWorkflow(module: ProductModule) {
     }
     throw error;
   }
+}
+
+/** Signal only persisted assignments that match the exact run and occurrence now waiting in Temporal. */
+export async function dispatchPendingPhaseAssignment(module: ProductModule) {
+  const endpoint = process.env.WORKFLOW_ENGINE_URL, token = process.env.WORKFLOW_ENGINE_TOKEN;
+  if (!endpoint || !token || token.length < 32) return false;
+  return module.database.begin(async tx => {
+    const [assignment] = await tx.unsafe<{
+      projectId: string; installationId: string; threadId: string; runId: string; planDigest: string;
+      key: string; phase: string; occurrence: number;
+    }>(`
+      select a.project_id as "projectId", p.installation_id as "installationId",a.thread_id as "threadId",
+        a.run_id as "runId",r.plan_digest as "planDigest",a.assignment_key as key,a.phase,a.occurrence
+      from bp_phase_assignment_dispatch pending
+      join bp_phase_assignments a using(project_id,thread_id,assignment_key)
+      join bp_workflow_runs r on (r.project_id,r.id)=(a.project_id,a.run_id) and r.plan->>'reviewed'='true'
+      join bp_projects p on p.id=a.project_id and p.state='Operational'
+      join bp_thread_deliveries d on (d.project_id,d.thread_id,d.entry_id)=(a.project_id,a.thread_id,a.source_entry_id)
+      join bp_stage_rounds sr on (sr.project_id,sr.thread_id,sr.stage,sr.round)=(a.project_id,a.thread_id,a.stage,a.round)
+      where pending.signaled_at is null and pending.next_attempt_at<=now() and r.current_phase=a.phase and r.state='Running'
+        and d.state='Pending' and sr.closed_at is null
+        and not exists (select 1 from bp_thread_withdrawals w where (w.project_id,w.thread_id)=(a.project_id,a.thread_id))
+      order by pending.next_attempt_at,a.created_at,a.assignment_key
+      limit 1 for update of pending skip locked`);
+    if (!assignment) return false;
+    const { projectId, installationId, threadId, runId, planDigest, phase, occurrence, key } = assignment;
+    let confirmed = false;
+    try {
+      const response = await fetch(new URL('/assignment', endpoint), {
+        method: 'POST', redirect: 'error', signal: AbortSignal.timeout(15000),
+        headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` },
+        body: JSON.stringify({ run: { projectId, installationId, runId, planDigest }, phase, occurrence, key }),
+      });
+      confirmed = response.ok && (await response.json() as { accepted?: unknown }).accepted === true;
+    } catch { /* An uncertain notification remains eligible for idempotent retry. */ }
+    await tx.unsafe(`update bp_phase_assignment_dispatch
+      set signaled_at=case when $4::boolean then clock_timestamp() end,next_attempt_at=now()+interval '5 seconds'
+      where (project_id,thread_id,assignment_key)=($1,$2,$3)`, [projectId, threadId, key, confirmed]);
+    return true;
+  });
 }

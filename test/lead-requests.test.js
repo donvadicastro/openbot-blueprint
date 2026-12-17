@@ -10,7 +10,7 @@ const directory = await mkdtemp(join(tmpdir(), 'openbot-lead-requests-test-'));
 const source = join(directory, 'source');
 await mkdir(source, { recursive: true });
 await writeFile(join(source, 'package.json'), '{"type":"module"}');
-for (const name of ['lead-requests.ts', 'chat-events.ts', 'work-query.ts', 'phase-retry.ts', 'access.ts', 'store.ts', 'canonical-chat.ts']) await copyFile(resolve('deploy/openbot/product', name), join(source, name));
+for (const name of ['lead-requests.ts', 'chat-events.ts', 'work-query.ts', 'phase-retry.ts', 'access.ts', 'store.ts', 'canonical-chat.ts', 'thread-deliveries.ts']) await copyFile(resolve('deploy/openbot/product', name), join(source, name));
 execFileSync(resolve('node_modules/.bin/tsc'), ['--ignoreConfig', '--noCheck', '--target', 'ES2022', '--module', 'NodeNext', '--moduleResolution', 'NodeNext', '--rootDir', source, '--outDir', join(directory, 'out'),
   join(source, 'lead-requests.ts'), join(source, 'chat-events.ts'), join(source, 'phase-retry.ts')], { stdio: 'pipe' });
 await writeFile(join(directory, 'out', 'package.json'), '{"type":"module"}');
@@ -179,7 +179,7 @@ test('a retry is admitted only under its original verified request', async () =>
     throw Error(`Unexpected ${sql.slice(0, 60)}`);
   } };
   const request = { projectId: 'project', runId: 'run', phase: 'implement', occurrence: 1 };
-  const phase = { action: { retry: { maxAttempts: 3, delaySeconds: 0 }, outputTypes: [] }, occurrenceId: 'occ', attempt: 1, actionId: 'implement', assignmentId: 'engineer', inputRevisions: [] };
+  const phase = { plan: {}, action: { retry: { maxAttempts: 3, delaySeconds: 0 }, outputTypes: [] }, occurrenceId: 'occ', attempt: 1, actionId: 'implement', assignmentId: 'engineer', inputRevisions: [] };
   const failed = { status: 'failed', outputs: [], evidence: {}, reason: 'timeout' };
   const retried = await settleIncompletePhase(tx, request, failed, phase);
   assert.equal(retried.kind, 'advance');
@@ -191,4 +191,34 @@ test('a retry is admitted only under its original verified request', async () =>
   assert.match(blocked.reason, /Team Lead request/);
   assert.deepEqual(inserts, [], 'no new attempt is created without a verified request');
   assert.ok(updates.includes('bp_workflow_runs'));
+});
+
+test('a reviewed phase failure fails its delivery and leaves the next attempt waiting for an assignment, capped by the retry limit', async () => {
+  const failures = [], inserts = [];
+  let attemptNumber;
+  const tx = { async unsafe(sql, args) {
+    if (sql.includes('delivery:fail')) { failures.push(args[3]); return [{ id: args[1], errorClass: args[3] }]; }
+    if (sql.includes('bp_phase_workspace_grants') || sql.includes('from bp_artifacts')) return [];
+    if (sql.includes('bp_phase_retry_lineage') && sql.includes('select')) return attemptNumber ? [{ root: 'occ0', attemptNumber }] : [];
+    if (sql.includes('join bp_lead_request_phases cp')) return [{ id: 'request' }];
+    if (sql.includes("lr.trigger_kind='legacy'")) return [];
+    if (/^\s*insert into/.test(sql)) { inserts.push(sql.match(/insert into (\w+)/)[1]); return []; }
+    if (/^\s*update/.test(sql)) return [];
+    throw Error(`Unexpected ${sql.slice(0, 60)}`);
+  } };
+  const request = { projectId: 'project', runId: 'run', phase: 'implement', occurrence: 1 };
+  const phase = { plan: { reviewed: true }, definition: { business: { messageLimits: { maxRetries: 1 } } },
+    delivery: { deliveryId: 'd1', claimId: 'c1' },
+    action: { retry: { maxAttempts: 5, delaySeconds: 600 }, outputTypes: [] }, occurrenceId: 'occ', attempt: 1, actionId: 'implement', assignmentId: 'engineer', inputRevisions: [] };
+  const failed = { status: 'failed', outputs: [], evidence: {}, reason: 'timeout' };
+  const first = await settleIncompletePhase(tx, request, failed, phase);
+  assert.deepEqual(failures, ['turn-failed'], 'the delivery fails so the Team Lead gets a notice');
+  assert.equal(first.kind, 'advance');
+  assert.equal(first.delaySeconds, undefined, 'no timer starts the next attempt');
+  assert.ok(inserts.includes('bp_phase_occurrences'));
+  inserts.length = 0; attemptNumber = 2;
+  const capped = await settleIncompletePhase(tx, request, failed, phase);
+  assert.equal(capped.kind, 'blocked');
+  assert.match(capped.reason, /after 2 attempts/);
+  assert.deepEqual(inserts, []);
 });

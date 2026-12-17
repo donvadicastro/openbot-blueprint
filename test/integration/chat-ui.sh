@@ -117,4 +117,5 @@ run_page recovery 'recovery.html' 1280,900
 echo "Projects page recovery control and project creation recovery passed in Chrome."
 echo 'Chat UI fixture: QA progress, structured role fields, release evidence, approval, verified outcome, and recovery passed in Chrome.'
 echo 'Chat UI fixture: Projects and Bots menus, archive navigation, creation, project details, earlier messages and theme passed at desktop and narrow widths.'
+echo 'Chat UI fixture: scored replies, typed entry details, review questions and system notices passed at desktop and narrow widths.'
 echo "Chat UI suite passed on OpenBot revision $revision."

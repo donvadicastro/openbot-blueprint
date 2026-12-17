@@ -1,0 +1,103 @@
+{
+  "id": "S24",
+  "number": 24,
+  "title": "Challenge an earlier stage",
+  "covers": [
+    "FR-008",
+    "FR-017"
+  ],
+  "blueprint": "software-development",
+  "setup": {
+    "stage": "verification",
+    "round": 1,
+    "participants": [
+      "pm",
+      "qa",
+      "engineer"
+    ],
+    "priorStages": [
+      "brief",
+      "design",
+      "implementation"
+    ]
+  },
+  "steps": [
+    {
+      "actor": "bot:qa",
+      "action": "post",
+      "type": "review-finding",
+      "to": [
+        "team-lead"
+      ],
+      "payload": {
+        "stage": "verification",
+        "round": 1,
+        "item": "case-4",
+        "reason": "The acceptance case from the brief cannot be met",
+        "requestedChange": "Change the case",
+        "owner": "pm",
+        "blocking": true,
+        "againstStage": "brief"
+      }
+    },
+    {
+      "actor": "engine",
+      "action": "attempt-phase-start",
+      "phase": "verify",
+      "note": "The earlier stages are back in review, so no phase starts from them"
+    }
+  ],
+  "expect": {
+    "stageRounds": [
+      {
+        "stage": "brief",
+        "round": 2,
+        "open": true
+      },
+      {
+        "stage": "design",
+        "round": 2,
+        "open": true
+      },
+      {
+        "stage": "implementation",
+        "round": 2,
+        "open": true
+      },
+      {
+        "stage": "verification",
+        "round": 2,
+        "open": true
+      },
+      {
+        "stage": "brief",
+        "round": 1,
+        "closed": true
+      },
+      {
+        "stage": "design",
+        "round": 1,
+        "closed": true
+      },
+      {
+        "stage": "implementation",
+        "round": 1,
+        "closed": true
+      },
+      {
+        "stage": "verification",
+        "round": 1,
+        "closed": true
+      }
+    ],
+    "phaseStarts": [
+      {
+        "phase": "verify",
+        "allowed": false,
+        "step": 2,
+        "refusalNames": "implementation"
+      }
+    ]
+  },
+  "runner": "stage"
+}

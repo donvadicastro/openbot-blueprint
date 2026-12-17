@@ -1,0 +1,112 @@
+{
+  "id": "S43",
+  "number": 43,
+  "runner": "stage",
+  "title": "Concision and limits",
+  "covers": [
+    "FR-031"
+  ],
+  "blueprint": "software-development",
+  "setup": {
+    "stage": "brief",
+    "round": 1,
+    "participants": [
+      "pm",
+      "qa"
+    ]
+  },
+  "steps": [
+    {
+      "actor": "user",
+      "action": "post-text-to",
+      "to": [
+        "pm"
+      ],
+      "text": "Keep every brief short."
+    },
+    {
+      "actor": "bot:pm",
+      "action": "remember",
+      "role": "pm",
+      "payload": {
+        "source": "$step1",
+        "problem": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+        "resolution": "y",
+        "appliesWhen": "z"
+      }
+    },
+    {
+      "actor": "engine",
+      "action": "fill-memory",
+      "role": "pm",
+      "payload": {
+        "entries": 50
+      }
+    },
+    {
+      "actor": "user",
+      "action": "post-text-to",
+      "to": [
+        "pm"
+      ],
+      "text": "One more rule: name the owner of every case."
+    },
+    {
+      "actor": "bot:pm",
+      "action": "remember",
+      "role": "pm",
+      "payload": {
+        "source": "$step4",
+        "problem": "One more rule",
+        "resolution": "Name the owner of every case",
+        "appliesWhen": "Writing any brief"
+      }
+    },
+    {
+      "actor": "bot:pm",
+      "action": "remember",
+      "role": "pm",
+      "payload": {
+        "source": "$step4",
+        "problem": "Rules about case order",
+        "resolution": "Apply the rules in order",
+        "appliesWhen": "Writing any brief",
+        "consolidate": 2,
+        "reason": "Two earlier rules said the same thing."
+      }
+    },
+    {
+      "actor": "engine",
+      "action": "check-memory",
+      "role": "pm"
+    }
+  ],
+  "expect": {
+    "refused": [
+      {
+        "step": 2,
+        "rule": "invalid_memory",
+        "instruction": "500 characters"
+      },
+      {
+        "step": 5,
+        "rule": "invalid_memory",
+        "instruction": "Consolidate"
+      }
+    ],
+    "memoryStatements": [
+      {
+        "step": 6,
+        "reasonIncludes": "Two earlier rules"
+      }
+    ],
+    "memory": [
+      {
+        "step": 7,
+        "count": 49,
+        "includes": "Rules about case order",
+        "excludes": "Problem 1 "
+      }
+    ]
+  }
+}

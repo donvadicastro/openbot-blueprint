@@ -186,3 +186,12 @@ test('the shipped blueprints declare Team Lead interests and explicit empty sets
     assert.deepEqual(validateContract(blueprint, contractSchema), []);
   }
 });
+
+test('embedded schemas accept the integer type and a maximum, which the runtime validator already enforces', async () => {
+  const { validateBusiness } = await import('../dist/src/business.js');
+  const b = fixture();
+  b.business.artifactTypes[0].schema = { type: 'object', properties: { score: { type: 'integer', minimum: 0, maximum: 10 } }, required: ['score'] };
+  assert.deepEqual(validateBusiness(b), []);
+  b.business.artifactTypes[0].schema.properties.score.maximum = 'ten';
+  assert.match(validateBusiness(b).join('\n'), /maximum requires a finite number/);
+});

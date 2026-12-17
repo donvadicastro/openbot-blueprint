@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { ProductError, type ProductQuery } from "./access.js";
 import type { ProductModule } from "./module.js";
 import { contentDigest, roleMayReadArtifact, type JsonValue } from "./store.js";
@@ -446,8 +447,33 @@ export async function dispatchStrategyReview(module: ProductModule) {
     if (!row) return false;
     const result = await reviewStrategy(tx, row.projectId, row.workItemId);
     if (result !== "revised") await tx.unsafe("update bp_work_strategies set reviewed_at=now() where project_id=$1 and work_item_id=$2", [row.projectId, row.workItemId]);
+    // Tell the Team Lead through the thread; the platform has already held what changed
+    else await notifyLeadOfReview(tx, row.projectId, row.workItemId);
     return true;
   });
+}
+
+/**
+ * Post a system entry addressed to TEAM_LEAD when a system revision held work or asks for a review. The entry is a
+ * notice only: it grants nothing, and a blueprint without typed thread messages or a work item without a thread gets none.
+ */
+async function notifyLeadOfReview(tx: ProductQuery, projectId: string, workItemId: string) {
+  const { acceptEntry, readEntryConfig } = await import("./thread-entries.js");
+  const config = await readEntryConfig(tx, projectId);
+  const head = await readCurrentStrategy(tx, projectId, workItemId);
+  if (!config?.types.length || !head || !(head.blockers.length || head.verification.reviewNeeded?.length)) return;
+  const [thread] = await tx.unsafe<{ threadId: string; leadAssignmentId: string }>(`select w.thread_id as "threadId",c.team_lead_assignment_id as "leadAssignmentId"
+    from bp_team_lead_thread_work w
+    join bp_team_lead_threads h on (h.project_id,h.id)=(w.project_id,w.thread_id)
+    join bp_project_chats c on (c.project_id,c.native_channel_id)=(h.project_id,h.channel_id)
+    where w.project_id=$1 and w.work_item_id=$2`, [projectId, workItemId]);
+  if (!thread) return;
+  const result = await acceptEntry(tx, config, {
+    projectId, threadId: thread.threadId, author: { kind: "system" }, recipients: [{ kind: "bot", assignmentId: thread.leadAssignmentId }],
+    idempotencyKey: createHash("sha256").update(JSON.stringify(["strategy-review", workItemId, head.revision])).digest("hex"),
+    summary: `The platform revised the work strategy (revision ${head.revision}). ${head.rationale} Review whether the strategy needs to change.`,
+  });
+  if (!result.ok) throw new ProductError(409, "strategy_notice_failed", "The strategy review notice could not be recorded.");
 }
 
 /** What the Lead needs to revise: the current revision, live eligibility and why a review is due. */

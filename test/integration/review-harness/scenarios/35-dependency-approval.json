@@ -1,0 +1,131 @@
+{
+  "id": "S35",
+  "number": 35,
+  "runner": "stage",
+  "title": "Dependency approval",
+  "covers": [
+    "FR-027"
+  ],
+  "blueprint": "software-development",
+  "setup": {
+    "stage": "implementation",
+    "round": 1,
+    "participants": [
+      "pm",
+      "qa",
+      "engineer",
+      "architect",
+      "security"
+    ],
+    "extraRoles": [
+      "architect",
+      "security"
+    ],
+    "priorStages": [
+      "brief",
+      "design"
+    ]
+  },
+  "steps": [
+    {
+      "actor": "bot:engineer",
+      "action": "post",
+      "type": "reuse-decision",
+      "to": [
+        "architect",
+        "security",
+        "team-lead"
+      ],
+      "payload": {
+        "capability": "CSV generation",
+        "choice": "reuse",
+        "reason": "A maintained package covers it",
+        "candidates": [
+          {
+            "name": "csv-writer",
+            "license": "MIT",
+            "maintenance": "active",
+            "audit": "no known advisories"
+          }
+        ]
+      }
+    },
+    {
+      "actor": "bot:architect",
+      "action": "post",
+      "type": "dependency-approval",
+      "to": [
+        "engineer",
+        "team-lead"
+      ],
+      "payload": {
+        "dependency": "csv-writer",
+        "score": 9,
+        "explanation": "Fits the architecture."
+      }
+    },
+    {
+      "actor": "bot:security",
+      "action": "post",
+      "type": "dependency-approval",
+      "to": [
+        "engineer",
+        "team-lead"
+      ],
+      "payload": {
+        "dependency": "csv-writer",
+        "score": 7,
+        "explanation": "Advisory history is thin."
+      }
+    },
+    {
+      "actor": "engine",
+      "action": "attempt-manifest-change",
+      "payload": {
+        "dependency": "csv-writer"
+      },
+      "note": "Security is below 8 although the two scores average 8"
+    },
+    {
+      "actor": "bot:security",
+      "action": "post",
+      "type": "dependency-approval",
+      "to": [
+        "engineer",
+        "team-lead"
+      ],
+      "payload": {
+        "dependency": "csv-writer",
+        "score": 8,
+        "explanation": "Audit is clean."
+      }
+    },
+    {
+      "actor": "engine",
+      "action": "attempt-manifest-change",
+      "payload": {
+        "dependency": "csv-writer"
+      },
+      "note": "Both approvers are at 8 or higher"
+    }
+  ],
+  "expect": {
+    "refused": [
+      {
+        "step": 4,
+        "rule": "dependency_approval_pending",
+        "instruction": "approval-below-threshold (security)"
+      }
+    ],
+    "manifestChanges": [
+      {
+        "step": 4,
+        "allowed": false
+      },
+      {
+        "step": 6,
+        "allowed": true
+      }
+    ]
+  }
+}

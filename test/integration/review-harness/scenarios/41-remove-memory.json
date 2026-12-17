@@ -1,0 +1,14 @@
+{
+  "id": "S41",
+  "number": 41,
+  "title": "Remove guidance while keeping the thread history",
+  "covers": ["FR-030"],
+  "blueprint": "software-development",
+  "runner": "memory",
+  "setup": {"participants": ["qa", "pm", "team-lead"]},
+  "steps": [
+    {"actor": "user", "action": "post-text", "to": ["qa"], "text": "For each export review, include a check for a user with no matching records."}
+  ],
+  "memory": {"problem": "Export checks missed empty results", "resolution": "Check the observable empty state", "appliesWhen": "Planning QA for an export"},
+  "expect": {"active": 0, "removal": true}
+}

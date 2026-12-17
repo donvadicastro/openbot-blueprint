@@ -1,0 +1,160 @@
+{
+  "id": "S21",
+  "number": 21,
+  "title": "Redirect",
+  "covers": [
+    "FR-023"
+  ],
+  "blueprint": "software-development",
+  "setup": {
+    "stage": "design",
+    "round": 1,
+    "participants": [
+      "pm",
+      "qa",
+      "architect"
+    ],
+    "presented": true,
+    "priorStages": [
+      "brief"
+    ]
+  },
+  "steps": [
+    {
+      "actor": "bot:pm",
+      "action": "post",
+      "type": "confidence-assessment",
+      "to": [
+        "team-lead"
+      ],
+      "payload": {
+        "stage": "design",
+        "round": 1,
+        "score": 9,
+        "explanation": "The design covers the stated scope.",
+        "items": [
+          "r1"
+        ],
+        "inputDigest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      }
+    },
+    {
+      "actor": "bot:qa",
+      "action": "post",
+      "type": "confidence-assessment",
+      "to": [
+        "team-lead"
+      ],
+      "payload": {
+        "stage": "design",
+        "round": 1,
+        "score": 9,
+        "explanation": "The design covers the stated scope.",
+        "items": [
+          "r1"
+        ],
+        "inputDigest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      }
+    },
+    {
+      "actor": "bot:architect",
+      "action": "post",
+      "type": "confidence-assessment",
+      "to": [
+        "team-lead"
+      ],
+      "payload": {
+        "stage": "design",
+        "round": 1,
+        "score": 9,
+        "explanation": "The design covers the stated scope.",
+        "items": [
+          "r1"
+        ],
+        "inputDigest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      }
+    },
+    {
+      "actor": "bot:architect",
+      "action": "post",
+      "type": "pattern-decision",
+      "to": [
+        "user",
+        "team-lead"
+      ],
+      "payload": {
+        "concern": "Export module",
+        "kind": "existing",
+        "reason": "The existing export module already covers this need.",
+        "references": [
+          "src/export"
+        ]
+      },
+      "note": "A design stage is acknowledged only with its pattern decision recorded"
+    },
+    {
+      "actor": "user",
+      "action": "post",
+      "type": "stage-acknowledgment",
+      "to": [
+        "team-lead"
+      ],
+      "payload": {
+        "stage": "design",
+        "round": 1
+      }
+    },
+    {
+      "actor": "bot:architect",
+      "action": "post",
+      "type": "assignment-redirect",
+      "to": [
+        "team-lead"
+      ],
+      "payload": {
+        "stage": "design",
+        "reason": "Two build approaches remain open"
+      }
+    },
+    {
+      "actor": "engine",
+      "action": "show-state",
+      "note": "Until TEAM_LEAD assigns"
+    },
+    {
+      "actor": "bot:team-lead",
+      "action": "post",
+      "type": "phase-assignment",
+      "to": [
+        "engineer"
+      ],
+      "payload": {
+        "stage": "design",
+        "phase": "implement",
+        "role": "engineer",
+        "work": "Build with approach A",
+        "acknowledgmentEntryId": "$step5"
+      }
+    }
+  ],
+  "expect": {
+    "state": [
+      {
+        "afterStep": 6,
+        "label": "awaiting assignment"
+      },
+      {
+        "afterStep": 8,
+        "label": "assigned"
+      }
+    ],
+    "phaseStarts": [
+      {
+        "phase": "implement",
+        "allowed": true,
+        "afterStep": 8
+      }
+    ]
+  },
+  "runner": "stage"
+}

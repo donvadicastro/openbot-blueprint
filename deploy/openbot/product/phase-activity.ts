@@ -1,3 +1,5 @@
+import { randomUUID } from "node:crypto";
+import { requirePhaseDelivery } from "./phase-assignment.js";
 import { ProductError, type ProductQuery } from "./access.js";
 import { contentDigest, type JsonValue } from "./store.js";
 import { requireReadyReports, requireReadyWorkspace } from "./readiness-gate.js";
@@ -6,13 +8,14 @@ import { markLeadRequestStarted, requireLeadAdmission } from "./lead-requests.js
 import { linkStrategyAttempt, requireStrategyAdmission } from "./work-strategy.js";
 
 export type PhaseRequest = { installationId: string; projectId: string; runId: string; planDigest: string;
-  phase: string; occurrence: number; operationKey: string };
+  phase: string; occurrence: number; operationKey: string; assignmentKey?: string };
 
 function validatePhaseRequest(request: PhaseRequest) {
   const invalid = () => new ProductError(409, "phase_unavailable", "The requested workflow phase cannot be verified.");
   if (!request || typeof request !== 'object' || Array.isArray(request) ||
       ![request.installationId, request.projectId, request.runId, request.phase].every(v => typeof v === 'string' && /^[a-zA-Z0-9-]{1,80}$/.test(v)) ||
       typeof request.planDigest !== 'string' || !/^[a-f0-9]{64}$/.test(request.planDigest) ||
+      (request.assignmentKey !== undefined && !/^[A-Za-z0-9_-]{1,200}$/.test(request.assignmentKey)) ||
       !Number.isSafeInteger(request.occurrence) || request.occurrence < 1 || request.operationKey !== `${request.runId}:${request.occurrence}`) throw invalid();
 }
 
@@ -21,7 +24,7 @@ export async function resolvePhaseActivity(tx: ProductQuery, request: PhaseReque
   const invalid = () => new ProductError(409, "phase_unavailable", "The requested workflow phase cannot be verified.");
   validatePhaseRequest(request);
   const [row] = await tx.unsafe<{
-    state: string; currentPhase: string; runRevision: number; planDigest: string; plan: { workflow: BusinessWorkflow }; definition: Blueprint;
+    state: string; currentPhase: string; runRevision: number; planDigest: string; plan: { workflow: BusinessWorkflow; reviewed?: true }; definition: Blueprint;
     occurrenceId: string; attempt: number; inputRevisions: { type: string; revisionId: string }[]; actionId: string; assignmentId: string; role: string; botId: string; actorId: string; channelId: string; requestText: string;
   }>(`select r.state,r.current_phase as "currentPhase",r.revision as "runRevision",r.plan_digest as "planDigest",r.plan,b.definition,
       o.id as "occurrenceId",at.attempt,at.input_revisions as "inputRevisions",o.action_key as "actionId",a.id as "assignmentId",a.role_key as role,a.native_bot_id as "botId",
@@ -52,7 +55,8 @@ export async function resolvePhaseActivity(tx: ProductQuery, request: PhaseReque
   const conflicts = await tx.unsafe(`select id from bp_memory_conflicts where project_id=$1 and assignment_id=$2 and state='Pending' for share`,
     [request.projectId, row.assignmentId]);
   if (conflicts.length) throw new ProductError(409, 'guidance_conflict_pending', 'The specialist has feedback that needs clarification before work continues.');
-  await requireReadyReports(tx, request.projectId, business.roles);
+  await requireReadyReports(tx, request.projectId, business.roles.map(candidate =>
+    candidate.id === role.id ? { ...candidate, requiredForReadiness: true } : candidate));
   await requireReadyWorkspace(tx, { id: request.projectId, installationId: request.installationId }, business);
   if (!Array.isArray(row.inputRevisions) || row.inputRevisions.length !== action.inputTypes.length ||
       new Set(row.inputRevisions.map(input => input?.type)).size !== row.inputRevisions.length ||
@@ -70,7 +74,8 @@ export async function resolvePhaseActivity(tx: ProductQuery, request: PhaseReque
       throw new ProductError(409, 'workflow_input_stale', 'A required input is unavailable or has changed.');
     }
   }
-  return { ...row, action, role };
+  const delivery = row.plan.reviewed ? await requirePhaseDelivery(tx, request, row.assignmentId, business) : undefined;
+  return { ...row, action, role, delivery };
 }
 
 /** Claim an active attempt once. The caller must commit before invoking the bot. */
@@ -96,6 +101,24 @@ export async function claimPhaseActivity(tx: ProductQuery, request: PhaseRequest
   const strategy = await requireStrategyAdmission(tx, { projectId: request.projectId, runId: request.runId, phaseKey: request.phase,
     assignmentId: phase.assignmentId, actionKey: phase.actionId });
   if (!admission.legacy) await markLeadRequestStarted(tx, request.projectId, admission.requestId);
+  if (phase.delivery) {
+    if (request.assignmentKey !== phase.delivery.key) {
+      throw new ProductError(409, 'assignment_required', 'This phase must start from its thread assignment.');
+    }
+    const [started] = await tx.unsafe<{ claimId: string }>(`
+      update bp_thread_deliveries set state='Running',attempts=attempts+1,claim_id=$3,
+        lease_until=now()+make_interval(mins=>$4::integer),updated_at=clock_timestamp()
+      where project_id=$1 and id=$2 and state='Pending'
+      returning claim_id as "claimId"`, [request.projectId, phase.delivery.deliveryId, randomUUID(),
+      phase.definition.business?.messageLimits?.leaseMinutes ?? 40]);
+    if (!started) throw new ProductError(409, 'assignment_unavailable', 'The assigned delivery is already running or unavailable.');
+    phase.delivery = { ...phase.delivery, state: 'Running', claimId: started.claimId };
+    const stage = phase.definition.business?.reviewStages?.find(stage => stage.sourcePhase === request.phase);
+    if (stage) await tx.unsafe(`insert into bp_stage_rounds(project_id,thread_id,stage,round,source_entry_id)
+      select $1,$2,$3,1,$4 where not exists (
+        select 1 from bp_stage_rounds where project_id=$1 and thread_id=$2 and stage=$3
+      ) on conflict do nothing`, [request.projectId, phase.delivery.threadId, stage.id, phase.delivery.entryId]);
+  }
   await tx.unsafe(`insert into bp_phase_activity_receipts(project_id,run_id,occurrence_id,attempt,request_digest,state)
     values($1,$2,$3,$4,$5,'Running')`, [request.projectId, request.runId, phase.occurrenceId, phase.attempt, digest]);
   await tx.unsafe(`update bp_action_attempts set state='Running' where project_id=$1 and run_id=$2 and occurrence_id=$3 and attempt=$4 and state='Pending'`,

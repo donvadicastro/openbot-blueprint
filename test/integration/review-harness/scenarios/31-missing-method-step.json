@@ -1,0 +1,83 @@
+{
+  "id": "S31",
+  "number": 31,
+  "runner": "stage",
+  "title": "Missing method step",
+  "covers": [
+    "FR-025"
+  ],
+  "blueprint": "software-development",
+  "setup": {
+    "stage": "brief",
+    "round": 1,
+    "participants": [
+      "pm",
+      "qa"
+    ]
+  },
+  "steps": [
+    {
+      "actor": "bot:team-lead",
+      "action": "post",
+      "type": "review-request",
+      "to": [
+        "pm",
+        "qa"
+      ],
+      "payload": {
+        "stage": "brief",
+        "round": 1,
+        "work": "$work",
+        "areas": [
+          "functional"
+        ],
+        "items": [
+          "r1"
+        ]
+      },
+      "note": "The PM has not run its declared method step"
+    },
+    {
+      "actor": "user",
+      "action": "post-text",
+      "text": "Accept the PM's own judgment instead of the method"
+    },
+    {
+      "actor": "bot:team-lead",
+      "action": "post",
+      "type": "review-request",
+      "to": [
+        "pm",
+        "qa"
+      ],
+      "payload": {
+        "stage": "brief",
+        "round": 1,
+        "work": "$work",
+        "areas": [
+          "functional"
+        ],
+        "items": [
+          "r1"
+        ]
+      },
+      "note": "A user message does not waive the required evidence"
+    }
+  ],
+  "expect": {
+    "refused": [
+      {
+        "step": 1,
+        "rule": "method_evidence_missing",
+        "instruction": "specify"
+      },
+      {
+        "step": 3,
+        "rule": "method_evidence_missing",
+        "instruction": "specify"
+      }
+    ],
+    "reviewRequestEntries": 0,
+    "stateChange": false
+  }
+}

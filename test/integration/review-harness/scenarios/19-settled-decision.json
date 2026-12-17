@@ -1,0 +1,151 @@
+{
+  "id": "S19",
+  "number": 19,
+  "title": "Settled decision",
+  "covers": [
+    "FR-019",
+    "FR-013"
+  ],
+  "blueprint": "software-development",
+  "setup": {
+    "stage": "brief",
+    "round": 1,
+    "participants": [
+      "pm",
+      "qa"
+    ]
+  },
+  "steps": [
+    {
+      "actor": "bot:qa",
+      "action": "post",
+      "type": "review-finding",
+      "to": [
+        "pm",
+        "team-lead"
+      ],
+      "payload": {
+        "stage": "brief",
+        "round": 1,
+        "item": "r1",
+        "reason": "The export format conflicts with the stated limit",
+        "requestedChange": "Choose one format",
+        "owner": "pm",
+        "blocking": true
+      }
+    },
+    {
+      "actor": "bot:team-lead",
+      "action": "post",
+      "type": "blocking-question",
+      "to": [
+        "user"
+      ],
+      "payload": {
+        "stage": "brief",
+        "round": 1,
+        "findingEntryId": "$step1",
+        "question": "Which single export format should the brief state?",
+        "dependentWork": "The export section of the brief",
+        "why": "The stated limit and the format disagree until one is chosen"
+      }
+    },
+    {
+      "actor": "user",
+      "action": "post",
+      "type": "user-decision",
+      "to": [
+        "pm",
+        "qa",
+        "team-lead"
+      ],
+      "payload": {
+        "scope": "Export format",
+        "decision": "CSV only",
+        "affectedRoles": [
+          "pm",
+          "qa"
+        ],
+        "stage": "brief",
+        "questionEntryId": "$step2"
+      }
+    },
+    {
+      "actor": "bot:qa",
+      "action": "post",
+      "type": "risk-note",
+      "to": [
+        "team-lead",
+        "user"
+      ],
+      "payload": {
+        "decisionEntryId": "$step3",
+        "note": "JSON consumers lose access"
+      }
+    },
+    {
+      "actor": "bot:qa",
+      "action": "post",
+      "type": "risk-note",
+      "to": [
+        "team-lead",
+        "user"
+      ],
+      "payload": {
+        "decisionEntryId": "$step3",
+        "note": "A second note"
+      },
+      "note": "Second note from the same role"
+    },
+    {
+      "actor": "bot:qa",
+      "action": "post",
+      "type": "review-finding",
+      "to": [
+        "pm",
+        "team-lead"
+      ],
+      "payload": {
+        "stage": "brief",
+        "round": 1,
+        "item": "$step3",
+        "reason": "Disputes CSV only",
+        "requestedChange": "Reopen",
+        "owner": "pm",
+        "blocking": true
+      },
+      "note": "Targets the settled decision"
+    }
+  ],
+  "expect": {
+    "refused": [
+      {
+        "step": 5,
+        "rule": "risk_note_refused"
+      },
+      {
+        "step": 6,
+        "rule": "disputes_settled_decision",
+        "instruction": "incorporate it or post a single risk note"
+      }
+    ],
+    "deliveries": [
+      {
+        "entry": "user-decision",
+        "roles": [
+          "pm",
+          "qa",
+          "team-lead"
+        ]
+      }
+    ],
+    "findings": [
+      {
+        "id": "$step1",
+        "resolved": true
+      }
+    ],
+    "userScoresRequested": 0
+  },
+  "runner": "stage"
+}

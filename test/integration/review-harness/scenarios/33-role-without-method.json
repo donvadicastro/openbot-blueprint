@@ -1,0 +1,74 @@
+{
+  "id": "S33",
+  "number": 33,
+  "runner": "stage",
+  "title": "Role without a method",
+  "covers": [
+    "FR-025"
+  ],
+  "blueprint": "software-development",
+  "setup": {
+    "stage": "brief",
+    "round": 1,
+    "participants": [
+      "pm",
+      "qa"
+    ]
+  },
+  "steps": [
+    {
+      "actor": "bot:qa",
+      "action": "post",
+      "type": "method-declaration",
+      "to": [
+        "pm"
+      ],
+      "payload": {
+        "role": "qa",
+        "stage": "brief",
+        "statement": "No method is declared for QA at the brief stage, so I rely on my own judgment."
+      }
+    },
+    {
+      "actor": "bot:pm",
+      "action": "post",
+      "type": "review-finding",
+      "to": [
+        "team-lead"
+      ],
+      "payload": {
+        "stage": "brief",
+        "round": 1,
+        "item": "r1",
+        "reason": "QA has no declared method at this stage and relies on its own judgment",
+        "requestedChange": "Add a method or a second reviewer",
+        "owner": "team-lead",
+        "blocking": false
+      }
+    }
+  ],
+  "expect": {
+    "entries": [
+      {
+        "type": "method-declaration",
+        "from": "qa",
+        "to": [
+          "pm"
+        ]
+      },
+      {
+        "type": "review-finding",
+        "from": "pm",
+        "to": [
+          "team-lead"
+        ]
+      }
+    ],
+    "findings": [
+      {
+        "id": "$step2",
+        "blocking": false
+      }
+    ]
+  }
+}

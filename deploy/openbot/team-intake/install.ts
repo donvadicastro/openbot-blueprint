@@ -537,7 +537,7 @@ if (process.argv[2] === "server") {
     ['import { createSetupStore } from "./channels/team-setup-store";',
      'import { createSetupStore } from "./channels/team-setup-store";\nimport { createProductModule } from "./product/module";\nimport { productDatabaseFromNative } from "./product/store";\nimport { createNativeReadinessProbe } from "./product/native-readiness";\nimport { verifyReadinessWorkspace } from "./product/readiness-workspace";\nimport { callNativeProjectTool, nativeProjectTools } from "./product/native-project-tool";\nimport { callNativeWorkspaceTool, nativeWorkspaceTools } from "./product/native-workspace-tool";\nimport { callNativeWorkflowTool } from "./product/native-workflow-tool";\nimport { callNativeFeedbackTool } from "./product/native-feedback-tool";\nimport { createPhaseExecutor } from "./product/phase-executor";\nimport { createDispatchScheduler } from "./product/dispatch-scheduler";\nimport { guardProjectDelegation } from "./product/delegation-guard";'],
     ['    const coordinated = await coordination.call(input);',
-     '    if (products && ["project_context", "project_memory", "project_artifacts", "project_artifact_read", "project_workflows", "project_work", "project_prepare_workflow", "project_decide_change", "project_revise_strategy", "project_memory_propose", "project_workspace_run", "project_workspace_reconcile"].includes(input.name)) {\n      const actor = await actorFor(input.actorId);\n      if (!await agentProfileStore.get(actor, input.botId)) return { text: "Refused. This bot is not available.", isError: true };\n      if (input.name === "project_workspace_run" || input.name === "project_workspace_reconcile") return callNativeWorkspaceTool(products, actor, input);\n      if (input.name === "project_prepare_workflow" || input.name === "project_decide_change" || input.name === "project_revise_strategy") return callNativeWorkflowTool(products, actor, input);\n      if (input.name === "project_memory_propose") return callNativeFeedbackTool(products, actor, input, channelStore.productFeedbackTranscript);\n      return callNativeProjectTool(products, actor, input);\n    }\n    if (products && input.name === "message_bot") {\n      const blocked = await guardProjectDelegation(products, await actorFor(input.actorId), input.run);\n      if (blocked) return blocked;\n    }\n    const coordinated = await coordination.call(input);'],
+     '    if (products && ["project_context", "project_memory", "project_artifacts", "project_artifact_read", "project_workflows", "project_work", "project_prepare_workflow", "project_decide_change", "project_revise_strategy", "project_remember_feedback", "project_workspace_run", "project_workspace_reconcile"].includes(input.name)) {\n      const actor = await actorFor(input.actorId);\n      if (!await agentProfileStore.get(actor, input.botId)) return { text: "Refused. This bot is not available.", isError: true };\n      if (input.name === "project_workspace_run" || input.name === "project_workspace_reconcile") return callNativeWorkspaceTool(products, actor, input);\n      if (input.name === "project_prepare_workflow" || input.name === "project_decide_change" || input.name === "project_revise_strategy") return callNativeWorkflowTool(products, actor, input);\n      if (input.name === "project_remember_feedback") return callNativeFeedbackTool(products, actor, input);\n      return callNativeProjectTool(products, actor, input);\n    }\n    if (products && input.name === "message_bot") {\n      const blocked = await guardProjectDelegation(products, await actorFor(input.actorId), input.run);\n      if (blocked) return blocked;\n    }\n    const coordinated = await coordination.call(input);'],
     ['  handoffForActor: (actorId, initiator, depth) =>\n    restrictCoordinationForRun(\n      initiator,\n      coordinationForActor(actorId, initiator, depth),\n    ),',
      `  handoffForActor: (actorId, initiator, depth) =>
     restrictCoordinationForRun(initiator, async (botId: string, input: import("@ag-ui/client").RunAgentInput) => {
@@ -592,14 +592,14 @@ if (process.argv[2] === "server") {
         },
       }] : [];
       const messageId = currentUserMessage?.id;
-      const feedbackTool = projectTools.length && messageId ? [{ name: "project_memory_propose", ref: "project/project_memory_propose",
-        description: "Record actionable feedback and confirmed decisions as concise project guidance. Compare current memory first. Flag unclear conflicts and ask for clarification. Include a proposal when the guidance calls for a project rule or skill change.",
-        parameters: z.strictObject({ guidance: z.string().min(1).max(4000), entryId: z.string().optional(), expectedRevision: z.number().int().positive().optional(), conflict: z.boolean().optional(), resolveConflictId: z.string().optional(), applicability: z.string().max(500).optional(),
+      const feedbackTool = projectTools.length && messageId ? [{ name: "project_remember_feedback", ref: "project/project_remember_feedback",
+        description: "Remember feedback at once when it resolves a problem that can recur, without waiting for approval. Name the problem, the resolution, and when it applies; skip one-off decisions for the current request. When the feedback contradicts an entry in your project memory, pass its ID as replace with a reason, because the newest feedback wins. At the entry limit, pass the IDs of redundant entries as consolidate with a reason. The server records and announces the entry in the thread. Include a proposal when the guidance calls for a project rule or skill change.",
+        parameters: z.strictObject({ problem: z.string().min(1).max(500), resolution: z.string().min(1).max(500), appliesWhen: z.string().min(1).max(500), replace: z.string().max(200).optional(), reason: z.string().max(500).optional(), consolidate: z.array(z.string().max(200)).max(50).optional(),
           proposal: z.strictObject({ targetKind: z.enum(["rule", "skill"]), targetKey: z.string().min(1).max(200), change: z.string().min(1).max(4000), baseRevision: z.number().int().nonnegative().optional() }).optional(),
         }),
         execute: async (args: unknown) => {
           if (!await stillAllowed() || !args || typeof args !== "object" || Array.isArray(args)) return "Refused. Project feedback cannot be recorded.";
-          const result = await callNativeFeedbackTool(products, await actorFor(actorId), { name: "project_memory_propose", args: { ...(args as Record<string, unknown>), messageId }, botId, actorId, run }, channelStore.productFeedbackTranscript);
+          const result = await callNativeFeedbackTool(products, await actorFor(actorId), { name: "project_remember_feedback", args: { ...(args as Record<string, unknown>), messageId }, botId, actorId, run });
           return result?.text ?? "Refused.";
         },
       }] : [];
@@ -654,13 +654,15 @@ if (workflowEnabled && products) {
     const workspaceParameters = z.strictObject({ step: z.number().int().positive().optional(), tool: z.enum(["workspace-edit", "test-runner"]), argv: z.array(z.string().max(8192)).min(1).max(128) });
     const reconcileParameters = z.strictObject({ step: z.number().int().positive().optional(), tool: z.enum(["workspace-edit", "test-runner"]) });
     const qaProgressParameters = z.strictObject({ planRevision: z.string().min(1).max(200).optional(), scenarioId: z.string().min(1).max(200), status: z.enum(["queued", "running", "passed", "failed", "blocked", "not-run"]), observed: z.string().min(1).max(4000).optional(), reason: z.string().min(1).max(4000).optional(), evidenceId: z.string().min(1).max(200).optional() });
+    const methodParameters = z.strictObject({ step: z.string().min(1).max(100), parameters: z.record(z.string(), z.string().max(500)) });
     return createTurnRunner({
       admission: serverTurnAdmission, intelligence: routineIntelligence, runner: routineAgentRunner,
       ...(turnTimeoutMs !== undefined ? { turnTimeoutMs } : {}),
       buildAgentFor: async ({ ownerUserId, agentId, initiator, depth }) =>
         projectAgentResolver.resolveAgentForActor(await actorFor(ownerUserId), agentId, { initiator, depth }),
       toolsForTurn: async () => input.tools.map(tool => {
-        const parameters = tool.kind === "workspace" ? workspaceParameters : tool.kind === "reconcile" ? reconcileParameters : tool.kind === "qa-progress" ? qaProgressParameters : outputParameters;
+        const parameters = tool.kind === "workspace" ? workspaceParameters : tool.kind === "reconcile" ? reconcileParameters
+          : tool.kind === "qa-progress" ? qaProgressParameters : tool.kind === "method" ? methodParameters : outputParameters;
         return { definition: { name: tool.name, description: tool.description, parameters: z.toJSONSchema(parameters) },
           execute: async (args: unknown) => tool.execute(parameters.parse(args)) };
       }),
@@ -671,8 +673,44 @@ if (workflowEnabled && products) {
     loadAgents: loadAgentsForActor, model: runtimeModel, resolveModelApiKey: resolveRuntimeModelApiKey,
     stallGuard, agentFetch, loadToolsForActor: () => async () => [], handoffForActor: () => async () => [],
   });
-  const { askThreadSpecialist, createTeamLeadTurnDispatch, readTeamLeadTurnContext, requireLatestTeamLeadMessage } = await import("./product/team-lead-threads");
+  const { askThreadSpecialist, createTeamLeadTurnDispatch, enqueueMonitoredThread, readTeamLeadTurnContext, requireLatestTeamLeadMessage } = await import("./product/team-lead-threads");
   const { qaThreadModel, readThreadArtifactChunk } = await import("./product/thread-specialist-data");
+  const { createThreadBotDispatch, finishThreadBotTurn, postAwaitingThreadReplies, readThreadBotInput, rememberFromThread, sendThreadBotMessage } = await import("./product/thread-bot-turns");
+  const { loadBotMemory } = await import("./product/bot-memory");
+  const responseConfidence = z.strictObject({ score: z.number().int().min(0).max(10), explanation: z.string().trim().min(1).max(2000).optional() });
+  const messageParams = z.strictObject({
+    recipients: z.array(z.string().min(1).max(200)).min(1).max(20),
+    summary: z.string().trim().min(1).max(20000),
+    records: z.array(z.strictObject({ type: z.string().min(1).max(200), payload: z.record(z.string(), z.json()) })).max(6).optional(),
+    artifacts: z.array(z.strictObject({ artifactId: z.string().min(1).max(200), revisionId: z.string().min(1).max(200) })).max(6).optional(),
+    confidence: responseConfidence.optional(),
+  });
+  const sendMessageTool = (send: (message: z.output<typeof messageParams>) => Promise<unknown>) => ({
+    definition: { name: "project_send_message", description: "Send your reply or follow-up to named project roles or the requesting user (user). Include your own confidence score on every message, or attach a stage confidence-assessment. Below 8, explain what limits your work and what would improve it. Keep the summary a short chat message of at most 500 characters that leads with the decision, finding or ask. Put briefs, use cases, test plans and tables in a typed record (the PM uses brief-structure) or an artifact and refer to it, never in the summary. The recipient acts in a later turn.", parameters: z.toJSONSchema(messageParams) },
+    execute: async (args: unknown) => {
+      try { return JSON.stringify(await send(messageParams.parse(args))); }
+      catch (error) {
+        if (error instanceof Error && error.name === "ProductError") return error.message;
+        throw error;
+      }
+    },
+  });
+  const awaitingReplyTool = (post: (confidence: z.output<typeof responseConfidence>) => Promise<unknown>) => ({
+    definition: { name: "project_report_awaiting_replies", description: "Record which project assistants have yet to answer the Team Lead. Include your confidence in the status report.", parameters: z.toJSONSchema(responseConfidence) },
+    execute: async (args: unknown) => JSON.stringify(await post(responseConfidence.parse(args))),
+  });
+  const memoryParams = z.strictObject({
+    sourceEntryId: z.string().min(1).max(200), problem: z.string().max(500), resolution: z.string().max(500),
+    appliesWhen: z.string().max(500), replace: z.string().max(200).optional(), reason: z.string().max(500).optional(),
+    consolidate: z.array(z.string().max(200)).max(50).optional(),
+  });
+  const rememberTool = (remember: (args: z.output<typeof memoryParams>) => Promise<unknown>) => ({
+    definition: { name: "project_remember_feedback", description: "Remember an addressed user correction that resolves a recurring problem. Name its source, the problem, resolution, and when it applies. Skip one-off decisions.", parameters: z.toJSONSchema(memoryParams) },
+    execute: async (args: unknown) => {
+      try { return JSON.stringify(await remember(memoryParams.parse(args))); }
+      catch (error) { if (error instanceof Error && error.name === "ProductError") return error.message; throw error; }
+    },
+  });
   const activeSpecialistComputers = new Set<string>();
   channelStore.productLeadThreads = true;
   const dispatchLeadTurn = createTeamLeadTurnDispatch(products.database, async turn => {
@@ -680,6 +718,10 @@ if (workflowEnabled && products) {
     const channel = await channelStore.get(actor, turn.channelId);
     if (!channel) throw new Error("The Team Lead conversation is unavailable.");
     const { messages, references, specialistMessages } = await products.database.begin(tx => readTeamLeadTurnContext(tx, actor, turn));
+    const delivery = turn.deliveryId && turn.entryId && turn.assignmentId ? {
+      projectId: turn.projectId, threadId: turn.threadId, id: turn.deliveryId, entryId: turn.entryId,
+      claimId: turn.claimId, assignmentId: turn.assignmentId,
+    } : undefined;
     const run = { actorId: actor.id, botId: turn.botId, runId: turn.runId,
       threadId: channel.threadId, leadClaimId: turn.claimId, initiator: { kind: "person" as const } };
     const readProjectContext = (currentActor: typeof actor) => callNativeProjectTool(products, currentActor,
@@ -690,10 +732,8 @@ if (workflowEnabled && products) {
     if (projectContext.projectId !== turn.projectId || !messages.some(message => message.id === turn.messageId)) {
       throw new Error("The Team Lead message binding changed.");
     }
-    const { readGuidance } = await import("./product/feedback");
-    const { boundGuidance } = await import("./product/feedback-context");
-    const guidance = await products.database.begin(async tx =>
-      boundGuidance(await readGuidance(tx, actor, turn.projectId, projectContext.assignmentId)).entries.map(entry => entry.guidance));
+    // Every active entry, or the turn fails with the memory-unavailable class
+    const guidance = await products.database.begin(tx => loadBotMemory(tx, turn.projectId, delivery?.assignmentId ?? projectContext.assignmentId));
     const prepare = z.strictObject({ request: z.string().min(1).max(20000), interpretation: z.strictObject({
       workflowId: z.string().optional(), needsClarification: z.string().optional(), temporary: z.unknown().optional(),
     }), reason: z.string().max(2000).optional(), strategy: z.unknown().optional() });
@@ -706,6 +746,7 @@ if (workflowEnabled && products) {
     const specialistReply = z.strictObject({ summary:z.string().trim().min(1).max(16000), data:threadData.optional() });
     const askSpecialist = z.strictObject({ role: z.string().min(1).max(200), task: z.string().min(1).max(8000), browserUrl: z.string().max(2000).optional(),data:threadData.optional() });
     let workAccepted = false;
+    let scoredReply: { text: string; replyEntryId: string } | undefined;
     const reply = await createTurnRunner({
       admission: serverTurnAdmission, intelligence: routineIntelligence, runner: routineAgentRunner,
       ...(turnTimeoutMs !== undefined ? { turnTimeoutMs } : {}),
@@ -723,8 +764,21 @@ if (workflowEnabled && products) {
         { definition: { name: "project_artifact_read", description: "Read the exact authorized project artifact revision referenced in a thread message.",parameters:z.toJSONSchema(exactArtifact) },
           execute:async args=>(await callNativeProjectTool(products,await actorFor(actor.id),
             { name:"project_artifact_read",args:exactArtifact.parse(args),botId:turn.botId,actorId:actor.id,run }))?.text ?? "Refused." },
-        { definition: { name: "project_ask_specialist", description: "Post a task summary and optional typed records or exact artifact revision references to a project role. The reply contains a chat summary and structured data. Use those records when choosing the next step. Use browserUrl for manual QA on a test URL explicitly posted by a person in this thread. Use project_workflows for the role roster, starting guide and data models.", parameters: z.toJSONSchema(askSpecialist) },
-          execute: async args => {
+        ...(delivery ? [sendMessageTool(async message => {
+          const currentActor = await actorFor(actor.id);
+          const { message: result, answersSender } = await products.database.begin(tx => sendThreadBotMessage(tx, currentActor, delivery, message,
+            { actorId: actor.id, botId: turn.botId }));
+          if (result.ok && answersSender) scoredReply = { text: message.summary, replyEntryId: result.entryId };
+          return result;
+        }), awaitingReplyTool(async confidence => {
+          const currentActor = await actorFor(actor.id);
+          return products.database.begin(tx => postAwaitingThreadReplies(tx, currentActor, delivery, { actorId: actor.id, botId: turn.botId }, confidence));
+        }), rememberTool(async args => {
+          const currentActor = await actorFor(actor.id);
+          return products.database.begin(tx => rememberFromThread(tx, currentActor, delivery, { actorId: actor.id, botId: turn.botId },
+            { ...args, action: "remember" }));
+        })] : [{ definition: { name: "project_ask_specialist", description: "Post a task summary and optional typed records or exact artifact revision references to a project role. The reply contains a chat summary and structured data. Use those records when choosing the next step. Use browserUrl for manual QA on a test URL explicitly posted by a person in this thread. Use project_workflows for the role roster, starting guide and data models.", parameters: z.toJSONSchema(askSpecialist) },
+          execute: async (args: unknown) => {
             const request = askSpecialist.parse(args);
             let target: URL | undefined;
             if (request.browserUrl) {
@@ -800,7 +854,7 @@ if (workflowEnabled && products) {
               if (error instanceof Error && error.name === "ProductError") return error.message;
               throw error;
             }
-          } },
+          } }]),
         { definition: { name: "project_prepare_workflow", description: "Start governed work for an explicit request that needs a managed workspace change, shared Git integration or deployment. Its specialist assignments and replies appear in this thread. For other tasks, directly message specialists with project_ask_specialist.", parameters: z.toJSONSchema(prepare) },
           execute: async args => {
             try { await products.database.begin(tx => requireLatestTeamLeadMessage(tx,turn)); }
@@ -819,13 +873,87 @@ if (workflowEnabled && products) {
           } },
       ],
     })({ ownerUserId: actor.id, agentId: turn.botId, routineId: "project-lead-thread", threadId: threadIdentity.mint(),
-      instruction: "Continue this Team Lead thread. The current request is identified by its message ID. Reply as a collaborator. Ask one direct question when the request lacks an outcome, for example, 'What would you like to build?' Keep setup, readiness checks, workflow routes and internal IDs out of the conversation unless asked or needed to explain a blocker. Use the current projectContext to identify real blockers, including a source folder only when setup.missingRequiredArtifacts includes source-code. For actionable work, inspect project_workflows for the role roster and use the matching published workflow as the starting guide. Send a concrete message with project_ask_specialist when seeking specialist input, then use the reply to decide what to do next. For example, ask QA to exercise the feature in an authorized browser if automation is missing and the person supplied the test URL. Use governed work for actual workspace changes, shared Git integration, or deployment. Specialist assignments and replies appear in this thread as the work happens. " +
+      instruction: "Continue this Team Lead thread. The current request is identified by its message ID. Reply as a collaborator. Ask one direct question when the request lacks an outcome, for example, 'What would you like to build?' Keep setup, readiness checks, workflow routes and internal IDs out of the conversation unless asked or needed to explain a blocker. Use the current projectContext to identify real blockers, including a source folder only when setup.missingRequiredArtifacts includes source-code. For actionable work, inspect project_workflows for the role roster and use the matching published workflow as the starting guide. Use governed work for actual workspace changes, shared Git integration, or deployment. Specialist assignments and replies appear in this thread as the work happens. The guidance array holds every entry of your project memory; when an entry shaped your reply, name its ID. " +
+        (delivery ? "Submit your reply to the user with project_send_message and your own confidence. Use the same tool to seek specialist input. For any confidence below 8, name the missing input, who can supply it, and what is waiting. Ask the authorized user when it is their decision. Never ask for a target score. " : "Use project_ask_specialist when seeking specialist input. ") +
         JSON.stringify({ rootMessageId: turn.rootMessageId, currentMessageId: turn.messageId, projectContext, messages, references, specialistMessages, guidance }) });
-    return workAccepted ? "I’ll get started." : reply.replyText;
+    return scoredReply ?? (workAccepted ? "I’ll get started." : reply.replyText);
+  });
+  const dispatchThreadBot = createThreadBotDispatch(products.database, async (delivery, binding) => {
+    const actor = await actorFor(binding.actorId);
+    const input = await products.database.begin(tx => readThreadBotInput(tx, actor, delivery));
+    const removal = input.records.find(record => record.type === "memory-removal-request");
+    if (input.authorKind === "user" && typeof removal?.payload.entryId === "string") {
+      const entryId = removal.payload.entryId;
+      await products.database.begin(async tx => {
+        const result = await rememberFromThread(tx, actor, delivery, binding,
+          { action: "remove", sourceEntryId: delivery.entryId, entryId });
+        await finishThreadBotTurn(tx, actor, delivery, binding, { text: "", replyEntryId: result.statementEntryId });
+      });
+      return;
+    }
+    const observed = input.records.find(record => record.type === "monitored-change");
+    const changeId = input.authorKind === "system" && input.role === "team-lead" && typeof observed?.payload.changeId === "string"
+      ? observed.payload.changeId : undefined;
+    const monitorDecision = z.strictObject({ decision: z.enum(["dismiss", "hold"]), reason: z.string().min(1).max(2000) });
+    const monitorPrepare = z.strictObject({ request: z.string().min(1).max(20000), interpretation: z.strictObject({
+      workflowId: z.string().optional(), needsClarification: z.string().optional(), temporary: z.unknown().optional(),
+    }) });
+    const [observation] = changeId ? await products.database.unsafe<{ summary: unknown }>(
+      "select c.summary from bp_monitor_changes c join bp_artifacts a on (a.project_id,a.id)=(c.project_id,c.source_artifact_id) " +
+      "where c.project_id=$1 and c.id=$2 and c.principal_id=$3 and c.state='Evaluating' and a.status='supplied' " +
+      "and (a.allowed_user_ids is null or $3=any(a.allowed_user_ids))",
+      [delivery.projectId, changeId, actor.id]) : [];
+    if (changeId && !observation) throw new Error("The monitored observation is no longer available.");
+    const channel = changeId ? await channelStore.get(actor, binding.channelId) : undefined;
+    if (changeId && !channel) throw new Error("The monitored conversation is no longer available.");
+    const monitorRun = changeId && channel ? { actorId: actor.id, botId: binding.botId, runId: changeId, threadId: channel.threadId,
+      initiator: { kind: "responsibility" as const, id: changeId } } : undefined;
+    const invokeMonitor = async (name: string, args: Record<string, unknown>) => {
+      if (!monitorRun) return "The monitored observation is unavailable.";
+      const currentActor = await actorFor(actor.id);
+      await products.database.begin(tx => readThreadBotInput(tx, currentActor, delivery));
+      return (await callNativeWorkflowTool(products, currentActor, {
+        name, args: { ...args, changeId }, botId: binding.botId, actorId: actor.id, run: monitorRun,
+      }))?.text ?? "Refused.";
+    };
+    if (!await agentProfileStore.get(actor, binding.botId)) throw new Error("The named assistant is unavailable.");
+    let replyEntryId: string | undefined;
+    const reply = await createTurnRunner({
+      admission: serverTurnAdmission, intelligence: routineIntelligence, runner: routineAgentRunner,
+      ...(turnTimeoutMs !== undefined ? { turnTimeoutMs } : {}),
+      buildAgentFor: async ({ ownerUserId, agentId, initiator, depth }) =>
+        monitorAgentResolver.resolveAgentForActor(await actorFor(ownerUserId), agentId, { initiator, depth }),
+      toolsForTurn: async () => [sendMessageTool(async message => {
+        const currentActor = await actorFor(actor.id);
+        const { message: result, answersSender } = await products.database.begin(tx =>
+          sendThreadBotMessage(tx, currentActor, delivery, message, binding));
+        if (result.ok && answersSender) replyEntryId = result.entryId;
+        return result;
+      }), rememberTool(async args => {
+        const currentActor = await actorFor(actor.id);
+        return products.database.begin(tx => rememberFromThread(tx, currentActor, delivery, binding, { ...args, action: "remember" }));
+      }), ...(binding.role === "team-lead" ? [awaitingReplyTool(async confidence => {
+        const currentActor = await actorFor(actor.id);
+        return products.database.begin(tx => postAwaitingThreadReplies(tx, currentActor, delivery, binding, confidence));
+      })] : []), ...(monitorRun ? [
+        { definition: { name: "project_decide_change", description: "Hold or dismiss this monitored change with a reason.", parameters: z.toJSONSchema(monitorDecision) },
+          execute: async (args: unknown) => invokeMonitor("project_decide_change", monitorDecision.parse(args)) },
+        { definition: { name: "project_prepare_workflow", description: "Record a reviewed work request for this monitored change.", parameters: z.toJSONSchema(monitorPrepare) },
+          execute: async (args: unknown) => invokeMonitor("project_prepare_workflow", monitorPrepare.parse(args)) },
+      ] : [])],
+    })({ ownerUserId: actor.id, agentId: binding.botId, routineId: "project-thread-delivery", threadId: threadIdentity.mint(),
+      instruction: "Respond to the thread message addressed to you using project_send_message. Include your own confidence. A question about your reasoning does not require reassessing the same input. Only revise a prior score when concrete new information changes its basis. " +
+        (binding.role === "team-lead" ? "For any confidence below 8, identify the missing input, who can supply it, and what is waiting. Ask the authorized user when it is their decision. Never ask for a target score. " : "") +
+        JSON.stringify({ memory: input.memory, role: input.role, sender: input.authorRole ?? input.authorKind, message: input.summary,
+          records: input.records, artifacts: input.artifacts, history: input.history, ...(observation ? { observation: observation.summary } : {}) }) });
+    const currentActor = await actorFor(actor.id);
+    await products.database.begin(tx => finishThreadBotTurn(tx, currentActor, delivery, binding,
+      { text: reply.replyText, replyEntryId }));
   });
   workflowScheduler = createDispatchScheduler(products, {
     onError: error => console.error("Workflow dispatch held", error instanceof Error ? error.name : "unknown"),
     dispatchLeadTurn,
+    dispatchThreadBot,
     async deliverChange(change) {
       const actor = await actorFor(change.principalId);
       const [chat] = await products.database.unsafe<{ channelId: string }>(
@@ -833,6 +961,7 @@ if (workflowEnabled && products) {
         [change.projectId, change.leadAssignmentId]);
       const channel = chat && await channelStore.get(actor, chat.channelId);
       if (!channel) throw new Error("The registering principal cannot access the Team Lead chat.");
+      if (chat && await products.database.begin(tx => enqueueMonitoredThread(tx, actor, chat.channelId, change))) return;
       const initiator = { kind: "responsibility", id: change.changeId } as const;
       const run = { actorId: actor.id, botId: change.leadBotId, runId: change.changeId, threadId: channel.threadId, initiator };
       const { requireNativeBotContext } = await import("./product/native-context");

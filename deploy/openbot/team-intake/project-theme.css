@@ -690,6 +690,39 @@
   line-height: 1.5;
 }
 
+/* Confidence is system information: small and muted, outside the message bubble, explanation on demand */
+.bp-thread-confidence {
+  justify-self: start;
+  margin: 0;
+  color: var(--bp-muted);
+  font-size: var(--bp-font-size-small);
+}
+
+.bp-thread-confidence > summary,
+p.bp-thread-confidence {
+  display: inline-block;
+  padding: 0.05rem 0.5rem;
+  border: 1px solid var(--bp-line);
+  border-radius: 9999px;
+  background: transparent;
+  cursor: default;
+}
+
+.bp-thread-confidence > summary { cursor: pointer; }
+.bp-thread-confidence[data-low] > summary,
+p.bp-thread-confidence[data-low] { border-color: currentColor; font-weight: 600; }
+.bp-thread-confidence > p { margin: 0.25rem 0 0; max-width: 60ch; }
+
+/* Working detail folded under the chat lead of a long bot message */
+.bp-thread-details {
+  margin-top: 0.5rem;
+  padding-top: 0.5rem;
+  border-top: 1px dashed var(--bp-line);
+  font-size: var(--bp-font-size-small);
+}
+
+.bp-thread-details > summary { cursor: pointer; color: var(--bp-muted); }
+
 .bp-thread-status { color: var(--bp-muted); font-size: var(--bp-font-size-small); }
 .bp-thread-content .bp-thread-typing { justify-self: start; }
 
@@ -710,6 +743,27 @@
   border-radius: 50%;
   background: currentColor;
   animation: bp-thread-typing-bounce 1.1s ease-in-out infinite;
+}
+
+.bp-thread-content .bp-thread-working { justify-self: start; }
+
+/* Work in progress: a turning gear, distinct from the waiting dots */
+.bp-thread-working {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.45rem 0.6rem;
+  border: 1px solid var(--bp-line);
+  border-radius: 9999px;
+  background: var(--bp-hover);
+  color: var(--bp-muted);
+}
+
+.bp-thread-working > svg { animation: bp-thread-working-turn 2.4s linear infinite; }
+
+@keyframes bp-thread-working-turn { to { transform: rotate(360deg); } }
+
+@media (prefers-reduced-motion: reduce) {
+  .bp-thread-working > svg { animation: none; }
 }
 
 .bp-thread-typing > span:nth-child(2) { animation-delay: 0.14s; }

@@ -67,7 +67,9 @@ export function selectWorkflow(blueprint: Blueprint, schema: unknown, interpreta
   }
   // Blueprint versions published before interests were declared are validated with an explicit empty set.
   const roles = blueprint.business.roles.map(role => role.interests ? role : { ...role, interests: { version: 1, items: [] } });
-  const candidate = { ...blueprint, business: { ...blueprint.business, roles, workflows: [proposal.workflow] } };
+  // Review stages and methods were validated when the blueprint was published and name phases outside this one workflow
+  const { reviewStages: _stages, methods: _methods, ...business } = blueprint.business;
+  const candidate = { ...blueprint, business: { ...business, roles, workflows: [proposal.workflow] } };
   const failures = validateContract(candidate, schema as Parameters<typeof validateContract>[1]);
   if (failures.length) throw new ProductError(422, "invalid_workflow", failures.join("; "));
   const plan = { workflow: proposal.workflow, rationale: proposal.rationale.trim(), guidance: proposal.guidance.map(item => item.trim()) };
@@ -164,7 +166,9 @@ export async function saveWorkflowSelection(module: ProductModule, actor: Produc
     );
     if (!assignment) throw new ProductError(409, "assignment_unavailable", "The specialist for the first phase is not assigned.");
     const itemId = randomUUID(), runId = randomUUID(), occurrenceId = randomUUID();
-    const plan = { workflow: selection.workflow, guidance: selection.guidance, ...(selection.temporary ? { rationale: selection.rationale } : {}) };
+    const plan = { workflow: selection.workflow, guidance: selection.guidance,
+      ...(input.thread && definition.business?.reviewStages?.length ? { reviewed: true as const } : {}),
+      ...(selection.temporary ? { rationale: selection.rationale } : {}) };
     await transaction.unsafe('insert into bp_work_items(project_id,id,native_channel_id,requested_by,request) values($1,$2,$3,$4,$5)',
       [projectId, itemId, channel.id, actor.id, input.request.trim()]);
     if (input.thread) {
@@ -243,7 +247,7 @@ export async function reviseWorkStrategy(module: ProductModule, actor: ProductAc
     if (!business) throw new ProductError(409, "blueprint_unavailable", "This blueprint does not define business workflows.");
     // The run that currently governs the work: the strategy's run, or the newest run when none exists yet.
     const head = await readCurrentStrategy(transaction, projectId, input.workItemId);
-    const [current] = await transaction.unsafe<{ id: string; state: string; plan: { workflow: BusinessWorkflow }; planDigest: string }>(`select r.id,r.state,r.plan,r.plan_digest as "planDigest"
+    const [current] = await transaction.unsafe<{ id: string; state: string; plan: { workflow: BusinessWorkflow; reviewed?: true }; planDigest: string }>(`select r.id,r.state,r.plan,r.plan_digest as "planDigest"
       from bp_workflow_runs r where r.project_id=$1 and r.work_item_id=$2 and ($3::text is null or r.id=$3)
       order by r.created_at desc,r.id desc limit 1 for share`, [projectId, input.workItemId, head?.runId ?? null]);
     if (!current || !["Pending", "Running", "Blocked"].includes(current.state)) throw new ProductError(409, "strategy_unavailable", "This work item has no active run to revise.");
@@ -271,7 +275,9 @@ export async function reviseWorkStrategy(module: ProductModule, actor: ProductAc
     const [item] = await transaction.unsafe<{ request: string }>("select request from bp_work_items where project_id=$1 and id=$2 for share", [projectId, input.workItemId]);
     // The first remaining phase starts from the earlier run's authorized outputs.
     const inputs = await resolveWorkflowInputs(transaction, projectId, current.id, actor.id, business, role.id, action);
-    const plan = { workflow: selection.workflow, guidance: selection.guidance, ...(selection.temporary ? { rationale: selection.rationale } : {}) };
+    const plan = { workflow: selection.workflow, guidance: selection.guidance,
+      ...(current.plan.reviewed ? { reviewed: true as const } : {}),
+      ...(selection.temporary ? { rationale: selection.rationale } : {}) };
     const planDigest = contentDigest(plan as unknown as JsonValue);
     const runId = randomUUID(), occurrenceId = randomUUID(), operationKey = `${runId}:1`;
     await transaction.unsafe(`insert into bp_workflow_runs(project_id,id,work_item_id,blueprint_key,blueprint_version,workflow_key,plan_digest,plan,current_phase,state)
