@@ -1,6 +1,6 @@
 import { ProductError, requireBotProject, requireOperational, type ProductActor, type ProductQuery } from './access.js';
 import { contentDigest, type JsonValue, type ProductDatabase } from './store.js';
-import { claimDelivery, expireLeases, recordFailure, recordReply, requireClaimedDelivery, type ClaimedDelivery } from './thread-deliveries.js';
+import { claimDelivery, expireLeases, recordFailure, readOpenRequests, readReminderTarget, recordReply, requireClaimedDelivery, type ClaimedDelivery } from './thread-deliveries.js';
 import { acceptEntry, readEntryConfig, readThreadEntries, type EntryInput, type EntryRecipient } from './thread-entries.js';
 import { projectThreadData, readThreadRevisions } from './thread-specialist-data.js';
 import { preparePhaseAssignment, readPhaseAssignment, recordPhaseAssignment } from './phase-assignment.js';
@@ -173,17 +173,9 @@ async function prepareThreadReminder(tx: ProductQuery, delivery: ThreadBotDelive
   if (role !== leadRole || recipients.length !== 1 || recipient.kind !== 'bot' || typeof original !== 'string') {
     throw new ProductError(422, 'invalid_reminder', 'A reminder must name one recipient of an earlier Team Lead request.');
   }
-  const [request] = await tx.unsafe<{ entryId: string; reminders: string }>(`
-    select d.entry_id as "entryId",(select count(*) from bp_thread_deliveries other
-      where (other.project_id,other.thread_id,other.recipient_assignment_id,other.reminder_of_entry_id)=
-      (d.project_id,d.thread_id,d.recipient_assignment_id,d.entry_id))::text as reminders
-    from bp_thread_deliveries d
-    join bp_thread_entries e on (e.project_id,e.thread_id,e.entry_id)=(d.project_id,d.thread_id,d.entry_id)
-    where d.project_id=$1 and d.thread_id=$2 and d.entry_id=$3 and d.recipient_assignment_id=$4
-      and e.author_assignment_id=$5 and d.reminder_of_entry_id is null
-      and not e.records @> '[{"type":"phase-assignment"}]'::jsonb`,
-  [delivery.projectId, delivery.threadId, original, recipient.assignmentId, delivery.assignmentId]);
-  if (!request || Number(request.reminders) >= maxRetries) {
+  const request = await readReminderTarget(tx, { projectId: delivery.projectId, threadId: delivery.threadId, entryId: original,
+    recipientAssignmentId: recipient.assignmentId, authorAssignmentId: delivery.assignmentId });
+  if (!request || request.reminders >= maxRetries) {
     throw new ProductError(409, 'reminder_unavailable', 'That request is unavailable or has reached its reminder limit.');
   }
   return request.entryId;
@@ -192,15 +184,7 @@ async function prepareThreadReminder(tx: ProductQuery, delivery: ThreadBotDelive
 export async function postAwaitingThreadReplies(tx: ProductQuery, actor: ProductActor, delivery: ThreadBotDelivery, expected: TurnAddress, confidence: ResponseConfidence) {
   const { binding, config } = await authorize(tx, actor, delivery);
   if (binding.role !== config.leadRole || binding.botId !== expected.botId) throw unavailable();
-  const requests = await tx.unsafe<{ entryId: string; recipient: string; ageMinutes: number }>(`
-    select d.entry_id as "entryId",a.role_key as recipient,
-      greatest(0,floor(extract(epoch from now()-d.created_at)/60))::integer as "ageMinutes"
-    from bp_thread_deliveries d
-    join bp_thread_entries e on (e.project_id,e.thread_id,e.entry_id)=(d.project_id,d.thread_id,d.entry_id)
-    join bp_assignments a on (a.project_id,a.id)=(d.project_id,d.recipient_assignment_id)
-    where d.project_id=$1 and d.thread_id=$2 and e.author_assignment_id=$3 and d.state<>'Answered'
-      and d.reminder_of_entry_id is null
-    order by d.created_at,d.id limit 20`, [delivery.projectId, delivery.threadId, delivery.assignmentId]);
+  const requests = await readOpenRequests(tx, { projectId: delivery.projectId, threadId: delivery.threadId, authorAssignmentId: delivery.assignmentId });
   if (!requests.length) return { status: 'no-waiting-replies' };
   return sendThreadBotMessage(tx, actor, delivery, {
     recipients: ['user'], confidence, summary: `Awaiting replies from ${[...new Set(requests.map(request => request.recipient))].join(', ')}.`,

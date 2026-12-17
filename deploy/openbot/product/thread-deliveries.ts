@@ -110,3 +110,38 @@ export async function requireClaimedDelivery(tx: ProductQuery, input: { projectI
   if (!delivery) throw new ProductError(403, "delivery_required", "A bot runs only from a delivery of a message that names it.");
   return delivery;
 }
+
+export interface OpenRequest { entryId: string; recipient: string; ageMinutes: number }
+
+/**
+ * Derives the requests a bot sent that still have no answering entry: a delivery that is not answered and is not itself a
+ * reminder. Nothing is stored for this and nothing is scheduled. The caller decides whether to show or repeat a request.
+ */
+export async function readOpenRequests(tx: ProductQuery, input: { projectId: string; threadId: string; authorAssignmentId: string; limit?: number }): Promise<OpenRequest[]> {
+  return tx.unsafe<OpenRequest>(`/*delivery:open-requests*/ select d.entry_id as "entryId",a.role_key as recipient,
+      greatest(0,floor(extract(epoch from now()-d.created_at)/60))::integer as "ageMinutes"
+    from bp_thread_deliveries d
+    join bp_thread_entries e on (e.project_id,e.thread_id,e.entry_id)=(d.project_id,d.thread_id,d.entry_id)
+    join bp_assignments a on (a.project_id,a.id)=(d.project_id,d.recipient_assignment_id)
+    where d.project_id=$1 and d.thread_id=$2 and e.author_assignment_id=$3 and d.state<>'Answered'
+      and d.reminder_of_entry_id is null
+    order by d.created_at,d.id limit $4`, [input.projectId, input.threadId, input.authorAssignmentId, input.limit ?? 20]);
+}
+
+/**
+ * Finds one request the author sent to one recipient that can be repeated, with the number of reminders already sent.
+ * A phase assignment is not a request that can be repeated.
+ */
+export async function readReminderTarget(tx: ProductQuery, input: { projectId: string; threadId: string; entryId: string; recipientAssignmentId: string; authorAssignmentId: string }) {
+  const [request] = await tx.unsafe<{ entryId: string; reminders: string }>(`/*delivery:reminder-target*/
+    select d.entry_id as "entryId",(select count(*) from bp_thread_deliveries other
+      where (other.project_id,other.thread_id,other.recipient_assignment_id,other.reminder_of_entry_id)=
+      (d.project_id,d.thread_id,d.recipient_assignment_id,d.entry_id))::text as reminders
+    from bp_thread_deliveries d
+    join bp_thread_entries e on (e.project_id,e.thread_id,e.entry_id)=(d.project_id,d.thread_id,d.entry_id)
+    where d.project_id=$1 and d.thread_id=$2 and d.entry_id=$3 and d.recipient_assignment_id=$4
+      and e.author_assignment_id=$5 and d.reminder_of_entry_id is null
+      and not e.records @> '[{"type":"phase-assignment"}]'::jsonb`,
+  [input.projectId, input.threadId, input.entryId, input.recipientAssignmentId, input.authorAssignmentId]);
+  return request ? { entryId: request.entryId, reminders: Number(request.reminders) } : undefined;
+}

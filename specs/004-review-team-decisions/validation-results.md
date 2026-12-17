@@ -229,3 +229,10 @@ Against the throwaway cluster (migrations 001 to 049, stand-in `channel_membersh
 - 049 column add: re-running its `alter table bp_memory_revisions` on a populated table keeps rows readable with `change_kind='added'`.
 - Idempotence: re-running 052 succeeds.
 - Rollback: in a transaction, restoring the pre-052 decision index, dropping the dispatch table and `occurrence`, and restoring the old phase index leaves both assignments and both memory revisions readable. The rollback was not run through a migration tool; no down-migrations exist in this repo.
+
+## T032 awaiting-reply and retry tools
+
+- Most of the tool surface already existed: `project_report_awaiting_replies` (Lead only, posts an `awaiting-reply` entry with each open request and its age) and `retry-request` through `project_send_message` (Lead only, one recipient, references the original, capped by `maxRetries`, refused for phase assignments, closed without running when the original is answered).
+- Change: the derivation of open requests and of a reminder target moved out of `thread-bot-turns.ts` into `thread-deliveries.ts` (`readOpenRequests`, `readReminderTarget`), as the task requires. Behavior is unchanged. Nothing schedules a retry.
+- Tests: two new cases in `test/thread-deliveries.test.js` (open requests exclude answered deliveries, reminders and other authors; the reminder target counts earlier reminders and excludes phase assignments and other authors). `npm run check`: 387 tests, 381 pass, 0 fail.
+- Not run on Docker: the SQL is unchanged apart from `limit $4` (was a literal 20); the server typecheck and the harness were not re-run for this change.

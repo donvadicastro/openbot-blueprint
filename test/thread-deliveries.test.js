@@ -19,7 +19,7 @@ execFileSync(resolve('node_modules/.bin/tsc'), [
   '--rootDir', source, '--outDir', directory, join(source, 'thread-deliveries.ts'),
 ], { stdio: 'pipe' });
 await writeFile(join(directory, 'package.json'), '{"type":"module"}');
-const { claimDelivery, expireLeases, recordReply, recordFailure, requireClaimedDelivery, ERROR_CLASSES } = await import(pathToFileURL(join(directory, 'thread-deliveries.js')).href);
+const { claimDelivery, expireLeases, recordReply, recordFailure, requireClaimedDelivery, readOpenRequests, readReminderTarget, ERROR_CLASSES } = await import(pathToFileURL(join(directory, 'thread-deliveries.js')).href);
 test.after(() => rm(directory, { recursive: true, force: true }));
 
 // A stand-in for the delivery table. Statements are routed by the tag comment that starts each one.
@@ -69,6 +69,16 @@ function fakeDatabase(deliveries, { now = () => Date.parse('2026-12-16T12:00:00Z
           const [, id, claimId, assignmentId] = args;
           const d = state.deliveries.find(item => item.id === id);
           return d && d.claimId === claimId && d.assignmentId === assignmentId && d.state === 'Running' && d.leaseUntil > now() ? [{ id, threadId: d.thread, entryId: d.entryId }] : [];
+        }
+        case 'delivery:open-requests': {
+          const [, thread, author, limit] = args;
+          return state.deliveries.filter(d => d.thread === thread && d.author === author && d.state !== 'Answered' && !d.reminderOf)
+            .sort((a, b) => a.order - b.order).slice(0, limit).map(d => ({ entryId: d.entryId, recipient: d.role, ageMinutes: Math.max(0, Math.floor((now() - d.createdAt) / 60_000)) }));
+        }
+        case 'delivery:reminder-target': {
+          const [, thread, entryId, recipient, author] = args;
+          const d = state.deliveries.find(item => item.thread === thread && item.entryId === entryId && item.assignmentId === recipient && item.author === author && !item.reminderOf && !item.isAssignment);
+          return d ? [{ entryId, reminders: String(state.deliveries.filter(o => o.reminderOf === entryId && o.assignmentId === recipient).length) }] : [];
         }
         default: throw new Error(`unexpected statement ${sql.slice(0, 80)}`);
       }
@@ -166,4 +176,34 @@ test('the lease length must be a positive whole number of minutes', async () => 
   for (const leaseMinutes of [0, -1, 1.5, Number.NaN, 10_000]) {
     await assert.rejects(claimDelivery(tx, { leaseMinutes }), error => error.code === 'invalid_delivery_settings');
   }
+});
+
+test('open requests are the lead requests without an answer, with their age, and never include reminders', async () => {
+  const start = Date.parse('2026-12-16T11:30:00Z');
+  const { tx } = fakeDatabase([
+    delivery('d1', 'a-dev', 1, { author: 'lead', role: 'developer', createdAt: start }),
+    delivery('d2', 'a-qa', 2, { author: 'lead', role: 'qa', createdAt: start, state: 'Answered', answeredBy: 'r1' }),
+    delivery('d3', 'a-pm', 3, { author: 'lead', role: 'product-manager', createdAt: start, state: 'Failed', errorClass: 'turn-failed' }),
+    delivery('d4', 'a-dev', 4, { author: 'lead', role: 'developer', createdAt: start, reminderOf: 'e-d1' }),
+    delivery('d5', 'a-dev', 5, { author: 'someone-else', role: 'developer', createdAt: start }),
+  ]);
+  const open = await readOpenRequests(tx, { projectId: 'p1', threadId: 't1', authorAssignmentId: 'lead' });
+  assert.deepEqual(open, [
+    { entryId: 'e-d1', recipient: 'developer', ageMinutes: 30 },
+    { entryId: 'e-d3', recipient: 'product-manager', ageMinutes: 30 },
+  ]);
+});
+
+test('a reminder target counts earlier reminders and excludes phase assignments and other authors', async () => {
+  const { tx } = fakeDatabase([
+    delivery('d1', 'a-dev', 1, { author: 'lead' }),
+    delivery('d2', 'a-dev', 2, { author: 'lead', reminderOf: 'e-d1' }),
+    delivery('d3', 'a-dev', 3, { author: 'lead', isAssignment: true }),
+    delivery('d4', 'a-dev', 4, { author: 'other' }),
+  ]);
+  const base = { projectId: 'p1', threadId: 't1', recipientAssignmentId: 'a-dev', authorAssignmentId: 'lead' };
+  assert.deepEqual(await readReminderTarget(tx, { ...base, entryId: 'e-d1' }), { entryId: 'e-d1', reminders: 1 });
+  assert.equal(await readReminderTarget(tx, { ...base, entryId: 'e-d3' }), undefined);
+  assert.equal(await readReminderTarget(tx, { ...base, entryId: 'e-d4' }), undefined);
+  assert.equal(await readReminderTarget(tx, { ...base, entryId: 'e-d2' }), undefined);
 });
