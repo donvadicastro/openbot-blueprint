@@ -4,6 +4,7 @@ import { compileProduct } from './support/compile-product.js';
 import { AREAS, requirement, acceptanceCase, brief } from './support/brief-fixture.js';
 
 const swe = await compileProduct('swe-brief', ['store.ts', 'canonical-chat.ts', 'message-types.ts']);
+const structure = await compileProduct('brief-structure', ['swe-brief.ts', 'store.ts', 'canonical-chat.ts', 'message-types.ts']);
 const review = await compileProduct('stage-review', ['stage-participants.ts', 'user-decisions.ts']);
 
 test('brief items are typed and carry area tags from the declared set', () => {
@@ -31,4 +32,21 @@ test('a score and a finding identify the items they assessed', () => {
   assert.deepEqual(assessment.writes[0].itemIds, ['r2', 'c2']);
   const finding = review.planProjection({ entryId: 'e2', type: 'review-finding', author: bot('qa'), payload: { stage: 'brief', round: 1, item: 'r2', reason: 'Row access is untestable', requestedChange: 'Add a case', owner: 'pm', blocking: true } }, review.emptyContext());
   assert.equal(finding.writes[0].itemId, 'r2');
+});
+
+test('a material change returns the changed stage and every later stage to review with a new round', async () => {
+  const calls = [];
+  const tx = { async unsafe(sql, args) { calls.push({ sql, args }); return []; } };
+  const thread = { projectId: 'p', threadId: 't' };
+  await structure.returnStagesToReview(tx, thread, 'design', 'finding-1');
+  assert.equal(calls.length, 1);
+  assert.deepEqual(JSON.parse(calls[0].args[2]), ['design', 'implementation', 'verification', 'release']);
+  assert.equal(calls[0].args[3], 'finding-1');
+  assert.match(calls[0].sql, /update bp_stage_rounds set closed_at[\s\S]*insert into bp_stage_rounds[\s\S]*round\+1/);
+  // The brief stage is the earliest, so a change to it reopens all five
+  await structure.returnStagesToReview(tx, thread, 'brief', 'revision-2');
+  assert.equal(JSON.parse(calls[1].args[2]).length, 5);
+  // An unknown stage reopens nothing
+  await structure.returnStagesToReview(tx, thread, 'made-up', 'x');
+  assert.equal(calls.length, 2);
 });

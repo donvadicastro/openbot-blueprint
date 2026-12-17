@@ -7,14 +7,19 @@ import { execFileSync } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
 
 const directory = await mkdtemp(join(tmpdir(), 'openbot-guidance-test-'));
-const source = join(directory, 'source');
-await mkdir(source, { recursive: true });
-await writeFile(join(source, 'package.json'), '{"type":"module"}');
-for (const name of ['feedback.ts', 'access.ts', 'store.ts', 'canonical-chat.ts']) await copyFile(resolve('deploy/openbot/product', name), join(source, name));
-await copyFile(resolve('src/feedback-context.ts'), join(source, 'feedback-context.ts'));
-execFileSync(resolve('node_modules/.bin/tsc'), ['--ignoreConfig', '--noCheck', '--target', 'ES2022', '--module', 'NodeNext', '--moduleResolution', 'NodeNext', '--rootDir', source, '--outDir', join(directory, 'out'), join(source, 'feedback.ts')], { stdio: 'pipe' });
-await writeFile(join(directory, 'out', 'package.json'), '{"type":"module"}');
-const { recordGuidance, readGuidance, normalizeGuidance, captureDecisionGuidance, decideGuidanceProposal } = await import(pathToFileURL(join(directory, 'out', 'feedback.js')).href);
+await writeFile(join(directory, 'package.json'), '{"type":"module"}');
+const out = join(directory, 'out');
+execFileSync(resolve('node_modules/.bin/tsc'), ['--ignoreConfig', '--noCheck', '--target', 'ES2022', '--module', 'NodeNext', '--moduleResolution', 'NodeNext',
+  '--rootDir', resolve('deploy/openbot/product'), '--outDir', out, resolve('deploy/openbot/product/feedback.ts')], { stdio: 'pipe' });
+await writeFile(join(out, 'package.json'), '{"type":"module"}');
+await mkdir(join(out, 'contract'), { recursive: true });
+for (const name of ['types.js', 'schema.js', 'readiness.js']) await copyFile(resolve('dist/src', name), join(out, 'contract', name));
+// Replace the thread-entry module so the memory writer runs against a recorded fake
+await writeFile(join(out, 'thread-entries.js'), `
+export const readEntryConfig = async () => ({});
+export const acceptEntry = async (_tx, _config, entry) => { globalThis.__posted.push(entry); return { ok: true, entryId: 'statement-' + globalThis.__posted.length }; };
+`);
+const { recordGuidance, readGuidance, normalizeGuidance, captureDecisionGuidance, decideGuidanceProposal, rememberFeedback, botGuidance } = await import(pathToFileURL(join(out, 'feedback.js')).href);
 test.after(() => rm(directory, { recursive: true, force: true }));
 
 const owner = { id: 'owner', role: 'user' };
@@ -167,23 +172,149 @@ test('a proposal is applied only with manage authority and is otherwise staged f
   assert.equal(state.overlays[0][4], 1, 'the overlay advances from the verified base revision');
 });
 
-test('a confirmed decision is captured once and consolidates with equivalent guidance', async () => {
-  const { module, state } = fakeModule();
-  const lead = { unsafe: async (sql, args) => {
-    if (sql.includes('role_key=b.definition#>>')) return [{ id: 'lead' }];
-    if (sql.includes('where project_id=$1 and decision_id=$2')) { const found = state.revisions.find(item => item.decisionId === args[1]); return found ? [{ entryId: found.entryId }] : []; }
-    return module.database.unsafe(sql, args);
+/** Recorded stand-in for the memory, thread-entry and decision tables read and written by the immediate-add path. */
+function memoryTx({ active = {}, limits = { maxChars: 500, maxEntries: 50 }, source = { threadId: 'thread', entryId: 'entry-1' }, recipient = true,
+  permissions = ['read', 'feedback'], asked = [], lead = 'lead', failLoad = false } = {}) {
+  globalThis.__posted = [];
+  const writes = [], entries = new Map(Object.entries(active));
+  const tx = { async unsafe(sql, args = []) {
+    if (sql.includes('from bp_projects p join bp_memberships m')) return [{ id: args[0], state: 'Operational', permissions }];
+    if (sql.includes('from bp_thread_entries e\n      where') || sql.includes("legacy_source='lead-message'")) return source ? [source] : [];
+    if (sql.includes('memoryLimits')) return [{ limits }];
+    if (sql.includes('from bp_thread_entries e join bp_assignments a')) return recipient ? [{ userId: 'user-1', role: 'qa' }] : [];
+    if (sql.includes('from bp_memory_statements')) return [];
+    if (sql.includes('from bp_memory_entries e join bp_memory_revisions r')) {
+      if (failLoad) throw Error('private connection details');
+      return (entries.get(args[1]) ?? []).filter(entry => entry.changeKind !== 'removed');
+    }
+    if (sql.includes('role_key=b.definition#>>')) return lead ? [{ id: lead }] : [];
+    if (sql.includes('from bp_workflow_decisions d')) return asked.map(id => ({ id }));
+    if (sql.includes('from bp_memory_revisions\n      where project_id=$1 and assignment_id=$2 and decision_id=$3')) {
+      const found = writes.find(write => write.sql.includes('into bp_memory_revisions') && write.args[0] === args[0] && write.args[1] === args[1] && write.args[9] === args[2]);
+      return found ? [{ entryId: found.args[2] }] : [];
+    }
+    if (!sql.includes('pg_advisory_xact_lock')) writes.push({ sql, args });
+    return [];
   } };
-  const decide = (decisionId, question, answer) => captureDecisionGuidance(lead, { projectId: 'project', actorId: 'owner', channelId: 'chat', runId: 'r', decisionId, question, answer });
-  const first = await decide('d1', 'Which database?', 'Postgres');
-  assert.equal(first.status, 'captured');
-  assert.equal(state.revisions[0].kind, 'decision');
-  assert.deepEqual(state.revisions[0].source, { conversationId: 'chat', messageId: 'decision:d1' });
-  assert.equal(state.revisions[0].guidance, 'Decision: Which database? -> Postgres');
-  assert.deepEqual(await decide('d1', 'Which database?', 'Postgres'), { id: first.id, status: 'existing' });
-  assert.equal((await decide('d2', 'which database?', 'postgres')).status, 'duplicate');
-  assert.equal(state.entries.size, 1);
-  assert.equal(await decide('d3', ' ', 'x'), undefined);
-  // A blueprint without a Team Lead assignment has no guidance target.
-  assert.equal(await captureDecisionGuidance({ unsafe: async () => [] }, { projectId: 'project', actorId: 'owner', channelId: 'chat', runId: 'r', decisionId: 'd9', question: 'q', answer: 'a' }), undefined);
+  return { tx, writes, module: { database: { unsafe: tx.unsafe, async begin(callback) { return callback(tx); } } } };
+}
+const scope = { projectId: 'project', assignmentId: 'qa', channelId: 'chat' };
+const feedback = { messageId: 'm1', problem: 'Retry reports omit a cause', resolution: 'Include the last observed cause', appliesWhen: 'Reporting a retry' };
+const revisionWrites = writes => writes.filter(write => write.sql.includes('into bp_memory_revisions'));
+
+test('any role remembers feedback at once from its own addressed message, with no parked conflict', async () => {
+  const { module, writes } = memoryTx();
+  const result = await rememberFeedback(module, owner, scope, feedback);
+  assert.equal(result.status, 'remembered');
+  assert.equal(result.revision, 1);
+  assert.equal(globalThis.__posted.length, 1);
+  assert.equal(globalThis.__posted[0].author.assignmentId, 'qa');
+  assert.equal(revisionWrites(writes).length, 1);
+  assert.equal(writes.some(write => /bp_memory_conflicts|bp_guidance_proposals/.test(write.sql)), false);
+  // The source is the signed user's mirrored message in this project, so an unknown message is refused
+  await assert.rejects(rememberFeedback(memoryTx({ source: null }).module, owner, scope, feedback), { code: 'feedback_source_not_found' });
+});
+
+test('a bot that was not addressed by the message cannot remember it', async () => {
+  const { module, writes } = memoryTx({ recipient: false });
+  await assert.rejects(rememberFeedback(module, owner, scope, feedback), { code: 'memory_source_refused' });
+  assert.equal(writes.length + globalThis.__posted.length, 0);
+});
+
+test('feedback that is invalid, over a limit, or refused by permission writes nothing', async () => {
+  const { module, writes } = memoryTx();
+  for (const bad of [{ problem: '' }, { appliesWhen: 'a'.repeat(501) }, { messageId: '' }, { consolidate: 'a' }, { proposal: { targetKind: 'prompt', targetKey: 'a', change: 'x' } }]) {
+    await assert.rejects(rememberFeedback(module, owner, scope, { ...feedback, ...bad }), error => ['invalid_feedback', 'invalid_memory'].includes(error.code));
+  }
+  await assert.rejects(rememberFeedback(memoryTx({ permissions: ['read'] }).module, owner, scope, feedback), { code: 'project_permission_denied' });
+  assert.equal(writes.length + globalThis.__posted.length, 0);
+});
+
+test('newer feedback replaces a contradicted entry and names it', async () => {
+  const entry = { id: 'old', revision: 1, guidance: 'x → y', applicability: 'always', changeKind: 'added' };
+  const { module, writes } = memoryTx({ active: { qa: [entry] } });
+  await assert.rejects(rememberFeedback(module, owner, scope, { ...feedback, replace: 'old' }), { code: 'invalid_memory' });
+  const result = await rememberFeedback(module, owner, scope, { ...feedback, replace: 'old', reason: 'The user changed the rule.' });
+  assert.equal(result.id, 'old');
+  assert.equal(result.revision, 2);
+  assert.equal(globalThis.__posted[0].records[0].payload.replacedEntryId, 'old');
+  assert.equal(revisionWrites(writes)[0].args.at(-2), 'replaced');
+});
+
+test('a rule or skill change keeps its approval rule: staged for a contributor, applied for a manager', async () => {
+  const proposal = { targetKind: 'rule', targetKey: 'release-policy', change: 'Require two approvals.' };
+  const staged = memoryTx();
+  const wrap = (tx, state) => ({ async unsafe(sql, args) {
+    if (sql.includes('select state from bp_guidance_proposals')) return [];
+    if (sql.includes('coalesce(max(revision),0)')) return [{ revision: 0 }];
+    if (sql.includes('insert into bp_guidance_proposals')) { state.proposed = args; return []; }
+    if (sql.includes('insert into bp_guidance_overlays')) { state.overlaid = args; return []; }
+    if (/from bp_memory_entries\s+where project_id=\$1 and assignment_id=\$2 and id=\$3 for share/.test(sql)) return [{ revision: 1 }];
+    if (sql.includes("from bp_memory_conflicts where project_id=$1 and assignment_id=$2 and entry_id=$3 and state='Pending' for share")) return [];
+    if (sql.includes('update bp_guidance_proposals')) return [];
+    return tx.unsafe(sql, args);
+  } });
+  const run = async permissions => {
+    const base = memoryTx({ permissions }), state = {};
+    const tx = wrap(base.tx, state);
+    return { state, result: await rememberFeedback({ database: { async begin(callback) { return callback(tx); } } }, owner, scope, { ...feedback, proposal }) };
+  };
+  const contributor = await run(['read', 'feedback']);
+  assert.equal(contributor.result.proposal.state, 'Pending');
+  assert.equal(contributor.state.overlaid, undefined);
+  const manager = await run(['read', 'feedback', 'manage']);
+  assert.equal(manager.result.proposal.state, 'Applied');
+  assert.equal(manager.state.overlaid[4], 1);
+  assert.equal(staged.writes.length, 0);
+});
+
+test('a settled decision is remembered once in every affected role, Lead included', async () => {
+  const { tx, writes } = memoryTx({ asked: ['qa', 'lead'], lead: 'lead' });
+  const decide = (decisionId, question = 'Which database?', answer = 'Postgres') =>
+    captureDecisionGuidance(tx, { projectId: 'project', actorId: 'owner', channelId: 'chat', runId: 'r', decisionId, question, answer });
+  const first = await decide('d1');
+  assert.deepEqual(first.map(item => [item.assignmentId, item.status]), [['lead', 'captured'], ['qa', 'captured']]);
+  const revisions = revisionWrites(writes);
+  assert.deepEqual(revisions.map(write => write.args[1]), ['lead', 'qa']);
+  assert.equal(revisions[0].args[4], 'Which database? → Postgres');
+  assert.equal(revisions[0].args[7], 'The same question comes up in this project');
+  assert.equal(revisions[0].args[8], 'decision');
+  assert.deepEqual(JSON.parse(revisions[0].args[5]), { conversationId: 'chat', messageId: 'decision:d1' });
+  // A second answer to the same decision adds nothing
+  assert.deepEqual((await decide('d1')).map(item => item.status), ['existing', 'existing']);
+  assert.equal(revisionWrites(writes).length, 2);
+  assert.deepEqual(await decide('d2', ' ', 'x'), []);
+});
+
+test('a decision entry that breaks the memory rules is skipped for a full or secret case, and a load failure surfaces', async () => {
+  const fullEntry = [{ id: 'a', revision: 1, guidance: 'a → b', applicability: 'always', changeKind: 'added' }];
+  const full = memoryTx({ active: { lead: fullEntry }, limits: { maxChars: 500, maxEntries: 1 } });
+  const decision = { projectId: 'project', actorId: 'owner', channelId: 'chat', runId: 'r', decisionId: 'd1', question: 'Which database?', answer: 'Postgres' };
+  assert.deepEqual((await captureDecisionGuidance(full.tx, decision)).map(item => item.status), ['full']);
+  assert.equal(revisionWrites(full.writes).length, 0);
+  assert.deepEqual(await captureDecisionGuidance(memoryTx().tx, { ...decision, answer: 'password: hunter2hunter2' }), []);
+  // A long answer is clipped to the entry limit instead of being refused
+  const long = memoryTx({ limits: { maxChars: 120, maxEntries: 50 } });
+  await captureDecisionGuidance(long.tx, { ...decision, question: 'q'.repeat(400), answer: 'a'.repeat(400) });
+  assert.ok([...revisionWrites(long.writes)[0].args[4]].length + [...revisionWrites(long.writes)[0].args[7]].length <= 120);
+  await assert.rejects(captureDecisionGuidance(memoryTx({ failLoad: true }).tx, decision), error => error.code === 'memory_unavailable' && !error.message.includes('private'));
+  // A blueprint without a Team Lead or an asking role has no memory to write
+  assert.deepEqual(await captureDecisionGuidance(memoryTx({ lead: '' }).tx, decision), []);
+});
+
+test('a bot reads its whole memory without a character or entry bound or a channel filter', async () => {
+  const sql = [];
+  const entries = Array.from({ length: 50 }, (_, id) => ({ id: String(id), revision: 1, guidance: 'x'.repeat(500) }));
+  const tx = { async unsafe(text, args) {
+    sql.push(text);
+    if (text.includes('from bp_conversations c')) return [{ projectId: 'project' }];
+    if (text.includes('from bp_projects p join bp_memberships m')) return [{ id: 'project', state: 'Operational', permissions: ['read'] }];
+    if (text.includes('from bp_assignments a')) return [{ id: 'qa' }];
+    return args[1] === 'qa' ? entries : [];
+  } };
+  const loaded = await botGuidance({ database: { begin: callback => callback(tx) } }, owner, 'chat', 'bot-1');
+  assert.equal(loaded.length, 50);
+  const read = sql.find(text => text.includes("r.change_kind<>'removed'") && !text.includes('channel_memberships'));
+  assert.ok(read, 'the loader query has neither a channel-visibility join nor a limit');
+  assert.doesNotMatch(read, /limit/);
 });

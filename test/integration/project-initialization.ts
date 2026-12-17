@@ -1337,7 +1337,8 @@ if (conflict.status !== 'needs-clarification' || !conflict.conflictId || conflic
 if (!conflictedEntry || !(conflictedEntry as any).conflicted) throw Error('pending conflict was hidden or not flagged as conflicted'); }
 const conflictedReply = await callNativeProjectTool(serviceModule, actor, { ...signedCall, name: 'project_memory' });
 const conflictedPayload = JSON.parse(conflictedReply!.text);
-if (!conflictedPayload.conflicts.some((item: any) => item.id === conflict.conflictId && item.current.includes('intermittent') && item.proposed.includes('Never'))) throw Error('bot could not inspect feedback conflict');
+// A bot reads every active entry of its own assignment and no parked proposal
+if (conflictedPayload.conflicts || !conflictedPayload.guidance.some((item: any) => item.id === memory.id && item.guidance.includes('intermittent'))) throw Error('bot memory read did not return its whole active memory');
 let unresolvedRejected = false;
 try { await recordGuidance(serviceModule, actor, serviceProject.id, serviceAssignment.id, { guidance: 'Replacement.', source, entryId: memory.id, expectedRevision: 2 }, 'feedback-unresolved'); }
 catch (error: any) { unresolvedRejected = error.code === 'guidance_conflict_pending'; }
@@ -1364,10 +1365,12 @@ if (process.env.LIVE_WORKFLOW_MODEL && process.env.LIVE_FEEDBACK) {
 const [resolvedConflict] = await database.unsafe<{ state: string; revision: number }>('select state,resolution_revision as revision from bp_memory_conflicts where id=$1', [conflict.conflictId]);
 if (resolvedConflict.state !== 'Resolved' || resolvedConflict.revision !== 3) throw Error('conflict resolution history was not retained');
 await database.unsafe("insert into group_messages values ($1,$2,$3,null,'completed')", ['bot-feedback-1', selection.channelId, actor.id]);
-const botFeedbackCall = { name: 'project_memory_propose', actorId: actor.id, botId: verifiedCall.run.botId, run: verifiedCall.run, args: { messageId: 'bot-feedback-1', guidance: 'Use concise status updates.' } };
+const botFeedbackCall = { name: 'project_remember_feedback', actorId: actor.id, botId: verifiedCall.run.botId, run: verifiedCall.run, args: { messageId: 'bot-feedback-1', problem: 'Status updates run long', resolution: 'Use concise status updates', appliesWhen: 'Writing a status update' } };
+// A message that is not a mirrored thread entry naming this bot cannot create memory
 const botFeedback = await callNativeFeedbackTool(serviceModule, actor, botFeedbackCall);
-const botFeedbackRetry = await callNativeFeedbackTool(serviceModule, actor, botFeedbackCall);
-if (botFeedback?.isError || botFeedbackRetry?.isError || JSON.parse(botFeedback!.text).id !== JSON.parse(botFeedbackRetry!.text).id) throw Error('verified bot feedback was not recorded idempotently');
+if (!botFeedback?.isError) throw Error('memory was written from a message that is not a thread entry naming the bot');
+const retiredTool = await callNativeFeedbackTool(serviceModule, actor, { ...botFeedbackCall, name: 'project_memory_propose' });
+if (retiredTool && !retiredTool.isError) throw Error('the retired propose-and-park tool still accepted feedback');
 const forgedBotFeedback = await callNativeFeedbackTool(serviceModule, actor, { ...botFeedbackCall, args: { ...botFeedbackCall.args, projectId: 'other-project' } });
 if (!forgedBotFeedback?.isError) throw Error('bot selected its own feedback project');
 await database.unsafe("insert into bp_assignments(project_id,id,role_key,native_bot_id) values($1,'shadow-memory','shadow-role',$2)", [serviceProject.id, serviceAssignment.botId]);
@@ -1378,7 +1381,7 @@ catch (error: any) { ambiguousMemoryRejected = error.code === 'project_not_found
 if (!ambiguousMemoryRejected) throw Error('shared bot memory accepted an ambiguous assignment');
 const mainRoleMemory = await botGuidance(serviceModule, actor, selection.channelId, serviceAssignment.botId, serviceAssignment.id);
 const shadowMemory = await botGuidance(serviceModule, actor, selection.channelId, serviceAssignment.botId, 'shadow-memory');
-if (mainRoleMemory.length !== 3 || shadowMemory.length !== 1 || shadowMemory[0].guidance !== 'Separate role guidance.') throw Error('shared bot guidance leaked between assignments');
+if (mainRoleMemory.length !== 2 || shadowMemory.length !== 1 || shadowMemory[0].guidance !== 'Separate role guidance.') throw Error('shared bot guidance leaked between assignments');
 if ((await currentGuidance(serviceModule, actor, serviceProject.id, 'another-assignment')).length) throw Error('guidance leaked to another assignment');
 await database.unsafe("insert into users values ('other')");
 await database.unsafe("insert into bp_memberships(project_id,user_id,permissions) values ($1,'other',array['read','feedback'])", [serviceProject.id]);

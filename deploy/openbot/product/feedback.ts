@@ -2,7 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { ProductError, requireProject, type ProductActor, type ProductQuery } from "./access.js";
 import type { ProductModule } from "./module.js";
 import { contentDigest } from "./store.js";
-import { boundGuidance } from "./feedback-context.js";
+import { changeBotMemory, loadBotMemory, validateMemoryText } from "./bot-memory.js";
 
 type Source = { conversationId: string; messageId: string };
 type Memory = { id: string; revision: number; guidance: string; source?: Source; authorId?: string; createdAt?: string;
@@ -23,8 +23,8 @@ export function normalizeGuidance(text: string) {
 }
 const normalizedColumn = `rtrim(lower(regexp_replace(btrim(r.guidance),'\\s+',' ','g')),'.!; ')`;
 
-/** Read the current, project-scoped guidance for one assignment inside an authorized transaction.
- * An unresolved conflict does not remove the previously valid guidance; it is flagged instead. */
+/** Read the current guidance of one assignment for a person, limited to origins that person can read. A bot never reads
+ * its own memory here: it uses loadBotMemory. An unresolved conflict does not remove the previously valid guidance; it is flagged instead. */
 export async function readGuidance(tx: ProductQuery, actor: ProductActor, projectId: string, assignmentId: string): Promise<Memory[]> {
   return tx.unsafe<Memory>(`select r.entry_id as id,r.revision,r.guidance,r.feedback_source as source,
     r.author_id as "authorId",r.created_at as "createdAt",r.applicability,r.kind,
@@ -34,7 +34,7 @@ export async function readGuidance(tx: ProductQuery, actor: ProductActor, projec
     join bp_conversations c on c.project_id=e.project_id and c.native_channel_id=r.feedback_source->>'conversationId'
     join channel_memberships cm on cm.channel_id=c.native_channel_id and cm.user_id=$3
     join channels ch on ch.id=c.native_channel_id and ch.deleted_at is null
-    where e.project_id=$1 and e.assignment_id=$2
+    where e.project_id=$1 and e.assignment_id=$2 and r.change_kind<>'removed'
     order by r.created_at,r.entry_id`, [projectId, assignmentId, actor.id]);
 }
 
@@ -302,27 +302,85 @@ export async function decideGuidanceProposal(module: ProductModule, actor: Produ
   });
 }
 
-/** Capture an answered workflow decision as compact Team Lead guidance, once per decision. The
- * decision record is the source; the caller has already verified the answerer's authority. */
+/** Immediately remember feedback for a bot, with no approval step. The signed user's message is the source, and the
+ * bot-memory rules accept it only for a named recipient of that message. A rule or skill change may accompany the
+ * entry: it is applied when the signed user may manage the project and otherwise waits for approval. */
+export async function rememberFeedback(module: ProductModule, actor: ProductActor, scope: { projectId: string; assignmentId: string; channelId: string },
+  input: { messageId: string; problem: string; resolution: string; appliesWhen: string; replace?: string; reason?: string; consolidate?: string[]; proposal?: ProposalInput },
+  recheck?: (tx: ProductQuery) => Promise<void>) {
+  const text = (value: unknown, max: number) => typeof value === "string" && value.length <= max;
+  if (!text(input.messageId, 200) || !input.messageId || !text(input.problem, 500) || !text(input.resolution, 500) || !text(input.appliesWhen, 500) ||
+      (input.replace !== undefined && (!text(input.replace, 200) || !input.replace)) || (input.reason !== undefined && !text(input.reason, 500)) ||
+      (input.consolidate !== undefined && (!Array.isArray(input.consolidate) || input.consolidate.length > 50 || !input.consolidate.every(id => text(id, 200) && id))) ||
+      (input.proposal !== undefined && !validProposal(input.proposal))) {
+    throw new ProductError(422, "invalid_feedback", "Describe the recurring problem, its resolution, when it applies, and the message it came from.");
+  }
+  return module.database.begin(async tx => {
+    const project = await requireProject(tx, actor, scope.projectId, "feedback");
+    if (project.state === "Archived") throw new ProductError(409, "project_archived", "Archived projects cannot receive new feedback.");
+    if (recheck) await recheck(tx);
+    // The mirrored thread message that the signed user sent
+    const [source] = await tx.unsafe<{ threadId: string; entryId: string }>(`select e.thread_id as "threadId",e.entry_id as "entryId" from bp_thread_entries e
+      where e.project_id=$1 and e.legacy_source='lead-message' and e.legacy_id=$2 and e.author_kind='user' and e.author_user_id=$3`,
+    [scope.projectId, input.messageId, actor.id]);
+    if (!source) throw new ProductError(404, "feedback_source_not_found", "Assignment or feedback source not found.");
+    const result = await changeBotMemory(tx, { projectId: scope.projectId, threadId: source.threadId, assignmentId: scope.assignmentId, channelId: scope.channelId }, {
+      action: "remember", sourceEntryId: source.entryId, problem: input.problem, resolution: input.resolution, appliesWhen: input.appliesWhen,
+      ...(input.replace !== undefined ? { replace: input.replace } : {}), ...(input.reason !== undefined ? { reason: input.reason } : {}),
+      ...(input.consolidate !== undefined ? { consolidate: input.consolidate } : {}),
+    });
+    const response: Record<string, unknown> = { id: result.entryId, revision: result.revision, statementEntryId: result.statementEntryId,
+      status: result.existing ? "existing" : "remembered" };
+    if (input.proposal) response.proposal = await stageProposal(tx, actor, project, scope.projectId, scope.assignmentId, { id: result.entryId, revision: result.revision }, input.proposal);
+    return response;
+  });
+}
+
+type DecisionMemoryStatus = "captured" | "existing" | "duplicate" | "rejected" | "full";
+
+/** Remember an answered workflow decision, once per decision, in the memory of every role it affects: the Team Lead and
+ * the role of the phase that asked. The decision record is the source and the caller has verified the answerer's
+ * authority. An entry that cannot meet the memory rules is skipped for that role, never truncated into a different meaning. */
 export async function captureDecisionGuidance(tx: ProductQuery, input: { projectId: string; actorId: string; channelId: string;
   runId: string; decisionId: string; question: string; answer: string }) {
   const [lead] = await tx.unsafe<{ id: string }>(`select a.id from bp_assignments a join bp_projects p on p.id=a.project_id
     join bp_blueprint_versions b on b.blueprint_key=p.blueprint_key and b.version=p.blueprint_version
     where a.project_id=$1 and a.role_key=b.definition#>>'{business,teamLeadRole}' order by a.id limit 1 for share of a,p,b`, [input.projectId]);
-  if (!lead) return undefined;
-  const question = input.question.trim().replace(/\s+/g, " ").slice(0, 600), answer = input.answer.trim().replace(/\s+/g, " ").slice(0, 600);
-  if (!question || !answer) return undefined;
-  const guidance = `Decision: ${question} -> ${answer}`;
-  await tx.unsafe("select pg_advisory_xact_lock(hashtextextended($1,0))", [JSON.stringify([input.projectId, lead.id, "guidance"])]);
-  const [existing] = await tx.unsafe<{ entryId: string }>(`select entry_id as "entryId" from bp_memory_revisions where project_id=$1 and decision_id=$2 limit 1`, [input.projectId, input.decisionId]);
-  if (existing) return { id: existing.entryId, status: "existing" as const };
-  const equivalent = await findEquivalent(tx, input.actorId, input.projectId, lead.id, guidance, null);
-  if (equivalent) return { id: equivalent.id, status: "duplicate" as const };
-  const id = randomUUID();
-  await tx.unsafe("insert into bp_memory_entries(project_id,assignment_id,id,current_revision) values ($1,$2,$3,1)", [input.projectId, lead.id, id]);
-  await appendRevision(tx, { projectId: input.projectId, assignmentId: lead.id, entryId: id, revision: 1, guidance,
-    source: { conversationId: input.channelId, messageId: `decision:${input.decisionId}` }, authorId: input.actorId, kind: "decision", decisionId: input.decisionId });
-  return { id, status: "captured" as const };
+  const asked = await tx.unsafe<{ id: string }>(`select o.assignment_id as id from bp_workflow_decisions d
+    left join bp_phase_decision_bindings pb on (pb.project_id,pb.run_id,pb.decision_id)=(d.project_id,d.run_id,d.id)
+    left join bp_phase_clarifications pc on (pc.project_id,pc.run_id,pc.decision_id)=(d.project_id,d.run_id,d.id)
+    join bp_phase_occurrences o on (o.project_id,o.run_id,o.id)=(d.project_id,d.run_id,coalesce(pb.occurrence_id,pc.occurrence_id))
+    where d.project_id=$1 and d.run_id=$2 and d.id=$3`, [input.projectId, input.runId, input.decisionId]);
+  const roles = [...new Set([...(lead ? [lead.id] : []), ...asked.map(row => row.id)])].sort();
+  const [settings] = await tx.unsafe<{ limits: { maxChars: number; maxEntries: number } | null }>(`select b.definition#>'{business,memoryLimits}' as limits
+    from bp_projects p join bp_blueprint_versions b on (p.blueprint_key,p.blueprint_version)=(b.blueprint_key,b.version) where p.id=$1`, [input.projectId]);
+  const limits = settings?.limits ?? { maxChars: 500, maxEntries: 50 };
+  const appliesWhen = "The same question comes up in this project";
+  const clip = (value: string, max: number) => Array.from(value.trim().replace(/\s+/g, " ")).slice(0, Math.max(0, max)).join("");
+  const room = limits.maxChars - Array.from(appliesWhen).length - 4;
+  const answer = clip(input.answer, Math.floor(room / 2)), question = clip(input.question, room - Array.from(answer).length);
+  if (!question || !answer) return [];
+  let memory: ReturnType<typeof validateMemoryText>;
+  try { memory = validateMemoryText({ problem: question, resolution: answer, appliesWhen }, limits.maxChars); }
+  catch (error) { if (error instanceof ProductError && error.code === "invalid_memory") return []; throw error; }
+  const captured: { assignmentId: string; id?: string; status: DecisionMemoryStatus }[] = [];
+  for (const assignmentId of roles) {
+    await tx.unsafe("select pg_advisory_xact_lock(hashtextextended($1,0))", [JSON.stringify([input.projectId, assignmentId, "guidance"])]);
+    const [existing] = await tx.unsafe<{ entryId: string }>(`select entry_id as "entryId" from bp_memory_revisions
+      where project_id=$1 and assignment_id=$2 and decision_id=$3 limit 1`, [input.projectId, assignmentId, input.decisionId]);
+    if (existing) { captured.push({ assignmentId, id: existing.entryId, status: "existing" }); continue; }
+    const active = await loadBotMemory(tx, input.projectId, assignmentId);
+    const same = active.find(entry => normalizeGuidance(entry.guidance) === normalizeGuidance(memory.guidance)
+      && (entry.applicability ?? "").trim().toLowerCase() === appliesWhen.toLowerCase());
+    if (same) { captured.push({ assignmentId, id: same.id, status: "duplicate" }); continue; }
+    if (active.length >= limits.maxEntries) { captured.push({ assignmentId, status: "full" }); continue; }
+    const id = randomUUID();
+    await tx.unsafe("insert into bp_memory_entries(project_id,assignment_id,id,current_revision) values ($1,$2,$3,1)", [input.projectId, assignmentId, id]);
+    await appendRevision(tx, { projectId: input.projectId, assignmentId, entryId: id, revision: 1, guidance: memory.guidance, applicability: appliesWhen,
+      source: { conversationId: input.channelId, messageId: `decision:${input.decisionId}` }, authorId: input.actorId, kind: "decision", decisionId: input.decisionId });
+    captured.push({ assignmentId, id, status: "captured" });
+  }
+  return captured;
 }
 
 export async function currentGuidance(module: ProductModule, actor: ProductActor, projectId: string, assignmentId: string): Promise<Memory[]> {
@@ -354,6 +412,6 @@ export async function botGuidance(module: ProductModule, actor: ProductActor, ch
       throw new ProductError(404, "project_not_found", "Project not found.");
     }
     if (assignments.length !== 1) throw new ProductError(404, "project_not_found", "Project not found.");
-    return readGuidance(tx, actor, conversation.projectId, assignments[0].id);
+    return loadBotMemory(tx, conversation.projectId, assignments[0].id);
   });
 }

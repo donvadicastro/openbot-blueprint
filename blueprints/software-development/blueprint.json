@@ -8,7 +8,7 @@
   "description": "An extensible team for taking a software request from scoped intent to independently reviewed, verified delivery.",
   "entrypoint": "team-lead",
   "intake": {
-    "welcomeMessage": "I\u2019m the Team Lead. Your starting artifacts are recorded. The Product Manager will use them to start discovery and follow up here.",
+    "welcomeMessage": "I’m the Team Lead. Your starting artifacts are recorded. The Product Manager will use them to start discovery and follow up here.",
     "handoffTo": "lead",
     "form": true,
     "discoveryBy": "product-manager"
@@ -75,7 +75,7 @@
         {
           "id": "setup-confirmation",
           "stage": "intake",
-          "instruction": "Record the user\u2019s explicit confirmation of the setup summary before the Team Lead sends new work."
+          "instruction": "Record the user’s explicit confirmation of the setup summary before the Team Lead sends new work."
         }
       ]
     },
@@ -177,7 +177,7 @@
         {
           "id": "source-access",
           "stage": "assignment",
-          "instruction": "Record a successful read of the exact project and revision with the intended bot\u2019s authorized tools. The receiving bot must recheck before doing the work."
+          "instruction": "Record a successful read of the exact project and revision with the intended bot’s authorized tools. The receiving bot must recheck before doing the work."
         },
         {
           "id": "requirements-baseline",
@@ -233,7 +233,7 @@
         {
           "id": "source-access",
           "stage": "assignment",
-          "instruction": "Record a successful read of the exact project and revision with the intended bot\u2019s authorized tools. The receiving bot must recheck before doing the work."
+          "instruction": "Record a successful read of the exact project and revision with the intended bot’s authorized tools. The receiving bot must recheck before doing the work."
         },
         {
           "id": "requirements-baseline",
@@ -507,7 +507,7 @@
         {
           "id": "documentation-access",
           "stage": "assignment",
-          "instruction": "Record a successful authorized read of the specified source with the intended bot\u2019s tools. The writer must recheck before drafting."
+          "instruction": "Record a successful authorized read of the specified source with the intended bot’s tools. The writer must recheck before drafting."
         }
       ]
     }
@@ -517,7 +517,7 @@
       "id": "team-lead-to-lead",
       "from": "team-lead",
       "to": "lead",
-      "trigger": "The user confirms the setup summary and the Delivery Lead\u2019s readiness fields are resolved.",
+      "trigger": "The user confirms the setup summary and the Delivery Lead’s readiness fields are resolved.",
       "input": [
         "Confirmed starting artifacts",
         "Any details already supplied by the user"
@@ -1484,6 +1484,69 @@
                   },
                   "expected": {
                     "type": "string"
+                  }
+                }
+              }
+            },
+            "outcome": {
+              "type": "string",
+              "minLength": 1
+            },
+            "items": {
+              "type": "array",
+              "minItems": 1,
+              "items": {
+                "type": "object",
+                "required": [
+                  "id",
+                  "kind",
+                  "text",
+                  "areas"
+                ],
+                "properties": {
+                  "id": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "kind": {
+                    "enum": [
+                      "requirement",
+                      "decision",
+                      "constraint",
+                      "assumption",
+                      "open-question",
+                      "acceptance-case"
+                    ]
+                  },
+                  "text": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "areas": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "minLength": 1
+                    }
+                  },
+                  "requirement": {
+                    "type": "string"
+                  },
+                  "conditions": {
+                    "type": "string"
+                  },
+                  "action": {
+                    "type": "string"
+                  },
+                  "expected": {
+                    "type": "string"
+                  },
+                  "caseKind": {
+                    "enum": [
+                      "primary",
+                      "exception",
+                      "boundary"
+                    ]
                   }
                 }
               }

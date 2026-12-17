@@ -1,21 +1,21 @@
-import { createHash } from 'node:crypto';
 import { ProductError, type ProductActor, type ProductQuery } from './access.js';
-import { recordGuidance, type FeedbackTranscript, type ProposalInput } from './feedback.js';
+import { rememberFeedback, type ProposalInput } from './feedback.js';
 import type { ProductModule } from './module.js';
 import { requireNativeBotContext, type VerifiedNativeRun } from './native-context.js';
 
 type Callback = { name: string; args: Record<string, unknown>; actorId: string; botId: string; run: VerifiedNativeRun };
 const refusal = 'Refused. Project feedback cannot be recorded for this bot turn.';
+const keys = ['messageId', 'problem', 'resolution', 'appliesWhen', 'replace', 'reason', 'consolidate', 'proposal'];
 
-/** Called only after OpenBot authenticates the native bot turn and actor. */
-export async function callNativeFeedbackTool(module: ProductModule, actor: ProductActor, input: Callback, transcript?: FeedbackTranscript) {
-  if (input.name !== 'project_memory_propose') return null;
+/** Called only after OpenBot authenticates the native bot turn and actor. Any assigned role may remember feedback at once. */
+export async function callNativeFeedbackTool(module: ProductModule, actor: ProductActor, input: Callback) {
+  if (input.name !== 'project_remember_feedback') return null;
   const run = input.run, args = input.args;
   if (!run || input.actorId !== actor.id || run.actorId !== actor.id || input.botId !== run.botId ||
       typeof run.runId !== 'string' || !run.runId || run.runId.length > 200 ||
-      !args || typeof args !== 'object' || Array.isArray(args) ||
-      Object.keys(args).some(key => !['messageId','guidance','entryId','expectedRevision','conflict','resolveConflictId','applicability','proposal'].includes(key)) ||
-      typeof args.messageId !== 'string' || !args.messageId || args.messageId.length > 200 || typeof args.guidance !== 'string') {
+      !args || typeof args !== 'object' || Array.isArray(args) || Object.keys(args).some(key => !keys.includes(key)) ||
+      typeof args.messageId !== 'string' || !args.messageId || args.messageId.length > 200 ||
+      typeof args.problem !== 'string' || typeof args.resolution !== 'string' || typeof args.appliesWhen !== 'string') {
     return { text: refusal, isError: true };
   }
   try {
@@ -31,17 +31,14 @@ export async function callNativeFeedbackTool(module: ProductModule, actor: Produ
       return context;
     }
     const context = await module.database.begin(resolve);
-    const key = 'bot-feedback:' + createHash('sha256').update(JSON.stringify([actor.id, input.botId, run.runId, args.messageId, args.entryId ?? null, ...(args.proposal !== undefined ? [args.proposal] : [])])).digest('hex');
-    const result = await recordGuidance(module, actor, context.project.id, context.assignmentId, {
-      guidance: args.guidance, source: { conversationId: context.channelId, messageId: args.messageId },
-      ...(args.entryId !== undefined ? { entryId: args.entryId as string } : {}),
-      ...(args.expectedRevision !== undefined ? { expectedRevision: args.expectedRevision as number } : {}),
-      ...(args.conflict !== undefined ? { conflict: args.conflict as boolean } : {}),
-      ...(args.resolveConflictId !== undefined ? { resolveConflictId: args.resolveConflictId as string } : {}),
-      ...(args.applicability !== undefined ? { applicability: args.applicability as string } : {}),
+    const result = await rememberFeedback(module, actor, { projectId: context.project.id, assignmentId: context.assignmentId, channelId: context.channelId }, {
+      messageId: args.messageId, problem: args.problem, resolution: args.resolution, appliesWhen: args.appliesWhen,
+      ...(args.replace !== undefined ? { replace: args.replace as string } : {}),
+      ...(args.reason !== undefined ? { reason: args.reason as string } : {}),
+      ...(args.consolidate !== undefined ? { consolidate: args.consolidate as string[] } : {}),
       // A rule or skill change is applied only if the signed user may manage the project; otherwise it waits for approval.
       ...(args.proposal !== undefined ? { proposal: args.proposal as ProposalInput } : {}),
-    }, key, transcript, async tx => {
+    }, async tx => {
       const current = await resolve(tx);
       if (current.project.id !== context.project.id || current.assignmentId !== context.assignmentId || current.channelId !== context.channelId) {
         throw new ProductError(409, 'project_binding_changed', refusal);
@@ -49,7 +46,10 @@ export async function callNativeFeedbackTool(module: ProductModule, actor: Produ
     });
     return { text: JSON.stringify(result), isError: false };
   } catch (error) {
-    if (error instanceof ProductError) return { text: error.status === 409 || error.status === 422 ? error.message : refusal, isError: true };
+    if (error instanceof ProductError) {
+      const explained = error.status === 409 || error.status === 422 || error.code === 'memory_source_refused';
+      return { text: explained ? error.message : refusal, isError: true };
+    }
     throw error;
   }
 }

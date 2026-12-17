@@ -8,9 +8,8 @@ import { recordPhaseResult } from './phase-result.js';
 import { threadWorkflowTask } from './team-lead-threads.js';
 import { settleIncompletePhase } from './phase-retry.js';
 import { applyPhaseResult } from './phase-transition.js';
-import { boundGuidance } from './feedback-context.js';
-import { readGuidance } from './feedback.js';
 import { loadBotMemory } from './bot-memory.js';
+import { memoryLines } from './feedback-context.js';
 import { runPhaseMethod } from './workspace-actions.js';
 import type { ActionResult } from './actions.js';
 import type { WorkflowActivityHandler } from './workflow-activity-routes.js';
@@ -107,6 +106,8 @@ export function createPhaseExecutor(module: ProductModule, runTurn: RunTurn): Wo
           return { kind: 'uncertain', reason: 'This phase has not started; its protected QA candidate or workspace is unavailable.' };
         }
       }
+      // Fail with memory_unavailable before the claim, so nothing has started when memory cannot be loaded
+      await module.database.begin(tx => loadBotMemory(tx, request.projectId, preliminary.assignmentId));
       const claim = await module.database.begin(tx => claimPhaseActivity(tx, request));
       if (claim.status === 'uncertain') return { kind: 'uncertain', reason: 'The specialist turn was already started and must be reconciled.' };
       if (claim.status === 'completed') return claim.outcome as ReturnType<WorkflowActivityHandler['execute']> extends Promise<infer T> ? T : never;
@@ -122,9 +123,8 @@ export function createPhaseExecutor(module: ProductModule, runTurn: RunTurn): Wo
           if (!record) throw new ProductError(409, 'workflow_input_stale', 'A required input is unavailable.');
           inputs.push({ ...input, payload: record.payload });
         }
-        const memory = current.plan.reviewed ? await loadBotMemory(tx, request.projectId, current.assignmentId) : undefined;
-        const guidance = memory ? { entries: memory.map(entry => ({ guidance: `${entry.id}: ${entry.guidance}${entry.applicability ? ` · ${entry.applicability}` : ''}` })), omitted: 0 }
-          : boundGuidance(await readGuidance(tx, { id: current.actorId, role: 'user' }, request.projectId, current.assignmentId));
+        // Every active entry for this assignment, or the turn fails with memory_unavailable
+        const memory = await loadBotMemory(tx, request.projectId, current.assignmentId);
         const clarifications = await readClarifications(tx, request, current.occurrenceId, current.attempt);
         let sourceRevision: string | null = null;
         if (current.inputRevisions.some(input => input.type === 'source-code')) {
@@ -132,8 +132,8 @@ export function createPhaseExecutor(module: ProductModule, runTurn: RunTurn): Wo
           sourceRevision = vm?.sourceRevision ?? null;
         }
         const prerequisiteInputs = await readWorkDependencyInputs(tx,request,current);
-        return { inputs: [...inputs,...prerequisiteInputs], guidance: guidance.entries.map(item => item.guidance),
-          omittedGuidance: guidance.omitted, sourceRevision, clarifications };
+        return { inputs: [...inputs,...prerequisiteInputs], sourceRevision, clarifications,
+          guidance: memoryLines(memory) };
       });
       const outputTypes = phase.definition.business!.artifactTypes.filter(item => phase.action.outputTypes.includes(item.id))
         .map(item => ({ id: item.id, description: item.description, schema: item.schema }));
@@ -225,7 +225,7 @@ export function createPhaseExecutor(module: ProductModule, runTurn: RunTurn): Wo
         `For the chosen status, include every requiredOutputTypes item in outputs and every requiredEvidence key in evidence. Each evidence value must be an authorized revision ID; use a saved output revision when it supports that evidence. The exact requirements are: ${JSON.stringify(phase.action.results)}.`,
         ...(phase.delivery ? ['In your JSON result, include confidence with your own integer score from 0 to 10. Below 8, include an explanation naming what limits the work and what would improve it.'] : []),
         `The inputs array below contains the available pinned records. Each item has a type, an opaque revisionId, and its payload. Copy revisionId exactly when referring to that record; do not require revision IDs to look like Git commits. Available input references: ${JSON.stringify(context.inputs.map(input => ({ type: input.type, revisionId: input.revisionId })))}.`,
-        ...(context.omittedGuidance ? [`Some older project feedback was omitted to keep this turn bounded (${context.omittedGuidance} guidance entries). Use the most recent supplied guidance; call out any missing context that affects the task.`] : []),
+        ...(context.guidance.length ? ['projectFeedback lists every active entry of your project memory, each as an entry ID and its guidance. When an entry shaped your work, name its ID in your summary.'] : []),
         ...(configuredMcp.length ? ['Read-only MCP tools may be available only for resources bound to this phase’s visible artifact fields. Use the exact supplied native tool grant; never substitute a different project, repository or resource.'] : ['No project-scoped MCP tool is configured for this phase. Do not use an unrelated connector to access project resources.']),
         ...(phase.action.outputTypes.includes('qa-evidence') ? ['For QA outputs, candidateRevision is the candidate input revisionId, not the Git commit in its payload; briefRevision is the change-brief input revisionId. To execute a QA command, call project_phase_workspace with {"tool":"test-runner","argv":[...]}: test-runner is the argument value, not a separate function. The test-runner is read-only: it can run the existing tests but cannot create or edit files, so never use it to write code. To run the tests of this project use, for example, {"tool":"test-runner","argv":["node","--test"]}, or the command named in the package.json test script. Do not record progress until the test plan was saved and its returned revisionId is available. When recording passed or failed for a scenario, set observed to one line copied exactly from the test-runner stdout (for example an ok line from the TAP output), never a paraphrase, and set evidenceId to the evidenceId that the test-runner command returned. A refusal message names the field to correct; fix that field and call again instead of changing the plan.'] : []),
         ...(phase.definition.projectType === 'software-development' && phase.action.id === 'prepare-release' ? ['This action only prepares a release that is already implemented and verified. The request text below describes the change that was built, so never implement, edit or test anything, and do not call any workspace tool. Check that the candidate, qa-evidence, release-runbook and release-target inputs are present, then return {"status":"succeeded","outputs":[],"evidence":{"result":"<the revisionId of the qa-evidence input>"}}. Use "blocked" with a reason only if one of those inputs is missing.'] : []),

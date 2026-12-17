@@ -17,7 +17,7 @@ for (const file of ['types.ts', 'readiness.ts']) await copyFile(resolve('src', f
 execFileSync(resolve('node_modules/.bin/tsc'), ['--ignoreConfig', '--strict', '--skipLibCheck', '--types', 'node',
   '--target', 'ES2022', '--module', 'NodeNext', '--moduleResolution', 'NodeNext',
   '--rootDir', source, '--outDir', dir, join(source, 'phase-assignment.ts')], { stdio: 'pipe' });
-const { assignmentDirection, preparePhaseAssignment, readPhaseAssignment, requirePhaseDelivery } =
+const { assignmentDirection, preparePhaseAssignment, readPhaseAssignment, recordPhaseAssignment, requirePhaseDelivery } =
   await import(pathToFileURL(join(dir, 'phase-assignment.js')).href);
 test.after(() => rm(dir, { recursive: true, force: true }));
 
@@ -73,4 +73,17 @@ test('an awaiting phase requires a matching delivery, review revision, and curre
   await assert.rejects(claim(), { code: 'assignment_stale' });
   activeDelivery.revisionId = 'revision-1';
   assert.equal((await claim()).brief.artifactRevisionId, 'revision-1');
+});
+
+test('a recorded assignment is keyed by its entry, opens the round once and queues one dispatch', async () => {
+  const writes = [];
+  const tx = { async unsafe(sql, params) { writes.push({ sql, params }); return []; } };
+  const assignment = { runId: 'run', phase: 'design', occurrence: 2, assigningRole: 'pm', responsibleRole: 'architect',
+    previousOwner: 'pm', review: { stage: 'brief', round: 1, artifactId: 'a', artifactRevisionId: 'r', caseIds: ['c'], mean: 8 } };
+  await recordPhaseAssignment(tx, { projectId: 'project', threadId: 'thread' }, assignment, 'entry-1');
+  assert.equal(writes.length, 3);
+  assert.match(writes[0].sql, /bp_stage_rounds[\s\S]*on conflict[\s\S]*do nothing/);
+  assert.equal(writes[1].params[2], 'entry-1');
+  assert.match(writes[2].sql, /bp_phase_assignment_dispatch/);
+  assert.deepEqual(writes[2].params, ['project', 'thread', 'entry-1']);
 });

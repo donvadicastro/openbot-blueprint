@@ -4,6 +4,7 @@ import type { ProductModule } from "./module.js";
 import { contentDigest, type JsonValue } from "./store.js";
 import { validateSchema, type Schema } from "./contract/schema.js";
 import { validateInterest } from "./contract/business.js";
+import type { EntryConfig } from "./thread-entries.js";
 import type { BusinessContract, BusinessInterest } from "./contract/types.js";
 
 /** The fields interests match on. Payloads and private evidence never enter a receipt. */
@@ -151,6 +152,13 @@ export async function dispatchPendingChange(module: ProductModule, deliver?: (in
       if (!lead) return settle("Held", "The project has no Team Lead assignment.");
       await tx.unsafe(`update bp_monitor_changes set state='Evaluating',principal_id=$3,evaluation_attempts=evaluation_attempts+1,
         evaluation_lease_until=now()+interval '5 minutes',updated_at=now() where project_id=$1 and id=$2`, [row.projectId, row.id, principalId]);
+      // A reviewed blueprint receives the change as a system entry; the Lead runs only from the claimed delivery of that entry
+      const { readEntryConfig } = await import("./thread-entries.js");
+      const config = await readEntryConfig(tx, row.projectId);
+      if (config?.types.some(type => type.id === "monitored-change")) {
+        const posted = await postChangeEntry(tx, config, { projectId: row.projectId, changeId: row.id, leadAssignmentId: lead.id, principalId });
+        return posted ? "settled" : settle("Held", "The registering principal cannot access the Team Lead chat.");
+      }
       return { projectId: row.projectId, changeId: row.id, leadAssignmentId: lead.id, leadBotId: lead.botId, principalId, summary: row.summary };
     });
     if (!outcome) return false;
@@ -162,6 +170,36 @@ export async function dispatchPendingChange(module: ProductModule, deliver?: (in
       where project_id=$1 and id=$2 and state in ('Pending','Evaluating')`, [attempted.projectId, attempted.id]);
     throw error;
   }
+}
+
+/**
+ * Record the change in the registering principal's Team Lead chat as a system entry addressed to the Lead. The thread keeps
+ * the chat channel, so only members of that chat read it. The Lead's decision still comes back through the signed Lead path.
+ * Returns false when the principal can no longer reach the chat.
+ */
+async function postChangeEntry(tx: ProductQuery, config: EntryConfig,
+  input: { projectId: string; changeId: string; leadAssignmentId: string; principalId: string }) {
+  const [chat] = await tx.unsafe<{ channelId: string }>(`select pc.native_channel_id as "channelId" from bp_project_chats pc
+    join bp_assignments a on (a.project_id,a.id)=(pc.project_id,pc.team_lead_assignment_id)
+    join channel_agents ca on ca.channel_id=pc.native_channel_id and ca.agent_id=a.native_bot_id
+    join channel_memberships cm on cm.channel_id=pc.native_channel_id and cm.user_id=$3
+    join channels c on c.id=pc.native_channel_id and c.deleted_at is null
+    where pc.project_id=$1 and pc.team_lead_assignment_id=$2 for share of pc,a,ca,cm,c`, [input.projectId, input.leadAssignmentId, input.principalId]);
+  if (!chat) return false;
+  const { acceptEntry } = await import("./thread-entries.js");
+  const threadId = createHash("sha256").update(JSON.stringify([input.projectId, "monitored-change", input.changeId])).digest("hex");
+  await tx.unsafe(`insert into bp_team_lead_threads(project_id,id,channel_id,root_message_id,author_id)
+    values($1,$2,$3,$4,$5) on conflict do nothing`, [input.projectId, threadId, chat.channelId, threadId, input.principalId]);
+  const result = await acceptEntry(tx, config, {
+    projectId: input.projectId, threadId, idempotencyKey: input.changeId, author: { kind: "system" },
+    recipients: [{ kind: "bot", assignmentId: input.leadAssignmentId }],
+    summary: "A monitored project change is ready for Team Lead evaluation.",
+    records: [{ type: "monitored-change", payload: { changeId: input.changeId } }],
+  });
+  if (!result.ok) throw new ProductError(409, "change_delivery_refused", "The monitored change could not be recorded in the thread.");
+  await tx.unsafe(`update bp_monitor_changes set evaluation_lease_until=now()+make_interval(mins=>$3::integer),updated_at=now()
+    where project_id=$1 and id=$2`, [input.projectId, input.changeId, config.limits.leaseMinutes ?? 40]);
+  return true;
 }
 
 type LeadIdentity = { assignmentId: string; botId: string };

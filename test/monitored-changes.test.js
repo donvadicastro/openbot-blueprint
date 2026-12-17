@@ -160,6 +160,7 @@ test('declaration matching rechecks current authority in the query itself', () =
 function dispatchDb({ ready = true, row, matches = [fileInterest], lead = [{ id: 'lead', botId: 'team-lead' }] } = {}) {
   return fake([
     ['to_regclass', [{ ready }]],
+    ['/*config:read*/', []],
     ['from bp_monitor_changes\n        where (state=', row ? [row] : []],
     ['from bp_monitor_declarations d', matches],
     ['select a.id,a.native_bot_id as "botId" from bp_assignments', lead],

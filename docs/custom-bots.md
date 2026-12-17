@@ -97,8 +97,7 @@ with an artifact ID and optional revision, when a custom bot runs in a project
 conversation. OpenBot
 derives the project and assignment from the verified bot token and signed run
 thread; the bot cannot select a project or assignment in the tool arguments.
-`project_memory` returns only guidance for that assignment that the person can
-access. A run without a unique project and assignment is refused. These
+`project_memory` returns the active memory entries of that assignment. A run without a unique project and assignment is refused. These
 context callbacks are read-only; they do not grant workspace, release, or workflow
 permissions. A custom service must explicitly call the callback with its
 native OpenBot credentials and run assertion. Built-in bots are offered these
@@ -155,22 +154,22 @@ or a `temporary` workflow proposal. OpenBot verifies the conversation, the
 assigned role and readiness, validates the proposal, and stores a pending
 plan. A pending plan has not started; workflow execution is not yet connected.
 Delegated bots use their signed source conversation and must hold an active
-OpenBot handoff lease. Built-in turns receive a bounded set of the current
-authorized feedback with the memory tool; the tool returns the complete set.
+OpenBot handoff lease. Built-in turns receive every active memory entry of the
+assignment with the memory tool, and the tool returns the same set. A turn that
+cannot load them fails instead of running without memory.
 Custom services that do not use OpenBot's offered tools must call the callback
 themselves.
 
-`project_memory_propose` records feedback from the authenticated person's
-actual conversation message. Custom services supply `messageId` and `guidance`;
-to correct existing guidance they also supply `entryId` and `expectedRevision`.
-If feedback conflicts and its meaning is unclear, set `conflict: true` with
-the existing entry and revision, then ask the person to clarify. The conflict
-is held out of active guidance and pauses that specialist's workflow actions.
-After a new clarification message, supply its `messageId`, the entry and
-revision, and the returned `resolveConflictId`. OpenBot verifies the message,
-conversation, assignment, and feedback permission and retains revision history.
-Built-in bots receive the same tool with the current message selected by the
-server. Feedback does not change a bot's permissions or bypass workflow rules.
+`project_remember_feedback` remembers feedback from the authenticated person's
+actual conversation message, at once and without approval. Custom services
+supply `messageId`, `problem`, `resolution`, and `appliesWhen`. To replace a
+contradicted entry they also supply its ID as `replace` and a `reason`, and at
+the entry limit they list redundant entries as `consolidate`. OpenBot accepts
+the entry only for a bot that was a named recipient of that message, adds it to
+that bot's own memory, and posts a statement in the thread. Entries are
+immutable revisions, and a removed entry stays in the history. Built-in bots
+receive the same tool with the current message selected by the server. Feedback
+does not change a bot's permissions or bypass workflow rules.
 
 `project_workspace_run` and `project_workspace_reconcile` are available only
 when the workflow dispatcher has bound the bot's native run to an active,

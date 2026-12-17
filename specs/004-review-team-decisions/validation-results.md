@@ -173,3 +173,51 @@ Note: the full `npm run check` count in 4107910's results (314) matches this tre
 - Correction to the audit: T049's bare-approval allowlist exists in `team-lead-threads.ts` (exact phrases, one waiting stage, approve permission).
 - Edited engine files were syntax-checked only (no unresolved-import check). The pinned server type check and integration suites have not been run in this session.
 - Not done: T030 (monitored-change, reconciliation and strategy wake-ups as system entries) and T022. They change how the scheduler reaches the Lead and need the real environment to verify. T094 (Lead migration) needs a decision: rewriting an over-limit entry to the limits is a model task, not a deterministic one.
+
+## Dockerized check against the stale pinned image (staged product files)
+
+- Image `openbot-blueprint-server:ab9855c19848` is stale; a rebuild is blocked by the sandbox proxy (TLS verification fails for Docker Hub and GitHub). Current `deploy/openbot/product` was mounted over it instead.
+- Server typecheck: only `routes.ts(181,19)` and `(198,19)` report `productLeadThreads` missing on `ChannelStore`. The files edited for the dependency guard and stage gate report no errors. The two errors most likely come from the stale image lacking the `install.ts` patch. Not confirmed on a fresh build.
+- `review-harness.sh` with staged files: S01, S05, S28, S10, S39 and S41 pass. The other 39 scenarios are reported pending (data only, no executor).
+- Not run: `chat-ui.sh`, `project-initialization.sh`, `workflow-adapter-compose.sh`, `release-recovery-compose.sh`.
+
+## Fresh image `openbot-blueprint-server:review-verify` (built outside the sandbox)
+
+- `server-typecheck.sh`: passes (`tsc --noEmit`, exit 0). The two `productLeadThreads` errors were stale-image artifacts.
+- `review-harness.sh`: S01, S05, S28, S10, S39 and S41 pass; 39 scenarios pending (no executor), which makes the script exit 1.
+- `chat-ui.sh` and `project-initialization.sh`: pass when run outside the sandbox (`mktemp` is denied inside it).
+- `workflow-adapter-compose.sh` and `release-recovery-compose.sh`: both pass (exit 0) against the fresh image, run outside the sandbox.
+
+## After T030 (monitored-change and strategy-review system entries), rebuilt image
+
+- Image rebuilt outside the sandbox. `server-typecheck.sh`: no errors. `workflow-adapter-compose.sh` and `project-initialization.sh`: pass.
+- These suites do not prove the new entry SQL: it was not confirmed that the monitored-change run used a blueprint declaring the `monitored-change` message type. The new inserts (thread, entry, strategy thread lookup) are checked only against fakes and still need a PREPARE and EXECUTE pass on real Postgres.
+- Reconciliation is not converted (needs a design decision); T030 and T022 stay open.
+
+### Real-Postgres pass for the T030 statements
+
+Against the throwaway cluster (migrations 001 to 049, stand-in `channel_memberships`; foreign keys relaxed inside a rolled-back transaction):
+
+- The four new statements PREPARE without error: chat lookup, thread insert, lease update, strategy thread lookup.
+- Chat lookup returns the channel for a member and nothing for a non-member. The thread insert is idempotent (second run inserts 0 rows). The strategy lookup finds the thread and Lead assignment through the work link and returns nothing for an unknown work item. The lease update changes one row.
+- Not covered: the `acceptEntry` call for these entries (its statements were validated earlier, but not with these exact inputs) and the foreign keys, which were relaxed for the seed.
+
+## T097 and T099 (2026-12-16)
+
+- T097: `npm run check` (377 tests, 371 pass, 0 fail, 2 skipped, 4 todo), `server-typecheck.sh` (no errors), `chat-ui.sh` (pass) and `review-harness.sh` (6 runnable scenarios pass; 39 are pending, so the script exits 1) were run on the image rebuilt after T030.
+- T099: no `console`, logger, `.stack` or raw `error.message` use in `thread-deliveries.ts`, `bot-memory.ts`, `message-types.ts`, `thread-bot-turns.ts`, `thread-entries.ts`, `monitored-changes.ts` or `work-strategy.ts`. Notice text built from data is limited to: a failure notice (role key, request entry id, error class from a fixed list), a memory statement (text that already passed the secret, e-mail and phone pattern check, including the reason), a confidence notice (role key and score), an awaiting-reply notice (role keys), and a strategy notice (revision number and the platform's own rationale). Static error messages carry no data except blueprint action keys in `strategy_effect_unreconciled`. The strategy rationale is platform-written; its content was not traced to every source.
+
+## T060, T064, T065 deviations
+
+- T064: the coverage mapping lives in `brief-structure.ts` (`briefCoverage`) and the `brief_coverage_gap` check in `thread-review-entries.ts`, not in `swe-qa.ts` and `qa.ts`. A gap refuses the review request and names the uncovered requirements.
+- T065: the material-change rule lives in `returnStagesToReview` (`brief-structure.ts`), called for a blocking finding against an earlier stage and for a changed brief digest. It closes the changed stage and every later stage and opens a new round for each. Work behind those stages stops because the assignment and delivery checks require the current round to be advanced. Independent work not gated by those stages is not touched. This was read from the code and tested with a fake; not run through the Docker scenario for a material finding.
+
+## T090 and T091 (bot memory write path and loader)
+
+- Reads: the Lead turn, the phase turn and the `project_memory` tool all use `loadBotMemory` (every active entry of the authenticated assignment, no bound, no channel filter). A load failure fails the turn with `memory_unavailable`.
+- Write: `project_remember_feedback` adds immediately through `changeBotMemory`. `captureDecisionGuidance` now writes one entry per affected role (the Lead and the role that asked the decision). Nothing new is parked in `bp_memory_conflicts`; existing parked data stays readable and resolvable by a person through the REST path, which still accepts `conflict: true`.
+- Found by the Docker suite: migration 034 allowed one decision memory entry per project, so a second role's entry broke the decision route. Migration 052 replaces that index with one per role. It drops an index only; no row changes.
+- The native `project_remember_feedback` resolves the user message through the Lead-message mirror, so only a bot that is a recipient of that mirrored entry can write. Native chat feedback for another role is refused; specialists remember through the thread tool.
+- `test/integration/project-initialization.ts` was updated: the bot read returns the whole memory and no conflicts, a message that is not a thread entry naming the bot cannot create memory, and the retired `project_memory_propose` no longer accepts feedback. The expected main-role entry count is 2 (the old third entry was the bot-written one).
+- Results on the rebuilt image: `server-typecheck.sh` no errors; `project-initialization.sh`, `workflow-adapter-compose.sh` and `chat-ui.sh` pass; `review-harness.sh` S01, S05, S28, S10, S39 and S41 pass (39 pending). `npm run check`: 385 tests, 379 pass, 0 fail, 2 skipped, 4 todo.
+- Not covered: the native tool's positive path (a mirrored Lead message) is not exercised in the Docker suite.
