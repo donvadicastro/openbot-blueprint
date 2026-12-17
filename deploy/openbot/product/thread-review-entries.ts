@@ -10,6 +10,7 @@ import { composeSummary } from './message-types.js';
 import { returnStagesToReview } from './brief-structure.js';
 import { recordPatternDecision, requirePatternDecisions } from './pattern-decisions.js';
 import { requireMethodEvidence } from './method-evidence.js';
+import { recordDependencyApproval, recordReuseDecision } from './dependency-decisions.js';
 import type { Blueprint } from './contract/types.js';
 
 type Thread = Pick<EntryInput, 'projectId' | 'threadId'>;
@@ -117,6 +118,10 @@ export async function acceptReviewEntry(tx: ProductQuery, actor: ProductActor, i
     });
     if (record.type === 'blocking-question') await recordBlockingQuestion(tx, input, accepted.entryId, record.payload);
     if (record.type === 'pattern-decision') await recordPatternDecision(tx, input, accepted.entryId,
+      input.author.kind === 'bot' ? input.author.role : '', record.payload);
+    if (record.type === 'reuse-decision') await recordReuseDecision(tx, input, accepted.entryId,
+      input.author.kind === 'bot' ? input.author.role : '', record.payload);
+    if (record.type === 'dependency-approval') await recordDependencyApproval(tx, input, accepted.entryId,
       input.author.kind === 'bot' ? input.author.role : '', record.payload);
     if (record.type === 'user-decision' && record.payload.questionEntryId) {
       await settleBlockingQuestion(tx, input, accepted.entryId, record.payload.questionEntryId, actor.id);

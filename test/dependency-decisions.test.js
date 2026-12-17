@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { compileProduct } from './support/compile-product.js';
 
 const lib = await compileProduct('dependency-decisions');
-const { validateReuseDecision, evaluateNewDependency, checkManifestChange, requireDependencyApproval } = lib;
+const { validateReuseDecision, evaluateNewDependency, checkManifestChange, requireDependencyApproval, recordReuseDecision, recordDependencyApproval } = lib;
 
 const candidate = { name: 'csv-writer', license: 'MIT', maintenance: 'active', audit: 'no known advisories' };
 const reuse = { capability: 'CSV generation', choice: 'reuse', reason: 'A maintained package covers it', candidates: [candidate] };
@@ -80,4 +80,23 @@ test('the command guard refuses an unapproved add and lets a plain command throu
   await assert.rejects(requireCommandDependencyApproval(tx, thread, ['npm', 'install', 'csv-writer']), { code: 'dependency_approval_pending' });
   await assert.rejects(requireCommandDependencyApproval(tx, thread, ['sh', '-c', 'npm i x']), { code: 'dependency_approval_pending' });
   await requireCommandDependencyApproval(tx, thread, ['npm', 'uninstall', 'csv-writer']);
+});
+
+test('the thread records the Engineer\'s reuse decision and the Architect\'s and Security\'s scores', async () => {
+  const calls = [];
+  let latestReuse = [{ entryId: 'reuse-entry' }];
+  const tx = { async unsafe(sql, args) { calls.push({ sql, args }); return /from bp_reuse_decisions r join/.test(sql) ? latestReuse : [{ entryId: 'saved' }]; } };
+  const thread = { projectId: 'p', threadId: 't' };
+  await assert.rejects(recordReuseDecision(tx, thread, 'e1', 'pm', reuse), { code: 'reuse_role_required' });
+  await assert.rejects(recordReuseDecision(tx, thread, 'e1', 'engineer', { ...reuse, candidates: [{ ...candidate, audit: '' }] }), { code: 'reuse_decision_invalid' });
+  await recordReuseDecision(tx, thread, 'e1', 'engineer', reuse);
+  assert.match(calls.at(-1).sql, /r\.stage='implementation' and r\.closed_at is null/);
+  assert.deepEqual([calls.at(-1).args[3], calls.at(-1).args[5]], ['CSV generation', 'reuse']);
+  await assert.rejects(recordDependencyApproval(tx, thread, 'e2', 'engineer', { dependency: 'csv-writer', score: 9 }), { code: 'dependency_approver_required' });
+  await assert.rejects(recordDependencyApproval(tx, thread, 'e2', 'architect', { dependency: 'csv-writer', score: 'high' }), { code: 'dependency_approval_invalid' });
+  latestReuse = [];
+  await assert.rejects(recordDependencyApproval(tx, thread, 'e2', 'architect', { dependency: 'csv-writer', score: 9 }), { code: 'reuse_decision_required' });
+  latestReuse = [{ entryId: 'reuse-entry' }];
+  await recordDependencyApproval(tx, thread, 'e2', 'security', { dependency: 'csv-writer', score: 7, blocking: true });
+  assert.deepEqual(calls.at(-1).args.slice(3), ['reuse-entry', 'csv-writer', 'security', 7, true]);
 });

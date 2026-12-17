@@ -27,6 +27,39 @@ export function validateReuseDecision(decision: Partial<ReuseDecision>): { ok: t
   return { ok: true };
 }
 
+type DecisionThread = { projectId: string; threadId: string };
+
+/** Stores the Engineer's reuse decision for the open implementation round, once its candidates and reason are complete. */
+export async function recordReuseDecision(tx: ProductQuery, thread: DecisionThread, entryId: string, authorRole: string, payload: Record<string, unknown>) {
+  if (authorRole !== "engineer") throw new ProductError(403, "reuse_role_required", "The Engineer must record the reuse decision.");
+  const decision = payload as Partial<ReuseDecision>;
+  const checked = validateReuseDecision(decision);
+  if (!checked.ok) throw new ProductError(422, "reuse_decision_invalid", `The reuse decision is incomplete: ${checked.error}.`);
+  const saved = await tx.unsafe(`
+    insert into bp_reuse_decisions(project_id,thread_id,entry_id,stage,round,capability,candidates,choice,reason)
+    select $1,$2,$3,r.stage,r.round,$4,$5::text::jsonb,$6,$7
+    from bp_stage_rounds r where r.project_id=$1 and r.thread_id=$2 and r.stage='implementation' and r.closed_at is null
+    returning entry_id`, [thread.projectId, thread.threadId, entryId, decision.capability!.trim(), JSON.stringify(decision.candidates ?? []), decision.choice, decision.reason!.trim()]);
+  if (!saved.length) throw new ProductError(409, "review_unavailable", "Open the current implementation stage before recording its reuse decision.");
+}
+
+/** Stores an Architect or Security score for a new dependency, tied to the latest reuse decision that surveyed it. */
+export async function recordDependencyApproval(tx: ProductQuery, thread: DecisionThread, entryId: string, authorRole: string, payload: Record<string, unknown>) {
+  if (!(DEPENDENCY_APPROVERS as readonly string[]).includes(authorRole)) {
+    throw new ProductError(403, "dependency_approver_required", "Only the Architect or Security scores a new dependency.");
+  }
+  const dependency = typeof payload.dependency === "string" ? payload.dependency.trim() : "";
+  if (!dependency || !Number.isInteger(payload.score)) throw new ProductError(422, "dependency_approval_invalid", "Name the dependency and give a whole-number score.");
+  const [reuse] = await tx.unsafe<{ entryId: string }>(`
+    select r.entry_id as "entryId" from bp_reuse_decisions r join bp_thread_entries e using(project_id,thread_id,entry_id)
+    where r.project_id=$1 and r.thread_id=$2 and r.candidates @> $3::text::jsonb
+    order by e.created_at desc,r.entry_id desc limit 1`, [thread.projectId, thread.threadId, JSON.stringify([{ name: dependency }])]);
+  if (!reuse) throw new ProductError(409, "reuse_decision_required", "The Engineer must record a reuse decision that names this dependency first.");
+  await tx.unsafe(`
+    insert into bp_dependency_approvals(project_id,thread_id,entry_id,reuse_decision_entry_id,dependency,kind,approver_kind,approver_role,score,blocking)
+    values($1,$2,$3,$4,$5,'new','role',$6,$7,$8)`, [thread.projectId, thread.threadId, entryId, reuse.entryId, dependency, authorRole, payload.score, payload.blocking === true]);
+}
+
 export type DependencyBlocker = "reuse-decision-missing" | "approval-missing" | "approval-below-threshold" | "blocking-finding";
 
 /** The latest score per approver decides. Each approver is judged on their own score. */
@@ -66,10 +99,11 @@ export function checkManifestChange(change: ManifestChange, facts: ManifestFacts
 /** Reads the decision facts for a dependency and refuses with a ProductError naming what is missing. */
 export async function requireDependencyApproval(tx: ProductQuery, thread: { projectId: string; threadId: string }, change: ManifestChange): Promise<void> {
   const key = [thread.projectId, thread.threadId, change.dependency];
+  // The latest reuse decision that surveyed this dependency, whether or not an approval exists yet
   const [reuse] = await tx.unsafe<ReuseDecision>(`/*dependency:reuse*/ select r.capability,r.choice,r.reason,r.candidates
-    from bp_reuse_decisions r where r.project_id=$1 and r.thread_id=$2 and exists (
-      select 1 from bp_dependency_approvals a where (a.project_id,a.thread_id,a.reuse_decision_entry_id)=(r.project_id,r.thread_id,r.entry_id) and a.dependency=$3)
-    order by r.entry_id desc limit 1`, key);
+    from bp_reuse_decisions r join bp_thread_entries e using(project_id,thread_id,entry_id)
+    where r.project_id=$1 and r.thread_id=$2 and r.candidates @> $3::text::jsonb
+    order by e.created_at desc,r.entry_id desc limit 1`, [thread.projectId, thread.threadId, JSON.stringify([{ name: change.dependency }])]);
   const approvals = await tx.unsafe<DependencyApproval>(`/*dependency:approvals*/ select a.approver_role as role,a.score,a.blocking,
       row_number() over (order by e.created_at,a.entry_id)::integer as sequence
     from bp_dependency_approvals a join bp_thread_entries e using(project_id,thread_id,entry_id)

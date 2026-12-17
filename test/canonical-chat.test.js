@@ -10,7 +10,7 @@ const directory = await mkdtemp(join(tmpdir(), 'blueprint-canonical-chat-'));
 const source = join(directory,'source');
 await mkdir(join(source,'contract'),{ recursive:true });
 await writeFile(join(source,'package.json'),'{"type":"module"}');
-for (const name of ['canonical-chat.ts','team-lead-threads.ts','thread-specialist-data.ts','access.ts','store.ts','thread-entries.ts','thread-deliveries.ts', 'thread-review-entries.ts', 'brief-structure.ts', 'swe-brief.ts', 'stage-review.ts', 'stage-gate.ts', 'pattern-decisions.ts', 'method-evidence.ts', 'stage-participants.ts', 'user-decisions.ts', 'confidence.ts','message-types.ts']) {
+for (const name of ['canonical-chat.ts','team-lead-threads.ts','thread-specialist-data.ts','access.ts','store.ts','thread-entries.ts','thread-deliveries.ts', 'thread-review-entries.ts', 'brief-structure.ts', 'swe-brief.ts', 'stage-review.ts', 'stage-gate.ts', 'pattern-decisions.ts','dependency-decisions.ts', 'method-evidence.ts', 'stage-participants.ts', 'user-decisions.ts', 'confidence.ts','message-types.ts']) {
   await copyFile(resolve('deploy/openbot/product',name),join(source,name));
 }
 for (const name of ['schema.ts','types.ts','readiness.ts']) await copyFile(resolve('src',name),join(source,'contract',name));
