@@ -105,7 +105,11 @@ window.fetch = async (input, init) => {
         canReview: true, reviews: [{ stage: 'brief', state: 'in-review', round: 1, evaluation: { mean: 7, scores: { qa: 7 }, missing: ['pm'] },
           brief: { revision: 1, outcome: 'Give project members a usable export', scope: 'Project records', decisions: ['Use the current columns'],
             constraints: ['Respect project access'], assumptions: ['The current filters apply'],
-            cases: [{ id: 'filtered-export', conditions: 'Some records match the filters', action: 'Select Export', expected: 'Only matching records appear' }] },
+            cases: [{ id: 'filtered-export', conditions: 'Some records match the filters', action: 'Select Export', expected: 'Only matching records appear' }],
+            items: [{ id: 'r1', kind: 'requirement', text: 'Export respects filters', areas: ['export'] }],
+            slices: [{ role: 'qa', areas: ['export'], items: ['r1'] }] },
+          methods: [{ role: 'qa', step: 'derive-cases', tool: 'case-derivation', version: '2.1.0', exitCode: 0, evidence: 'abc123def456' }],
+          upgrades: [{ id: 'upgrade-1', dependency: 'csv-writer', toVersion: '2.0.0', audit: 'No known advisories', userDecision: null }],
           openRequests: [{ role: 'pm', summary: 'Supply the empty-export requirements.' }],
           questions: [{ id: 'question', question: 'What should an empty export show?', why: 'QA needs an observable result.', dependentWork: 'Export acceptance case' }] }],
       } : {}),
@@ -598,6 +602,10 @@ async function runNavigation(){
       'the stage card shows the waiting role, dependent work, and user decision input');
     expect(reviewCard?.querySelector('details summary')?.textContent === 'Brief revision 1' && reviewCard.textContent?.includes('Only matching records appear'),
       'the review card shows the versioned brief and its acceptance cases');
+    expect(reviewCard?.textContent?.includes('case-derivation 2.1.0') && reviewCard.textContent.includes('Evidence abc123def456') &&
+      reviewCard.textContent.includes('Export respects filters') && reviewCard.textContent.includes('Review slices') &&
+      reviewCard.textContent.includes('Upgrade csv-writer') && reviewCard.textContent.includes('Approve upgrade'),
+      'the review card shows method evidence, area-tagged items, slices and the pending upgrade');
     reviewDrawer.querySelector<HTMLButtonElement>('[aria-label="Close thread"]')!.click();
     await expectDrawerClosed(reviewDrawer,'the reviewed thread drawer closes');
     waiting.click();

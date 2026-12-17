@@ -496,7 +496,10 @@ type ThreadReview = {
   openRequests?: { role: string; summary: string }[];
   patterns?: { id: string; concern: string; kind: string; reason: string; userDecision: string | null }[];
   brief?: { revision: number; outcome: string; scope: string; decisions: string[]; assumptions: string[]; constraints: string[];
-    cases: { id: string; action: string; conditions: string; expected: string }[] };
+    cases: { id: string; action: string; conditions: string; expected: string }[];
+    items?: { id: string; kind: string; text: string; areas: string[] }[]; slices?: { role: string; areas: string[]; items: string[] }[] };
+  methods?: { role: string; step: string; tool: string; version: string; exitCode: number; evidence: string }[];
+  upgrades?: { id: string; dependency: string; toVersion: string; audit: string; userDecision: string | null }[];
 };
 type ThreadDetail = { id: string; workItemId: string | null; archived: boolean;
   messages: ThreadMessage[]; specialistMessages?: ThreadMessage[];
@@ -684,10 +687,23 @@ function ThreadReviewPanel({ reviews, canReview, endpoint, onSaved }: {
           .filter(([, items]) => items.length).map(([label, items]) => <div key={label}>
             <h4 className="font-semibold">{label}</h4><ul>{items.map((item, index) => <li key={index}>{item}</li>)}</ul>
           </div>)}
+        {review.brief.items?.length ? <div><h4 className="font-semibold">Items by area</h4><ul>
+          {review.brief.items.map(item => <li key={item.id}><strong>{item.id}</strong> · {item.kind.replaceAll('-', ' ')} · {item.text}
+            {' '}· {item.areas.length ? item.areas.join(', ') : 'No area'}</li>)}
+        </ul></div> : null}
+        {review.brief.slices?.length ? <div><h4 className="font-semibold">Review slices</h4><ul>
+          {review.brief.slices.map(slice => <li key={slice.role}>{reviewRoleName(slice.role)} · {slice.areas.join(', ')} · {slice.items.join(', ')}</li>)}
+        </ul></div> : null}
         {review.brief.cases.length > 0 && <div><h4 className="font-semibold">Acceptance cases</h4><ul>
           {review.brief.cases.map(item => <li key={item.id}><strong>{item.id}</strong> · {item.conditions} · {item.action} · {item.expected}</li>)}
         </ul></div>}
       </details>}
+      {review.methods?.length ? <details className="space-y-1">
+        <summary>Method evidence</summary>
+        <ul>{review.methods.map(method => <li key={`${method.role}-${method.step}`}>
+          {reviewRoleName(method.role)} · {method.step} · {method.tool} {method.version} · {method.exitCode === 0 ? 'Completed' : `Exit ${method.exitCode}`} · Evidence {method.evidence}
+        </li>)}</ul>
+      </details> : null}
       {review.evaluation && <ul>
         {Object.entries(review.evaluation.scores).map(([role, score]) => <li key={role}>{reviewRoleName(role)} · {score}/10</li>)}
         {review.evaluation.missing.map(role => <li key={role}>{reviewRoleName(role)} ·
@@ -724,6 +740,17 @@ function ThreadReviewPanel({ reviews, canReview, endpoint, onSaved }: {
             void send('user-decision', { subjectEntryId: pattern.id, decision: 'accept' })}>Accept pattern</button>
           <button type="button" className="bp-button" disabled={busy} onClick={() =>
             void send('user-decision', { subjectEntryId: pattern.id, decision: 'reject' })}>Reject pattern</button>
+        </div>}
+      </div>)}
+      {review.upgrades?.map(upgrade => <div key={upgrade.id} className="space-y-1">
+        <p><strong>Upgrade {upgrade.dependency}</strong> · to {upgrade.toVersion}</p>
+        <p>Audit · {upgrade.audit}</p>
+        {upgrade.userDecision && <p>Decision · {upgrade.userDecision}</p>}
+        {canReview && !upgrade.userDecision && <div className="flex gap-2">
+          <button type="button" className="bp-button" disabled={busy} onClick={() =>
+            void send('user-decision', { subjectEntryId: upgrade.id, decision: 'accept' })}>Approve upgrade</button>
+          <button type="button" className="bp-button" disabled={busy} onClick={() =>
+            void send('user-decision', { subjectEntryId: upgrade.id, decision: 'reject' })}>Reject upgrade</button>
         </div>}
       </div>)}
       {canReview && review.awaitingAcknowledgment && <div className="flex flex-wrap gap-2">

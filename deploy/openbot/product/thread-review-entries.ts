@@ -70,11 +70,17 @@ export async function acceptReviewEntry(tx: ProductQuery, actor: ProductActor, i
   }
   // A brief review request carries only the items that match the areas it names, and no item may be untagged
   let slice: ReviewSlice | undefined;
-  const sliceRequest = stage?.id === 'brief' ? managed.find(record => record.type === 'review-request') : undefined;
+  const sliceRequests = stage?.id === 'brief' ? managed.filter(record => record.type === 'review-request') : [];
+  if (sliceRequests.length > 1) throw refused('review_request_single', 'Send one review request per entry so each carries its own slice.');
+  const [sliceRequest] = sliceRequests;
   const sliceWork = sliceRequest?.payload.work as { revisionId?: string } | undefined;
   if (sliceRequest && typeof sliceWork?.revisionId === 'string') {
-    slice = await readReviewSlice(tx, input, sliceWork.revisionId, Array.isArray(sliceRequest.payload.areas) ? sliceRequest.payload.areas as string[] : [],
-      Array.isArray(sliceRequest.payload.items) ? sliceRequest.payload.items as string[] : []);
+    const names = (value: unknown) => {
+      if (value === undefined) return [];
+      if (!Array.isArray(value) || value.some(item => typeof item !== 'string')) throw refused('review_slice_invalid', 'Name areas and items as lists of text.');
+      return value as string[];
+    };
+    slice = await readReviewSlice(tx, input, sliceWork.revisionId, names(sliceRequest.payload.areas), names(sliceRequest.payload.items));
   }
   const recipients = await tx.unsafe<{ id: string; role: string }>(`
     select id,role_key as role from bp_assignments where project_id=$1 and native_bot_id is not null`, [input.projectId]);
@@ -427,8 +433,14 @@ export async function readThreadReviews(tx: ProductQuery, thread: Thread, actor?
     const [brief] = actor && stage.id === 'brief' && state.round.artifactRevisionId ? await tx.unsafe<{
       revision: number; outcome: string; scope: string; assumptions: string[]; decisions: string[]; constraints: string[];
       cases: { id: string; action: string; conditions: string; expected: string }[];
+      items: { id: string; kind: string; text: string; areas: string[] }[];
+      slices: { role: string; areas: string[]; items: string[] }[];
     }>(`
       select b.revision,b.outcome,b.scope,b.assumptions,b.decisions,b.constraints,
+        coalesce((select jsonb_agg(jsonb_build_object('id',item.item_id,'kind',item.kind,'text',item.text,'areas',item.area_tags) order by item.item_id)
+          from bp_brief_items item where (item.project_id,item.thread_id,item.revision)=(b.project_id,b.thread_id,b.revision)),'[]'::jsonb) as items,
+        coalesce((select jsonb_agg(jsonb_build_object('role',slice.participant_role,'areas',slice.areas,'items',slice.item_ids) order by slice.participant_role)
+          from bp_review_slices slice where (slice.project_id,slice.thread_id,slice.brief_revision)=(b.project_id,b.thread_id,b.revision)),'[]'::jsonb) as slices,
         coalesce((select jsonb_agg(jsonb_build_object('id',item.item_id,'action',item.action,'conditions',item.conditions,'expected',item.expected) order by item.item_id)
           from bp_brief_items item where (item.project_id,item.thread_id,item.revision)=(b.project_id,b.thread_id,b.revision)
             and item.kind='acceptance-case'),'[]'::jsonb) as cases
@@ -442,8 +454,25 @@ export async function readThreadReviews(tx: ProductQuery, thread: Thread, actor?
           order by decision.created_at desc,decision.entry_id desc limit 1) as "userDecision"
       from bp_pattern_decisions pattern where project_id=$1 and thread_id=$2 and stage='design' and round=$3`,
     [thread.projectId, thread.threadId, state.round.round]) : [];
+    // The method each role applied, with the tool version and the evidence digest the provider recorded for this round
+    const methods = await tx.unsafe<{ role: string; step: string; tool: string; version: string; exitCode: number; evidence: string }>(`
+      select m.role,m.method_step_id as step,m.tool_key as tool,m.tool_version as version,e.exit_code as "exitCode",left(m.result_digest,12) as evidence
+      from bp_method_runs m join bp_phase_workspace_evidence e using(project_id,run_id,occurrence_id,tool_key,step)
+      where m.project_id=$1 and m.thread_id=$2 and m.stage=$3 and m.round=$4
+      union
+      select role,step_key,tool_key,tool_version,exit_code,left(result_digest,12) from bp_method_provider_receipts
+      where project_id=$1 and thread_id=$2 and stage=$3 and round=$4
+      order by 1,2`, [thread.projectId, thread.threadId, stage.id, state.round.round]);
+    const upgrades = stage.id === 'implementation' ? await tx.unsafe<{ id: string; dependency: string; toVersion: string; audit: string; userDecision: string | null }>(`
+      select e.entry_id as id,record->'payload'->>'dependency' as dependency,record->'payload'->>'toVersion' as "toVersion",record->'payload'->>'audit' as audit,
+        (select decision.decision from bp_settled_decisions decision
+          where (decision.project_id,decision.thread_id,decision.subject_entry_id)=(e.project_id,e.thread_id,e.entry_id)
+          order by decision.created_at desc,decision.entry_id desc limit 1) as "userDecision"
+      from bp_thread_entries e cross join lateral jsonb_array_elements(e.records) record
+      where e.project_id=$1 and e.thread_id=$2 and e.author_kind='bot' and record->>'type'='dependency-upgrade' order by e.created_at`,
+    [thread.projectId, thread.threadId]) : [];
     return {
-      stage: stage.id, round: state.round.round, evaluation, participants: state.facts.participants, openFindings, questions, openRequests, patterns, brief,
+      stage: stage.id, round: state.round.round, evaluation, participants: state.facts.participants, openFindings, questions, openRequests, patterns, brief, methods, upgrades,
       awaitingAcknowledgment: Boolean(canReadWork && evaluation.readyForUser && !evaluation.advanced && presentation),
       state: evaluation.advanced ? 'acknowledged' as const : 'in-review' as const,
     };

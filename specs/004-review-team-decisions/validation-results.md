@@ -351,3 +351,9 @@ Expectations the scenarios dropped, because the server has no mechanism for them
 ## T022 remaining call sites
 
 The three `test.todo` cases in `test/message-only-wakeups.test.js` are now assertions, and the file has no todo left. They read the source, because those sites run inside the workflow engine, the Lead's turn and Temporal and cannot be called in a unit test: a reviewed phase start resolves its assignment delivery (`phase-activity.ts`, `native-action.ts`) and the engine runs no specialist; the Lead gets the send tool only with a delivery and the inline `project_ask_specialist` only in the branch without one (`install.ts`); and a reviewed Temporal run waits on the `assignPhase` signal before it builds the phase request (`workflows.ts`). These are structural checks, not runs of those sites. The inline ask tool still exists for a Lead turn with no delivery.
+
+## T086 — method evidence, area-tagged items, slices and upgrade decisions in the chat card
+
+`readThreadReviews` now returns the method receipts for the stage round (role, step, tool, version, exit code, evidence digest prefix), the brief items with their area tags, the review slices per role and the dependency-upgrade requests with the user decision. The review card renders them, with Approve and Reject buttons for an undecided upgrade. Verified by the browser fixture suite and the full review harness (46 scenarios, exit 0).
+
+Review-finding fix: a brief entry with more than one `review-request` record is refused (`review_request_single`), and `areas` and `items` must be lists of text (`review_slice_invalid`), so no request skips slice validation.

@@ -221,7 +221,7 @@
 - [X] T083 [US6] Implement `deploy/openbot/product/dependency-decisions.ts` for reuse decisions, the Architect and Security approvals scored separately, the user decision for upgrades with the audit attached, and the manifest guard. Call the guard from `deploy/openbot/product/native-workspace-tool.ts` and `deploy/openbot/product/workspace-actions.ts`.
 - [X] T084 [US6] Implement `deploy/openbot/product/pattern-decisions.ts` for existing-pattern, new-pattern, deviation, and no-pattern decisions, with the user review required before the design stage can advance, wired into `deploy/openbot/product/stage-gate.ts`.
 - [X] T085 [US6] Update `blueprints/software-development/prompts/product-manager.md`, `blueprints/software-development/prompts/implementer.md`, `blueprints/software-development/prompts/architect.md`, `blueprints/software-development/prompts/security.md`, and the custom-bot copies for method use, the method declaration message for a role with none, reuse before build, and existing patterns first.
-- [ ] T086 [US6] Show the method, tool version, and evidence for each piece of work, and the area-tagged items and slices, in `deploy/openbot/team-intake/project-chat-work.tsx`.
+- [X] T086 [US6] Show the method, tool version, and evidence for each piece of work, and the area-tagged items and slices, in `deploy/openbot/team-intake/project-chat-work.tsx`.
 
 **Checkpoint**: US6 passes its tests and scenarios, and no unconfirmed tool is in the guest toolchain.
 
