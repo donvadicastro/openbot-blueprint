@@ -35,9 +35,11 @@ export type StageScenario = Pick<DeliveryScenario, 'id' | 'number' | 'title' | '
   expect: Record<string, unknown>;
 };
 
+export type GateScenario = Omit<StageScenario, 'runner'> & { runner: 'gate' };
+
 export async function loadScenarios(directory: string, requested: string[]) {
   const files = (await readdir(directory)).filter(file => file.endsWith('.json')).sort();
-  const implemented: (DeliveryScenario | EscalationScenario | MemoryScenario | StageScenario)[] = [];
+  const implemented: (DeliveryScenario | EscalationScenario | MemoryScenario | StageScenario | GateScenario)[] = [];
   const pending: string[] = [];
   const declared = new Set<string>();
   for (const file of files) {
@@ -48,7 +50,7 @@ export async function loadScenarios(directory: string, requested: string[]) {
     if (declared.has(candidate.id)) throw new Error(`Duplicate scenario: ${candidate.id}`);
     declared.add(candidate.id);
     if (requested.length && !requested.includes(candidate.id)) continue;
-    if (candidate.runner === 'escalation' || candidate.runner === 'memory' || candidate.runner === 'stage') {
+    if (candidate.runner === 'escalation' || candidate.runner === 'memory' || candidate.runner === 'stage' || candidate.runner === 'gate') {
       implemented.push(candidate);
       continue;
     }
