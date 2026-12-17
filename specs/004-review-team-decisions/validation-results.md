@@ -357,3 +357,70 @@ The three `test.todo` cases in `test/message-only-wakeups.test.js` are now asser
 `readThreadReviews` now returns the method receipts for the stage round (role, step, tool, version, exit code, evidence digest prefix), the brief items with their area tags, the review slices per role and the dependency-upgrade requests with the user decision. The review card renders them, with Approve and Reject buttons for an undecided upgrade. Verified by the browser fixture suite and the full review harness (46 scenarios, exit 0).
 
 Review-finding fix: a brief entry with more than one `review-request` record is refused (`review_request_single`), and `areas` and `items` must be lists of text (`review_slice_invalid`), so no request skips slice validation.
+
+## T100 — quickstart executed end to end
+
+Commands run from the repository root: `npm run check` (pass), `bash test/integration/server-typecheck.sh` (pass), `bash test/integration/chat-ui.sh` (pass on revision ab9855c19848), `bash test/integration/review-harness.sh` (46 scenarios, 46 pass, exit 0, completeness check complete). Unit tests: 408 pass, 0 fail, 2 skipped.
+
+### Automated results by quickstart scenario
+
+| Quickstart scenario | Harness scenario | Result |
+| --- | --- | --- |
+| 1. Named recipients only | S01 | pass |
+| 2. Addressing limits | S02 | pass |
+| 3. Typed message | S03 | pass |
+| 4. Contradiction rejected | S04 | pass |
+| 5. Failed delivery | S05 | pass |
+| 6. Awaiting and retry | S06 | pass |
+| 7. Ambiguous request | S07 | pass |
+| 8. Clear request | S08 | pass |
+| 9. QA catches a gap | S09 | pass |
+| 10. Conflict and escalation | S10 | pass |
+| 11. Proposal and minimum | S11 | pass |
+| 12. Unavailable participant | S12 | pass |
+| 13. Mean arithmetic | S13 | pass |
+| 14. One low score | S14 | pass |
+| 15. Partial, stale, and foreign replies | S15 | pass |
+| 16. Bare approval | S16 | pass |
+| 17. Replay | S17 | pass |
+| 18. Reject and re-score | S18 | pass |
+| 19. Settled decision | S19 | pass |
+| 20. Owner assignment | S20 | pass |
+| 21. Redirect | S21 | pass |
+| 22. No automatic advance | S22 | pass |
+| 23. Stage sequence | S23 | pass |
+| 24. Challenge an earlier stage | S24 | pass |
+| 25. Release boundary | S25 | pass |
+| 26. Withdrawal | S26 | pass |
+| 27. Challenge and new input | S27 | pass |
+| 28. Missing explanation | S28 | pass |
+| 29. Input authority | S29 | pass |
+| 30. PM method and challenge | S30 | pass |
+| 31. Missing method step | S31 | pass |
+| 32. Area slices | S32 | pass |
+| 33. Role without a method | S33 | pass |
+| 34. Reuse before build | S34 | pass |
+| 35. Dependency approval | S35 | pass |
+| 36. Upgrade | S36 | pass |
+| 37. Existing pattern | S37 | pass |
+| 38. New pattern and deviation | S38 | pass |
+| 39. Remember and state | S39 | pass |
+| 40. Isolation | S40 | pass |
+| 41. Removal | S41 | pass |
+| 42. Conflict | S42 | pass |
+| 43. Concision and limits | S43 | pass |
+| 44. Load every turn | S44 | pass |
+| 45. Lead migration | S45 | pass |
+
+Harness scenario S46 (answers to findings) has no quickstart number and also passes.
+
+### What these results do and do not show
+
+- The scripted scenarios drive the real server through its message, delivery, review and memory code against Postgres. Several inputs are written by the harness rather than produced by a bot or the provider: S09 coverage, S24 pause, S08 clarity, S07 items, S27 forced reassessments, S25 merge approval, S22 scheduler timing, S12, S22 and S44 stand-ins, and the S30 to S32 method receipts.
+- Not run: the live-model mode (`LIVE_REVIEW_MODEL=1`) against a real model, and method tool installs in a real Lima guest. Scenarios 30 to 33 are therefore verified for the gate and evidence rules, not for a real PM bot choosing to follow its method.
+- Known gaps (unchanged, listed in the sections above): no blocking finding or waiver path for a missing method step (S31 second half), no `tool-unavailable` finding, consolidation statements do not name the consolidated entries, an upgrade approval is not revoked by a later rejection.
+
+### Usability trials (recorded separately)
+
+- SC-004 (four of five members find the blocking item, its owner and what to acknowledge within one minute): **not run.** It needs five people; the review card was checked only by the browser fixture suite.
+- SC-015 (four of five members find what a bot remembered and request removal within a minute): **not run**, for the same reason.
