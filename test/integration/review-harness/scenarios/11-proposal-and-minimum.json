@@ -12,9 +12,6 @@
     "participants": [
       "pm",
       "qa"
-    ],
-    "extraRoles": [
-      "architect"
     ]
   },
   "steps": [
@@ -33,7 +30,8 @@
         "participants": [
           {
             "role": "architect",
-            "reason": "Checks the design constraints early."
+            "reason": "Checks the design constraints early.",
+            "minimum": false
           }
         ]
       }
@@ -141,8 +139,8 @@
     ],
     "refused": [
       {
-        "step": 1,
-        "rule": "minimum-participant"
+        "step": 2,
+        "rule": "minimum_participant"
       }
     ],
     "participants": {
@@ -173,5 +171,6 @@
         "no-acknowledgment"
       ]
     }
-  }
+  },
+  "runner": "stage"
 }

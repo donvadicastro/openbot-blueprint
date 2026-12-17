@@ -7,7 +7,10 @@ import type { ProductActor } from '/app/server/src/product/access.ts';
 import type { StageScenario } from './scenario.ts';
 
 /** The expectation keys this runner can check. A scenario that declares any other key is reported pending, never passed. */
-const supported = new Set(['refused', 'entries', 'deliveries', 'stateChange', 'newEntriesFromRejected', 'means']);
+const supported = new Set(['refused', 'entries', 'deliveries', 'stateChange', 'newEntriesFromRejected', 'means', 'eligibility', 'participants']);
+
+/** Keys that hold more than this runner checks. A scenario that uses the other parts is reported pending. */
+const checkedParts: Record<string, string[]> = { participants: ['final', 'changedBy', 'proposalReasons'], eligibility: ['advanced', 'blockers'] };
 
 type StepOutcome = { step: number; ok: boolean; rule?: string; entryId?: string; created: number };
 
@@ -16,7 +19,14 @@ type StepOutcome = { step: number; ok: boolean; rule?: string; entryId?: string;
  * and the stage state show with what the scenario expects.
  */
 export async function runStage(database: ProductDatabase, actor: ProductActor, thread: { projectId: string; threadId: string }, scenario: StageScenario) {
-  const unsupported = Object.keys(scenario.expect).filter(key => !supported.has(key));
+  const unsupported = Object.entries(scenario.expect).flatMap(([key, value]) => {
+    if (!supported.has(key)) return [key];
+    const parts = checkedParts[key];
+    if (!parts) return [];
+    // A list of cases (several runs of the same steps) needs its own run, so it stays pending
+    if (Array.isArray(value)) return [key];
+    return Object.keys(value as object).filter(part => !parts.includes(part)).map(part => `${key}.${part}`);
+  });
   if (unsupported.length) return { status: 'pending' as const, unsupported };
   const { projectId, threadId } = thread;
   const config = await database.begin(tx => readEntryConfig(tx, projectId));
@@ -109,6 +119,29 @@ export async function runStage(database: ProductDatabase, actor: ProductActor, t
     const mean = state.evaluation.mean ?? (scores.length ? scores.reduce((sum, score) => sum + score, 0) / scores.length : null);
     if (JSON.stringify(scores) !== JSON.stringify([...wanted.scores].sort((a: number, b: number) => a - b))) issues.push(`The recorded scores are ${scores.join(', ')}, not ${wanted.scores.join(', ')}.`);
     else if (mean !== wanted.mean) issues.push(`The stage mean is ${mean}, not ${wanted.mean}.`);
+  }
+  const wantedEligibility = expect.eligibility as { advanced?: boolean; blockers?: string[] } | undefined;
+  if (wantedEligibility) {
+    const evaluation = state && 'evaluation' in state ? state.evaluation : undefined;
+    if (!evaluation) issues.push(`The ${scenario.setup.stage} stage has no state.`);
+    else {
+      if (wantedEligibility.advanced !== undefined && evaluation.advanced !== wantedEligibility.advanced) issues.push(`The stage advanced is ${evaluation.advanced}, not ${wantedEligibility.advanced}.`);
+      for (const blocker of wantedEligibility.blockers ?? []) if (!evaluation.blockers.includes(blocker)) issues.push(`The stage is not blocked by ${blocker}.`);
+    }
+  }
+  if (expect.participants?.final) {
+    const roles = (state && 'participants' in state ? state.participants : []).filter((item: { state: string }) => item.state !== 'removed').map((item: { role: string }) => item.role).sort();
+    const wanted = [...expect.participants.final].sort();
+    if (JSON.stringify(roles) !== JSON.stringify(wanted)) issues.push(`The participants are ${roles.join(', ')}, not ${wanted.join(', ')}.`);
+  }
+  if (expect.participants?.proposalReasons) {
+    const proposed = entries.flatMap(entry => entry.records.filter(record => record.type === 'participant-proposal').flatMap(record => record.payload.participants as { reason?: string }[]));
+    if (!proposed.length || proposed.some(item => !item.reason?.trim())) issues.push('A proposed participant has no reason.');
+  }
+  for (const [role, by] of Object.entries(expect.participants?.changedBy ?? {})) {
+    const changed = entries.some(entry => (by === 'user' ? entry.authorKind === 'user' : entry.authorRole === by)
+      && entry.records.some(record => record.type === 'participant-change' && (record.payload.add as string[]).includes(role)));
+    if (!changed) issues.push(`${role} was not added by ${by}.`);
   }
   return { status: issues.length ? 'fail' as const : 'pass' as const, issues, outcomes, entries, state };
 }
