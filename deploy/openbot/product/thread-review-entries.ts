@@ -1,3 +1,4 @@
+import { disputesDecision } from './user-decisions.js';
 import { ProductError, type ProductActor, type ProductQuery } from './access.js';
 import { canReassess, validateAssessment } from './confidence.js';
 import { evaluateStage, readStageFacts } from './stage-gate.js';
@@ -213,6 +214,14 @@ async function checkReviewRecords(tx: ProductQuery, actor: ProductActor, input: 
       const value = record.payload[field];
       return typeof value !== 'string' || !value.trim() || value.length > (field === 'question' ? 4000 : 1000);
     })) throw refused('invalid_blocking_question', 'State the question, why it matters, and what work is waiting.');
+    // A finding aimed at a settled user decision is refused; the role incorporates it or leaves one risk note
+    if (record.type === 'review-finding' && typeof record.payload.item === 'string') {
+      const [settled] = await tx.unsafe<{ id: string; scope: string; decision: string; affectedRoles: string[] }>(`
+        select entry_id as id,scope,decision,affected_roles as "affectedRoles" from bp_settled_decisions where project_id=$1 and thread_id=$2 and entry_id=$3`,
+      [input.projectId, input.threadId, record.payload.item]);
+      const dispute = settled ? disputesDecision({ item: record.payload.item, itemKind: 'decision' }, [settled]) : undefined;
+      if (dispute?.disputes) throw refused('disputes_settled_decision', dispute.instruction!);
+    }
     if (record.type === 'finding-answer') {
       const [blocking] = await tx.unsafe(`select 1 from bp_blocking_questions where project_id=$1 and thread_id=$2 and finding_entry_id=$3`,
       [input.projectId, input.threadId, record.payload.findingEntryId]);

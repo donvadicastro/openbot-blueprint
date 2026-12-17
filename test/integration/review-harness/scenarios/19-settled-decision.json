@@ -35,6 +35,22 @@
       }
     },
     {
+      "actor": "bot:team-lead",
+      "action": "post",
+      "type": "blocking-question",
+      "to": [
+        "user"
+      ],
+      "payload": {
+        "stage": "brief",
+        "round": 1,
+        "findingEntryId": "$step1",
+        "question": "Which single export format should the brief state?",
+        "dependentWork": "The export section of the brief",
+        "why": "The stated limit and the format disagree until one is chosen"
+      }
+    },
+    {
       "actor": "user",
       "action": "post",
       "type": "user-decision",
@@ -50,21 +66,8 @@
           "pm",
           "qa"
         ],
-        "stage": "brief"
-      }
-    },
-    {
-      "actor": "bot:pm",
-      "action": "post",
-      "type": "finding-answer",
-      "to": [
-        "qa",
-        "team-lead"
-      ],
-      "payload": {
-        "findingEntryId": "$step1",
-        "answer": "The brief now says CSV only",
-        "decisionEntryId": "$step2"
+        "stage": "brief",
+        "questionEntryId": "$step2"
       }
     },
     {
@@ -76,7 +79,7 @@
         "user"
       ],
       "payload": {
-        "decisionEntryId": "$step2",
+        "decisionEntryId": "$step3",
         "note": "JSON consumers lose access"
       }
     },
@@ -89,7 +92,7 @@
         "user"
       ],
       "payload": {
-        "decisionEntryId": "$step2",
+        "decisionEntryId": "$step3",
         "note": "A second note"
       },
       "note": "Second note from the same role"
@@ -105,7 +108,7 @@
       "payload": {
         "stage": "brief",
         "round": 1,
-        "item": "$step2",
+        "item": "$step3",
         "reason": "Disputes CSV only",
         "requestedChange": "Reopen",
         "owner": "pm",
@@ -118,11 +121,11 @@
     "refused": [
       {
         "step": 5,
-        "rule": "already-noted"
+        "rule": "risk_note_refused"
       },
       {
         "step": 6,
-        "rule": "disputes-settled-decision",
+        "rule": "disputes_settled_decision",
         "instruction": "incorporate it or post a single risk note"
       }
     ],
@@ -143,5 +146,6 @@
       }
     ],
     "userScoresRequested": 0
-  }
+  },
+  "runner": "stage"
 }

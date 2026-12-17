@@ -7,12 +7,12 @@ import type { ProductActor } from '/app/server/src/product/access.ts';
 import type { StageScenario } from './scenario.ts';
 
 /** The expectation keys this runner can check. A scenario that declares any other key is reported pending, never passed. */
-const supported = new Set(['refused', 'entries', 'deliveries', 'stateChange', 'newEntriesFromRejected', 'means', 'eligibility', 'participants', 'findings', 'blockers']);
+const supported = new Set(['refused', 'entries', 'deliveries', 'stateChange', 'newEntriesFromRejected', 'means', 'eligibility', 'participants', 'findings', 'blockers', 'userScoresRequested']);
 
 /** Keys that hold more than this runner checks. A scenario that uses the other parts is reported pending. */
 const checkedParts: Record<string, string[]> = { participants: ['final', 'changedBy', 'proposalReasons'], eligibility: ['advanced', 'blockers'] };
 
-type StepOutcome = { step: number; ok: boolean; rule?: string; entryId?: string; created: number };
+type StepOutcome = { step: number; ok: boolean; rule?: string; message?: string; entryId?: string; created: number };
 
 /**
  * Runs a scenario as a thread of typed messages against the real review code and compares what the thread, the deliveries
@@ -66,7 +66,7 @@ export async function runStage(database: ProductDatabase, actor: ProductActor, t
     const before = await reviews();
     const authoredBefore = await authored();
     const role = step.actor.replace('bot:', '');
-    let result: { ok: true; entryId: string } | { ok: false; rejection: { code: string; rule: string } } | undefined, code: string | undefined;
+    let result: { ok: true; entryId: string } | { ok: false; rejection: { code: string; rule: string } } | undefined, code: string | undefined, message: string | undefined;
     try {
       result = step.actor === 'user'
         ? await database.begin(tx => acceptUserReviewControl(tx, actor, thread, { key: randomUUID(), type: step.type!, payload }, assignment('team-lead'))) as typeof result
@@ -77,11 +77,12 @@ export async function runStage(database: ProductDatabase, actor: ProductActor, t
     } catch (error) {
       if (!(error instanceof Error && 'code' in error)) throw error;
       code = String(error.code);
+      message = error.message;
     }
     const created = await authored() - authoredBefore;
     if (result?.ok) { sent.push(result.entryId); outcomes.push({ step: index + 1, ok: true, entryId: result.entryId, created }); continue; }
     sent.push(undefined);
-    outcomes.push({ step: index + 1, ok: false, rule: result && !result.ok ? result.rejection.code : code, created });
+    outcomes.push({ step: index + 1, ok: false, rule: result && !result.ok ? result.rejection.code : code, message: result && !result.ok ? result.rejection.rule : message, created });
     if (beforeRejection === undefined) beforeRejection = before;
     afterRejection = await reviews();
   }
@@ -92,6 +93,7 @@ export async function runStage(database: ProductDatabase, actor: ProductActor, t
   for (const refusal of expect.refused ?? []) {
     const outcome = outcomes[refusal.step - 1];
     if (!outcome || outcome.ok || outcome.rule !== refusal.rule) issues.push(`Step ${refusal.step} was expected to be refused with ${refusal.rule}, not ${outcome?.ok ? 'accepted' : outcome?.rule}.`);
+    else if (refusal.instruction && !outcome.message?.toLowerCase().includes(refusal.instruction.toLowerCase())) issues.push(`Step ${refusal.step} was refused without the instruction "${refusal.instruction}".`);
   }
   for (const wanted of expect.entries ?? []) {
     const found = entries.some(entry => (wanted.type === 'message-rejection' ? entry.authorKind === 'system' && entry.summary.includes('was not recorded') : entry.records.some(record => record.type === wanted.type))
@@ -101,6 +103,16 @@ export async function runStage(database: ProductDatabase, actor: ProductActor, t
     if (!found) issues.push(`No ${wanted.type} entry from ${wanted.from} to ${wanted.to.join(', ')}.`);
   }
   for (const wanted of expect.deliveries ?? []) {
+    if (wanted.entry) {
+      // Every named role has a delivery of the entry that carries this record type
+      for (const role of wanted.roles as string[]) {
+        const [row] = await database.unsafe<{ count: string }>(`select count(*) from bp_thread_deliveries d join bp_assignments a on (a.project_id,a.id)=(d.project_id,d.recipient_assignment_id)
+          join bp_thread_entries e on (e.project_id,e.thread_id,e.entry_id)=(d.project_id,d.thread_id,d.entry_id)
+          where d.project_id=$1 and d.thread_id=$2 and a.role_key=$3 and e.records @> $4::text::jsonb`, [projectId, threadId, role, JSON.stringify([{ type: wanted.entry }])]);
+        if (Number(row.count) < 1) issues.push(`${role} has no delivery of the ${wanted.entry} entry.`);
+      }
+      continue;
+    }
     const count = await database.unsafe<{ count: string }>(`select count(*) from bp_thread_deliveries d join bp_assignments a on (a.project_id,a.id)=(d.project_id,d.recipient_assignment_id)
       join bp_thread_entries e on (e.project_id,e.thread_id,e.entry_id)=(d.project_id,d.thread_id,d.entry_id)
       where d.project_id=$1 and d.thread_id=$2 and a.role_key=$3 and e.author_kind='bot'`, [projectId, threadId, wanted.role]);
@@ -142,6 +154,12 @@ export async function runStage(database: ProductDatabase, actor: ProductActor, t
     const changed = entries.some(entry => (by === 'user' ? entry.authorKind === 'user' : entry.authorRole === by)
       && entry.records.some(record => record.type === 'participant-change' && (record.payload.add as string[]).includes(role)));
     if (!changed) issues.push(`${role} was not added by ${by}.`);
+  }
+  // The user never scores: no score from the user and no request for one
+  if (expect.userScoresRequested !== undefined) {
+    const asked = entries.filter(entry => entry.authorKind === 'user' ? entry.records.some(record => record.type === 'confidence-assessment')
+      : entry.records.some(record => record.type === 'review-request') && entry.recipients.some(recipient => recipient.kind === 'user')).length;
+    if (asked !== expect.userScoresRequested) issues.push(`${asked} user scores were given or requested, not ${expect.userScoresRequested}.`);
   }
   // A finding is resolved once the gate no longer lists it as open
   const openReasons = new Set((state && 'openFindings' in state ? state.openFindings : []).map((finding: { reason: string }) => finding.reason));
