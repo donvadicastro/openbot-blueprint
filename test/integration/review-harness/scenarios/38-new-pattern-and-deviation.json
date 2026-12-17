@@ -1,6 +1,7 @@
 {
   "id": "S38",
   "number": 38,
+  "runner": "stage",
   "title": "New pattern and deviation",
   "covers": [
     "FR-028"
@@ -14,11 +15,108 @@
       "qa",
       "architect"
     ],
-    "extraRoles": [
-      "architect"
+    "priorStages": [
+      "brief"
     ]
   },
   "steps": [
+    {
+      "actor": "bot:architect",
+      "action": "provider-receipt",
+      "role": "architect",
+      "step": "pattern-scan"
+    },
+    {
+      "actor": "bot:team-lead",
+      "action": "post",
+      "type": "review-request",
+      "to": [
+        "pm",
+        "qa",
+        "architect"
+      ],
+      "payload": {
+        "stage": "design",
+        "round": 1,
+        "work": "$work",
+        "areas": [
+          "functional"
+        ],
+        "items": [
+          "r1"
+        ]
+      }
+    },
+    {
+      "actor": "bot:pm",
+      "action": "post",
+      "type": "confidence-assessment",
+      "to": [
+        "team-lead"
+      ],
+      "payload": {
+        "stage": "design",
+        "round": 1,
+        "score": 9,
+        "explanation": "The design covers the stated scope.",
+        "items": [
+          "r1"
+        ],
+        "inputDigest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      }
+    },
+    {
+      "actor": "bot:qa",
+      "action": "post",
+      "type": "confidence-assessment",
+      "to": [
+        "team-lead"
+      ],
+      "payload": {
+        "stage": "design",
+        "round": 1,
+        "score": 9,
+        "explanation": "The design covers the stated scope.",
+        "items": [
+          "r1"
+        ],
+        "inputDigest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      }
+    },
+    {
+      "actor": "bot:architect",
+      "action": "post",
+      "type": "confidence-assessment",
+      "to": [
+        "team-lead"
+      ],
+      "payload": {
+        "stage": "design",
+        "round": 1,
+        "score": 9,
+        "explanation": "The design covers the stated scope.",
+        "items": [
+          "r1"
+        ],
+        "inputDigest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      }
+    },
+    {
+      "actor": "bot:architect",
+      "action": "post",
+      "type": "pattern-decision",
+      "to": [
+        "user",
+        "team-lead",
+        "pm"
+      ],
+      "payload": {
+        "concern": "Background export",
+        "kind": "new",
+        "reason": "No comparable pattern exists"
+      },
+      "note": "A new pattern without comparable sources"
+    },
     {
       "actor": "bot:architect",
       "action": "post",
@@ -36,11 +134,6 @@
           "queue-worker docs"
         ]
       }
-    },
-    {
-      "actor": "engine",
-      "action": "evaluate",
-      "note": "Design stage while the user has not decided"
     },
     {
       "actor": "bot:architect",
@@ -64,37 +157,152 @@
       }
     },
     {
+      "actor": "bot:team-lead",
+      "action": "post",
+      "type": "stage-result",
+      "to": [
+        "user"
+      ],
+      "payload": {
+        "stage": "design",
+        "round": 1,
+        "mean": 9,
+        "participants": [
+          {
+            "role": "pm",
+            "score": 9
+          },
+          {
+            "role": "qa",
+            "score": 9
+          },
+          {
+            "role": "architect",
+            "score": 9
+          }
+        ],
+        "work": "$work"
+      },
+      "note": "Neither pattern has the user's decision"
+    },
+    {
       "actor": "user",
-      "action": "record-decision",
-      "decision": "Accept both patterns",
-      "scope": "design patterns"
+      "action": "post",
+      "type": "user-decision",
+      "to": [
+        "architect",
+        "team-lead"
+      ],
+      "payload": {
+        "scope": "design patterns",
+        "decision": "accept",
+        "subjectEntryId": "$step7"
+      }
+    },
+    {
+      "actor": "bot:team-lead",
+      "action": "post",
+      "type": "stage-result",
+      "to": [
+        "user"
+      ],
+      "payload": {
+        "stage": "design",
+        "round": 1,
+        "mean": 9,
+        "participants": [
+          {
+            "role": "pm",
+            "score": 9
+          },
+          {
+            "role": "qa",
+            "score": 9
+          },
+          {
+            "role": "architect",
+            "score": 9
+          }
+        ],
+        "work": "$work"
+      },
+      "note": "The deviation still waits for the user"
+    },
+    {
+      "actor": "user",
+      "action": "post",
+      "type": "user-decision",
+      "to": [
+        "architect",
+        "team-lead"
+      ],
+      "payload": {
+        "scope": "design patterns",
+        "decision": "accept",
+        "subjectEntryId": "$step8"
+      }
+    },
+    {
+      "actor": "bot:team-lead",
+      "action": "post",
+      "type": "stage-result",
+      "to": [
+        "user"
+      ],
+      "payload": {
+        "stage": "design",
+        "round": 1,
+        "mean": 9,
+        "participants": [
+          {
+            "role": "pm",
+            "score": 9
+          },
+          {
+            "role": "qa",
+            "score": 9
+          },
+          {
+            "role": "architect",
+            "score": 9
+          }
+        ],
+        "work": "$work"
+      },
+      "note": "Both patterns are settled"
     }
   ],
   "expect": {
-    "decisions": [
+    "refused": [
       {
-        "kind": "new",
-        "citesComparableSources": true,
-        "reasonStated": true
+        "step": 6,
+        "rule": "invalid_pattern_decision"
       },
       {
-        "kind": "deviation",
-        "citesComparableSources": true,
-        "reasonStated": true
+        "step": 9,
+        "rule": "design_pattern_pending"
+      },
+      {
+        "step": 11,
+        "rule": "design_pattern_pending"
       }
     ],
-    "eligibility": [
+    "entries": [
       {
-        "afterStep": 2,
-        "advanced": false,
-        "blockers": [
-          "review-incomplete"
-        ],
-        "reason": "waiting for the user decision"
+        "type": "pattern-decision",
+        "from": "architect",
+        "to": [
+          "user",
+          "team-lead",
+          "pm"
+        ]
       },
       {
-        "afterStep": 4,
-        "userDecisionRecorded": true
+        "type": "stage-result",
+        "from": "team-lead",
+        "to": [
+          "user"
+        ]
       }
     ]
   }
