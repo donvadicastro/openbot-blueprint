@@ -1,6 +1,7 @@
 {
   "id": "S32",
   "number": 32,
+  "runner": "stage",
   "title": "Area slices",
   "covers": [
     "FR-026"
@@ -20,14 +21,15 @@
   "steps": [
     {
       "actor": "bot:pm",
-      "action": "post",
-      "type": "brief-structure",
-      "to": [
-        "team-lead",
-        "qa"
-      ],
+      "action": "provider-receipt",
+      "role": "pm",
+      "step": "specify"
+    },
+    {
+      "actor": "bot:pm",
+      "action": "seed-brief",
+      "note": "r3 has no area tag",
       "payload": {
-        "briefRevision": "1",
         "items": [
           {
             "id": "r1",
@@ -44,32 +46,81 @@
             "areas": [
               "security"
             ]
+          },
+          {
+            "id": "r3",
+            "kind": "assumption",
+            "text": "Exports are small",
+            "areas": []
+          },
+          {
+            "id": "c1",
+            "kind": "acceptance-case",
+            "text": "Export lists tasks",
+            "areas": [
+              "functional"
+            ],
+            "requirement": "r1",
+            "expected": "A file with one row per task",
+            "caseKind": "primary"
           }
         ]
       }
-    },
-    {
-      "actor": "bot:pm",
-      "action": "submit-brief",
-      "note": "An item without an area tag"
     },
     {
       "actor": "bot:team-lead",
       "action": "post",
       "type": "review-request",
       "to": [
+        "pm",
         "qa"
       ],
       "payload": {
         "stage": "brief",
         "round": 1,
-        "work": "Review the security items",
+        "work": "$work",
         "areas": [
-          "security"
+          "functional"
         ],
         "items": [
-          "r2"
+          "r1"
         ]
+      }
+    },
+    {
+      "actor": "bot:pm",
+      "action": "post",
+      "type": "confidence-assessment",
+      "to": [
+        "team-lead"
+      ],
+      "payload": {
+        "stage": "brief",
+        "round": 1,
+        "score": 9,
+        "explanation": "The covered items are testable.",
+        "items": [
+          "r1"
+        ],
+        "inputDigest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      }
+    },
+    {
+      "actor": "bot:qa",
+      "action": "post",
+      "type": "confidence-assessment",
+      "to": [
+        "team-lead"
+      ],
+      "payload": {
+        "stage": "brief",
+        "round": 1,
+        "score": 9,
+        "explanation": "The covered items are testable.",
+        "items": [
+          "r1"
+        ],
+        "inputDigest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
       }
     },
     {
@@ -77,7 +128,6 @@
       "action": "post",
       "type": "review-finding",
       "to": [
-        "pm",
         "team-lead"
       ],
       "payload": {
@@ -87,32 +137,49 @@
         "reason": "Row authorization is not testable",
         "requestedChange": "Add a case",
         "owner": "pm",
-        "blocking": true
-      }
+        "blocking": false
+      },
+      "note": "A reviewer may raise a finding on an item outside their area"
+    },
+    {
+      "actor": "bot:team-lead",
+      "action": "post",
+      "type": "stage-result",
+      "to": [
+        "user"
+      ],
+      "payload": {
+        "stage": "brief",
+        "round": 1,
+        "mean": 9,
+        "participants": [
+          {
+            "role": "pm",
+            "score": 9
+          },
+          {
+            "role": "qa",
+            "score": 9
+          }
+        ],
+        "work": "$work"
+      },
+      "note": "The untagged item blocks presentation"
     }
   ],
   "expect": {
-    "incomplete": [
+    "refused": [
       {
-        "item": "untagged",
-        "reportedBefore": "review"
-      }
-    ],
-    "slices": [
-      {
-        "role": "qa",
-        "onlyItems": [
-          "r2"
-        ],
-        "referencesFullBrief": true
+        "step": 7,
+        "rule": "brief_coverage_gap"
       }
     ],
     "findings": [
       {
-        "item": "r2",
-        "accepted": true,
-        "reporter": "qa"
+        "id": "$step6",
+        "blocking": false
       }
-    ]
+    ],
+    "reviewRequestEntries": 1
   }
 }

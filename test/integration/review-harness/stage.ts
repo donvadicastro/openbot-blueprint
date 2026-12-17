@@ -377,6 +377,23 @@ async function runCase(database: ProductDatabase, actor: ProductActor, thread: {
       });
       outcomes.push({ step: index + 1, ok: true, created: 0 }); sent.push(undefined); continue;
     }
+    if (step.action === 'seed-brief') {
+      // The phase output path stores the typed brief; the harness stores the same rows for the work under review
+      await ensureWork();
+      const items = (step.payload?.items ?? []) as { id: string; kind: string; text: string; areas: string[]; requirement?: string; expected?: string; caseKind?: string }[];
+      await database.begin(async tx => {
+        const [source] = await tx.unsafe<{ id: string }>('select entry_id as id from bp_thread_entries where project_id=$1 and thread_id=$2 order by created_at limit 1', [projectId, threadId]);
+        await tx.unsafe(`insert into bp_brief_revisions(project_id,thread_id,revision,author_role,outcome,scope,digest,artifact_id,artifact_revision_id,source_entry_id)
+          values($1,$2,1,'pm','Fixture outcome','Fixture scope',$3,$4,$5,$6)`, [projectId, threadId, '2'.repeat(64), work.artifactId, work.revisionId, source.id]);
+        for (const item of items) {
+          await tx.unsafe(`insert into bp_brief_items(project_id,thread_id,revision,item_id,kind,text,area_tags,author_role,requirement_ref,conditions,action,expected,case_kind)
+            values($1,$2,1,$3,$4,$5,$6::text::jsonb,'pm',$7,$8,$9,$10,$11)`,
+          [projectId, threadId, item.id, item.kind, item.text, JSON.stringify(item.areas), item.requirement ?? null,
+            item.kind === 'acceptance-case' ? 'Fixture conditions' : null, item.kind === 'acceptance-case' ? 'Fixture action' : null, item.expected ?? null, item.caseKind ?? null]);
+        }
+      });
+      outcomes.push({ step: index + 1, ok: true, created: 0 }); sent.push(undefined); continue;
+    }
     if (step.action === 'finish-phase') {
       // The stage is acknowledged and nothing else is posted
       await advanceStage(scenario.setup.stage, true);
