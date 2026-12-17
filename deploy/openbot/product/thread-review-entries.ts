@@ -455,7 +455,7 @@ export async function readThreadReviews(tx: ProductQuery, thread: Thread, actor?
       from bp_pattern_decisions pattern where project_id=$1 and thread_id=$2 and stage='design' and round=$3`,
     [thread.projectId, thread.threadId, state.round.round]) : [];
     // The method each role applied, with the tool version and the evidence digest the provider recorded for this round
-    const methods = await tx.unsafe<{ role: string; step: string; tool: string; version: string; exitCode: number; evidence: string }>(`
+    const methods = !canReadWork ? [] : await tx.unsafe<{ role: string; step: string; tool: string; version: string; exitCode: number; evidence: string }>(`
       select m.role,m.method_step_id as step,m.tool_key as tool,m.tool_version as version,e.exit_code as "exitCode",left(m.result_digest,12) as evidence
       from bp_method_runs m join bp_phase_workspace_evidence e using(project_id,run_id,occurrence_id,tool_key,step)
       where m.project_id=$1 and m.thread_id=$2 and m.stage=$3 and m.round=$4
@@ -463,7 +463,7 @@ export async function readThreadReviews(tx: ProductQuery, thread: Thread, actor?
       select role,step_key,tool_key,tool_version,exit_code,left(result_digest,12) from bp_method_provider_receipts
       where project_id=$1 and thread_id=$2 and stage=$3 and round=$4
       order by 1,2`, [thread.projectId, thread.threadId, stage.id, state.round.round]);
-    const upgrades = stage.id === 'implementation' ? await tx.unsafe<{ id: string; dependency: string; toVersion: string; audit: string; userDecision: string | null }>(`
+    const upgrades = stage.id === 'implementation' && canReadWork ? await tx.unsafe<{ id: string; dependency: string; toVersion: string; audit: string; userDecision: string | null }>(`
       select e.entry_id as id,record->'payload'->>'dependency' as dependency,record->'payload'->>'toVersion' as "toVersion",record->'payload'->>'audit' as audit,
         (select decision.decision from bp_settled_decisions decision
           where (decision.project_id,decision.thread_id,decision.subject_entry_id)=(e.project_id,e.thread_id,e.entry_id)
