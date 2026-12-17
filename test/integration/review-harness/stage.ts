@@ -17,7 +17,7 @@ import type { ProductActor } from '/app/server/src/product/access.ts';
 import type { StageScenario } from './scenario.ts';
 
 /** The expectation keys this runner can check. A scenario that declares any other key is reported pending, never passed. */
-const supported = new Set(['refused', 'entries', 'deliveries', 'stateChange', 'newEntriesFromRejected', 'means', 'eligibility', 'participants', 'findings', 'blockers', 'userScoresRequested', 'mustNotHappen', 'acknowledgments', 'acknowledgmentRecords', 'handoffs', 'phaseStarts', 'duplicateWork', 'state', 'notices', 'approvals', 'rounds', 'afterStep', 'stages', 'silence', 'assessments', 'stageRounds', 'quiet', 'questions', 'briefText', 'reminders', 'awaiting', 'requestStates', 'reminderSkipped', 'inputHandoffs', 'receipts', 'reviewRequestEntries', 'manifestChanges', 'memory']);
+const supported = new Set(['refused', 'entries', 'deliveries', 'stateChange', 'newEntriesFromRejected', 'means', 'eligibility', 'participants', 'findings', 'blockers', 'userScoresRequested', 'mustNotHappen', 'acknowledgments', 'acknowledgmentRecords', 'handoffs', 'phaseStarts', 'duplicateWork', 'state', 'notices', 'approvals', 'rounds', 'afterStep', 'stages', 'silence', 'assessments', 'stageRounds', 'quiet', 'questions', 'briefText', 'reminders', 'awaiting', 'requestStates', 'reminderSkipped', 'inputHandoffs', 'receipts', 'reviewRequestEntries', 'manifestChanges', 'memory', 'memoryStatements']);
 
 /** The "must not happen" statements this runner can check. */
 const forbidden = new Set(['a phase start', 'a later stage opening', 'a stage advance', 'an acknowledgment record for any of the three replies']);
@@ -270,6 +270,8 @@ async function runCase(database: ProductDatabase, actor: ProductActor, thread: {
   let quietBaseline: number | undefined;
   const outcomes: StepOutcome[] = [];
   const memoryCounts = new Map<number, number>();
+  const memoryGuidance = new Map<number, string>();
+  const memoryIds = new Map<number, string>();
   let beforeRejection: string | undefined, afterRejection: string | undefined;
   const authored = async () => (await database.begin(tx => readThreadEntries(tx, projectId, threadId))).filter(entry => entry.authorKind !== 'system').length;
   for (const [index, step] of scenario.steps.entries()) {
@@ -418,16 +420,19 @@ async function runCase(database: ProductDatabase, actor: ProductActor, thread: {
     if (step.action === 'remember') {
       const source = sent[Number(/^\$step(\d+)$/.exec(String(step.payload?.source))?.[1]) - 1];
       if (!source) throw new Error(`Missing reference in ${scenario.id}: ${step.payload?.source}`);
-      let rule: string | undefined, entryId: string | undefined;
+      const replaced = step.payload?.replace ? memoryIds.get(Number(String(step.payload.replace).slice(5))) : undefined;
+      let rule: string | undefined, entryId: string | undefined, message: string | undefined;
       try {
         const saved = await database.begin(tx => changeBotMemory(tx, { ...thread, assignmentId: assignment(step.role!), channelId: thread.channelId ?? '' },
-          { action: 'remember', sourceEntryId: source, problem: String(step.payload?.problem), resolution: String(step.payload?.resolution), appliesWhen: String(step.payload?.appliesWhen) }));
+          { action: 'remember', sourceEntryId: source, problem: String(step.payload?.problem), resolution: String(step.payload?.resolution), appliesWhen: String(step.payload?.appliesWhen),
+            ...(replaced ? { replace: replaced } : {}), ...(step.payload?.reason ? { reason: String(step.payload.reason) } : {}) }));
         entryId = saved.statementEntryId;
+        memoryIds.set(index + 1, saved.entryId);
       } catch (error) {
         if (!(error instanceof Error && 'code' in error)) throw error;
-        rule = String(error.code);
+        rule = String(error.code); message = error.message;
       }
-      outcomes.push({ step: index + 1, ok: !rule, rule, entryId, created: rule ? 0 : 1 }); sent.push(entryId); continue;
+      outcomes.push({ step: index + 1, ok: !rule, rule, message, entryId, created: rule ? 0 : 1 }); sent.push(entryId); continue;
     }
     if (step.action === 'check-memory') {
       // What the role's bot loads for this project, or for another project that has the same role
@@ -438,7 +443,11 @@ async function runCase(database: ProductDatabase, actor: ProductActor, thread: {
         const [theirs] = await database.unsafe<{ id: string }>('select id from bp_assignments where project_id=$1 and role_key=$2', [other.projectId, step.role]);
         count = (await database.begin(tx => loadBotMemory(tx, other.projectId, theirs.id))).length
           + (await database.begin(tx => loadBotMemory(tx, other.projectId, assignment(step.role!)))).length;
-      } else count = (await database.begin(tx => loadBotMemory(tx, projectId, assignment(step.role!)))).length;
+      } else {
+        const rows = await database.begin(tx => loadBotMemory(tx, projectId, assignment(step.role!)));
+        count = rows.length;
+        memoryGuidance.set(index + 1, rows.map(row => row.guidance).join(' | '));
+      }
       memoryCounts.set(index + 1, count);
       outcomes.push({ step: index + 1, ok: true, created: 0 }); sent.push(undefined); continue;
     }
@@ -540,8 +549,18 @@ async function runCase(database: ProductDatabase, actor: ProductActor, thread: {
     const outcome = outcomes[wanted.step - 1];
     if (!outcome || outcome.ok !== wanted.allowed) issues.push(`The manifest change at step ${wanted.step} was ${outcome?.ok ? 'allowed' : `refused (${outcome?.rule})`}, not ${wanted.allowed ? 'allowed' : 'refused'}.`);
   }
+  for (const wanted of expect.memoryStatements ?? []) {
+    // The thread statement for a replacement names the entry it replaced and gives the reason
+    const statement = entries.find(entry => entry.id === sent[wanted.step - 1]);
+    const record = statement?.records.find(item => item.type === 'memory-statement');
+    if (!record || record.payload.replacedEntryId !== memoryIds.get(wanted.replaces)) issues.push(`The statement at step ${wanted.step} does not name the entry it replaced.`);
+    else if (wanted.reasonIncludes && !statement!.summary.includes(wanted.reasonIncludes)) issues.push(`The statement at step ${wanted.step} does not give the reason.`);
+  }
   for (const wanted of expect.memory ?? []) {
     if (memoryCounts.get(wanted.step) !== wanted.count) issues.push(`The memory read at step ${wanted.step} found ${memoryCounts.get(wanted.step)} entries, not ${wanted.count}.`);
+    const guidance = memoryGuidance.get(wanted.step) ?? '';
+    if (wanted.includes && !guidance.includes(wanted.includes)) issues.push(`The memory read at step ${wanted.step} does not hold "${wanted.includes}".`);
+    if (wanted.excludes && guidance.includes(wanted.excludes)) issues.push(`The memory read at step ${wanted.step} still holds "${wanted.excludes}".`);
   }
   for (const wanted of expect.receipts ?? []) {
     const [row] = await database.unsafe<{ tool: string; version: string; exit: number }>(`select tool_key as tool,tool_version as version,exit_code as exit from bp_method_provider_receipts
