@@ -16,76 +16,87 @@
   },
   "steps": [
     {
+      "actor": "user",
+      "action": "post-text",
+      "text": "Draft the brief for the export feature",
+      "note": "The user's instruction the handoffs refer to"
+    },
+    {
       "actor": "bot:team-lead",
       "action": "post",
-      "type": "phase-assignment",
+      "type": "input-handoff",
       "to": [
         "pm"
       ],
       "payload": {
-        "stage": "brief",
-        "phase": "brief",
-        "role": "pm",
-        "work": "Draft the brief",
-        "acknowledgmentEntryId": "$user1"
+        "sourceType": "direct-report-guidance",
+        "sourceRef": "$step1",
+        "guidance": "Cover the empty export case"
       },
-      "note": "Source type: direct-report-guidance, TEAM_LEAD to PM"
+      "note": "TEAM_LEAD guidance to its direct report PM"
     },
     {
       "actor": "bot:team-lead",
-      "action": "relay",
+      "action": "post",
+      "type": "input-handoff",
       "to": [
         "engineer"
       ],
-      "sourceType": "direct-report-guidance",
+      "payload": {
+        "sourceType": "direct-report-guidance",
+        "sourceRef": "$step1",
+        "guidance": "Start the code"
+      },
       "note": "TEAM_LEAD guidance to a role that is not a direct report"
     },
     {
       "actor": "bot:pm",
-      "action": "relay",
+      "action": "post",
+      "type": "input-handoff",
       "to": [
         "qa"
       ],
-      "sourceType": "user-instruction",
-      "sourceReference": "$user1",
+      "payload": {
+        "sourceType": "user-instruction",
+        "sourceRef": "$step1"
+      },
       "note": "An attributed handoff"
     },
     {
       "actor": "bot:pm",
-      "action": "relay",
+      "action": "post",
+      "type": "input-handoff",
       "to": [
         "qa"
       ],
-      "sourceType": "confirmed-decision",
-      "sourceReference": "unconfirmed-proposal",
+      "payload": {
+        "sourceType": "confirmed-decision",
+        "sourceRef": "unconfirmed-proposal"
+      },
       "note": "A proposal nobody confirmed"
     }
   ],
   "expect": {
-    "handoffs": [
+    "refused": [
       {
-        "step": 1,
-        "accepted": true,
-        "type": "direct-report-guidance"
-      },
-      {
-        "step": 2,
-        "accepted": false,
+        "step": 3,
         "rule": "guidance-not-authorized"
       },
       {
-        "step": 3,
-        "accepted": true,
-        "attributed": true
-      },
-      {
-        "step": 4,
-        "accepted": false,
+        "step": 5,
         "rule": "reference-unresolved"
       }
     ],
-    "mustNotHappen": [
-      "a dependent step advancing on an unconfirmed proposal"
+    "inputHandoffs": [
+      {
+        "recipient": "pm",
+        "type": "direct-report-guidance"
+      },
+      {
+        "recipient": "qa",
+        "type": "user-instruction"
+      }
     ]
-  }
+  },
+  "runner": "stage"
 }

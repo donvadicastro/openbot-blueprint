@@ -15,7 +15,7 @@ import type { ProductActor } from '/app/server/src/product/access.ts';
 import type { StageScenario } from './scenario.ts';
 
 /** The expectation keys this runner can check. A scenario that declares any other key is reported pending, never passed. */
-const supported = new Set(['refused', 'entries', 'deliveries', 'stateChange', 'newEntriesFromRejected', 'means', 'eligibility', 'participants', 'findings', 'blockers', 'userScoresRequested', 'mustNotHappen', 'acknowledgments', 'acknowledgmentRecords', 'handoffs', 'phaseStarts', 'duplicateWork', 'state', 'notices', 'approvals', 'rounds', 'afterStep', 'stages', 'silence', 'assessments', 'stageRounds', 'quiet', 'questions', 'briefText', 'reminders', 'awaiting', 'requestStates', 'reminderSkipped']);
+const supported = new Set(['refused', 'entries', 'deliveries', 'stateChange', 'newEntriesFromRejected', 'means', 'eligibility', 'participants', 'findings', 'blockers', 'userScoresRequested', 'mustNotHappen', 'acknowledgments', 'acknowledgmentRecords', 'handoffs', 'phaseStarts', 'duplicateWork', 'state', 'notices', 'approvals', 'rounds', 'afterStep', 'stages', 'silence', 'assessments', 'stageRounds', 'quiet', 'questions', 'briefText', 'reminders', 'awaiting', 'requestStates', 'reminderSkipped', 'inputHandoffs']);
 
 /** The "must not happen" statements this runner can check. */
 const forbidden = new Set(['a phase start', 'a later stage opening', 'a stage advance', 'an acknowledgment record for any of the three replies']);
@@ -276,7 +276,9 @@ async function runCase(database: ProductDatabase, actor: ProductActor, thread: {
         code = String(error.code);
       }
       outcomes.push({ step: index + 1, ok: !code, rule: code, created: await authored() - before });
-      sent.push(undefined);
+      // The user's entry can be named by later steps
+      const [userEntry] = await database.unsafe<{ entryId: string }>(`select entry_id as "entryId" from bp_thread_entries where project_id=$1 and thread_id=$2 and author_kind='user' order by created_at desc limit 1`, [projectId, target]);
+      sent.push(code ? undefined : userEntry?.entryId);
       continue;
     }
     if (step.action === 'advance-stages-in-order') {
@@ -609,6 +611,14 @@ async function runCase(database: ProductDatabase, actor: ProductActor, thread: {
       if (expect.awaiting.showsAge && !row.requests.every(request => typeof request.ageMinutes === 'number')) issues.push('The awaiting-reply entry does not show how long each request has waited.');
       if (expect.awaiting.names && !row.requests.some(request => request.recipient === expect.awaiting.names)) issues.push(`The awaiting-reply entry does not name ${expect.awaiting.names}.`);
     }
+  }
+  if (expect.inputHandoffs) {
+    const rows = await database.unsafe<{ recipient: string; type: string; reference: string }>('select recipient_role as recipient,source_type as type,source_reference as reference from bp_input_handoffs h where project_id=$1 and thread_id=$2 order by (select created_at from bp_thread_entries e where (e.project_id,e.thread_id,e.entry_id)=(h.project_id,h.thread_id,h.source_entry_id)), recipient_role', [projectId, threadId]);
+    const wanted = expect.inputHandoffs as { recipient: string; type: string }[];
+    if (JSON.stringify(rows.map(row => [row.recipient, row.type])) !== JSON.stringify(wanted.map(item => [item.recipient, item.type]))) {
+      issues.push(`The recorded handoffs are ${rows.map(row => `${row.recipient}:${row.type}`).join(', ') || 'none'}, not ${wanted.map(item => `${item.recipient}:${item.type}`).join(', ')}.`);
+    }
+    for (const row of rows) if (!row.reference) issues.push(`A ${row.type} handoff to ${row.recipient} names no source.`);
   }
   if (expect.reminderSkipped) {
     // The next claim closes reminders whose request was answered. The claim is rolled back so no other delivery is taken.
