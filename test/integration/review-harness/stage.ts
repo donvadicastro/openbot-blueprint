@@ -1,14 +1,17 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { acceptReviewEntry, acceptUserReviewControl, readThreadReviews } from '/app/server/src/product/thread-review-entries.ts';
-import { readEntryConfig, readThreadEntries } from '/app/server/src/product/thread-entries.ts';
+import { acceptEntry, readEntryConfig, readThreadEntries } from '/app/server/src/product/thread-entries.ts';
 import { acceptTeamLeadMessage } from '/app/server/src/product/team-lead-threads.ts';
+import { readThreadBotBinding, sendThreadBotMessage } from '/app/server/src/product/thread-bot-turns.ts';
+import { recordReply } from '/app/server/src/product/thread-deliveries.ts';
+import { requireStageAdvanced } from '/app/server/src/product/stage-gate.ts';
 import { composeSummary } from '/app/server/src/product/message-types.ts';
 import type { ProductDatabase } from '/app/server/src/product/store.ts';
 import type { ProductActor } from '/app/server/src/product/access.ts';
 import type { StageScenario } from './scenario.ts';
 
 /** The expectation keys this runner can check. A scenario that declares any other key is reported pending, never passed. */
-const supported = new Set(['refused', 'entries', 'deliveries', 'stateChange', 'newEntriesFromRejected', 'means', 'eligibility', 'participants', 'findings', 'blockers', 'userScoresRequested', 'mustNotHappen', 'acknowledgments']);
+const supported = new Set(['refused', 'entries', 'deliveries', 'stateChange', 'newEntriesFromRejected', 'means', 'eligibility', 'participants', 'findings', 'blockers', 'userScoresRequested', 'mustNotHappen', 'acknowledgments', 'acknowledgmentRecords', 'handoffs', 'phaseStarts']);
 
 /** The "must not happen" statements this runner can check. */
 const forbidden = new Set(['a phase start', 'a later stage opening', 'a stage advance', 'an acknowledgment record for any of the three replies']);
@@ -113,6 +116,49 @@ async function runCase(database: ProductDatabase, actor: ProductActor, thread: {
       if (!(error instanceof Error && 'code' in error && error.code === 'review_incomplete')) throw error;
     }
   };
+  // A workflow run linked to the thread, waiting at the phase the reviewed stage unlocks for its assignment
+  let runSeeded = false;
+  const ensureRun = async () => {
+    if (runSeeded) return;
+    runSeeded = true;
+    await database.begin(async tx => {
+      const [project] = await tx.unsafe<{ key: string; version: string; definition: { business: { workflows: { id: string; startPhase: string; phases: { id: string; action?: string }[] }[]; reviewStages: { id: string; sourcePhase: string; unlocks: string[] }[]; actions: { id: string; role: string }[] } } }>(
+        `select p.blueprint_key as key,p.blueprint_version as version,b.definition from bp_projects p
+         join bp_blueprint_versions b on (p.blueprint_key,p.blueprint_version)=(b.blueprint_key,b.version) where p.id=$1`, [projectId]);
+      const workflow = project.definition.business.workflows.find(item => item.id === 'feature-development')!;
+      const source = project.definition.business.reviewStages.find(stage => stage.id === scenario.setup.stage)!.unlocks[0];
+      const action = workflow.phases.find(phase => phase.id === source)!.action!;
+      const responsible = project.definition.business.actions.find(item => item.id === action)!.role;
+      const itemId = randomUUID(), runId = randomUUID(), occurrenceId = randomUUID();
+      const plan = { workflow, reviewed: true };
+      await tx.unsafe('insert into bp_work_items(project_id,id,native_channel_id,requested_by,request) values($1,$2,$3,$4,$5)', [projectId, itemId, thread.channelId, actor.id, 'Fixture request']);
+      await tx.unsafe('insert into bp_team_lead_thread_work(project_id,thread_id,work_item_id) values($1,$2,$3)', [projectId, threadId, itemId]);
+      await tx.unsafe(`insert into bp_workflow_runs(project_id,id,work_item_id,blueprint_key,blueprint_version,workflow_key,plan_digest,plan,current_phase,state)
+        values($1,$2,$3,$4,$5,$6,$7,$8::text::jsonb,$9,'Running')`, [projectId, runId, itemId, project.key, project.version, workflow.id, createHash('sha256').update(JSON.stringify(plan)).digest('hex'), JSON.stringify(plan), source]);
+      await tx.unsafe(`insert into bp_phase_occurrences(project_id,run_id,id,phase_key,occurrence,action_key,assignment_id,operation_key)
+        values($1,$2,$3,$4,1,$5,$6,$7)`, [projectId, runId, occurrenceId, source, action, assignment(responsible), `${runId}:1`]);
+      await tx.unsafe("insert into bp_action_attempts(project_id,run_id,occurrence_id,attempt,state) values($1,$2,$3,1,'Running')", [projectId, runId, occurrenceId]);
+    });
+  };
+  // A bot's assignment is a reply to a delivery it has claimed, so the fixture sends the bot a request and claims it
+  const sendAsClaimed = async (role: string, send: (delivery: { projectId: string; id: string; threadId: string; entryId: string; assignmentId: string; claimId: string }, binding: Awaited<ReturnType<typeof readThreadBotBinding>>, tx: Parameters<Parameters<typeof database.begin>[0]>[0]) => Promise<unknown>) => {
+    const prompt = await database.begin(tx => acceptEntry(tx, config, { ...thread, author: lead, recipients: [{ kind: 'bot', assignmentId: assignment(role) }], summary: 'Fixture request for this role.' }));
+    if (!prompt.ok) throw new Error('The fixture request was refused.');
+    const [claimed] = await database.unsafe<{ projectId: string; id: string; threadId: string; entryId: string; assignmentId: string; claimId: string }>(`
+      update bp_thread_deliveries set state='Running',attempts=attempts+1,claim_id=$3,lease_until=now()+interval '40 minutes'
+      where project_id=$1 and entry_id=$2 returning project_id as "projectId",id,thread_id as "threadId",entry_id as "entryId",recipient_assignment_id as "assignmentId",claim_id as "claimId"`,
+    [projectId, prompt.entryId, randomUUID()]);
+    return database.begin(async tx => {
+      const binding = await readThreadBotBinding(tx, claimed);
+      const outcome = await send(claimed, binding, tx);
+      return outcome;
+    }).then(async outcome => {
+      // Only an accepted reply closes the delivery
+      const replyEntryId = (outcome as { entryId?: string }).entryId;
+      if (replyEntryId) await database.begin(tx => recordReply(tx, { ...claimed, deliveryId: claimed.id, replyEntryId }));
+      return outcome;
+    });
+  };
   const outcomes: StepOutcome[] = [];
   let beforeRejection: string | undefined, afterRejection: string | undefined;
   const authored = async () => (await database.begin(tx => readThreadEntries(tx, projectId, threadId))).filter(entry => entry.authorKind !== 'system').length;
@@ -142,13 +188,31 @@ async function runCase(database: ProductDatabase, actor: ProductActor, thread: {
     if (step.actor === 'user') await present();
     const payload = expand(step.payload ?? {});
     const record = { type: step.type, payload };
+    if (step.type === 'phase-assignment') {
+      await ensureRun();
+      let sentEntry: string | undefined, rejected: string | undefined, created = 0;
+      try {
+        await sendAsClaimed(step.actor.replace('bot:', ''), async (delivery, binding, tx) => {
+          const reply = await sendThreadBotMessage(tx, actor, delivery, { recipients: step.to!, summary: step.text ?? 'Assigning the next phase.', records: [record], confidence: { score: 9, explanation: 'The assignment follows the acknowledged stage.' } }, binding);
+          if (!reply.message.ok) rejected = reply.message.rejection.code;
+          else { sentEntry = reply.message.entryId; created = reply.message.created ? 1 : 0; }
+          return reply.message.ok ? { entryId: reply.message.entryId } : {};
+        });
+      } catch (error) {
+        if (!(error instanceof Error && 'code' in error)) throw error;
+        rejected = String(error.code);
+      }
+      outcomes.push({ step: index + 1, ok: !rejected, rule: rejected, entryId: sentEntry, created });
+      sent.push(sentEntry);
+      continue;
+    }
     const before = await reviews();
     const authoredBefore = await authored();
     const role = step.actor.replace('bot:', '');
     let result: { ok: true; entryId: string } | { ok: false; rejection: { code: string; rule: string } } | undefined, code: string | undefined, message: string | undefined;
     try {
       result = step.actor === 'user'
-        ? await database.begin(tx => acceptUserReviewControl(tx, actor, thread, { key: randomUUID(), type: step.type!, payload }, assignment('team-lead'))) as typeof result
+        ? await database.begin(tx => acceptUserReviewControl(tx, actor, thread, { key: createHash('sha256').update(JSON.stringify([step.type, payload])).digest('hex').slice(0, 40), type: step.type!, payload }, assignment('team-lead'))) as typeof result
         : await database.begin(tx => acceptReviewEntry(tx, actor, {
           ...thread, author: { kind: 'bot', assignmentId: assignment(role), role }, idempotencyKey: randomUUID(),
           recipients: recipients(step.to!), records: [record], summary: summaryOf(step.text, record),
@@ -248,6 +312,23 @@ async function runCase(database: ProductDatabase, actor: ProductActor, thread: {
       const [row] = await database.unsafe<{ count: string }>('select count(*) from bp_phase_occurrences where project_id=$1', [projectId]);
       if (Number(row.count) > 0) issues.push('A phase started.');
     }
+  }
+  if (expect.acknowledgmentRecords !== undefined) {
+    const [row] = await database.unsafe<{ count: string }>("select count(*) from bp_stage_outcomes where project_id=$1 and thread_id=$2 and action='acknowledge'", [projectId, threadId]);
+    if (Number(row.count) !== expect.acknowledgmentRecords) issues.push(`${row.count} acknowledgments were recorded, not ${expect.acknowledgmentRecords}.`);
+  }
+  const assignments = await database.unsafe<{ phase: string; stage: string; round: number; caseIds: unknown }>(
+    'select phase,stage,round,case_ids as "caseIds" from bp_phase_assignments where project_id=$1 and thread_id=$2', [projectId, threadId]);
+  for (const wanted of expect.phaseStarts ?? []) {
+    const count = assignments.filter(item => item.phase === wanted.phase).length;
+    if (count !== wanted.count) issues.push(`The ${wanted.phase} phase started ${count} times, not ${wanted.count}.`);
+  }
+  // The handoff the gate gives the next phase names the stage, round and cases; a repeat names the same ones
+  for (const wanted of expect.handoffs ?? []) {
+    if (assignments.length !== wanted.count) issues.push(`${assignments.length} handoffs were recorded, not ${wanted.count}.`);
+    const handoff = await database.begin(tx => requireStageAdvanced(tx, thread, scenario.setup.stage));
+    if (handoff.stage !== wanted.names.stage || handoff.round !== wanted.names.round) issues.push(`The handoff names ${handoff.stage} round ${handoff.round}.`);
+    if (wanted.names.cases && !Array.isArray(handoff.caseIds)) issues.push('The handoff does not name the cases.');
   }
   // The user never scores: no score from the user and no request for one
   if (expect.userScoresRequested !== undefined) {

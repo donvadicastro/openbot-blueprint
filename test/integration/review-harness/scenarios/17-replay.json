@@ -11,8 +11,10 @@
     "round": 1,
     "participants": [
       "pm",
-      "qa"
+      "qa",
+      "architect"
     ],
+    "presented": true,
     "extraRoles": [
       "architect"
     ]
@@ -55,6 +57,25 @@
       }
     },
     {
+      "actor": "bot:architect",
+      "action": "post",
+      "type": "confidence-assessment",
+      "to": [
+        "team-lead"
+      ],
+      "payload": {
+        "stage": "brief",
+        "round": 1,
+        "score": 9,
+        "explanation": "The cases cover the stated scope.",
+        "items": [
+          "r1"
+        ],
+        "inputDigest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "note": "The architect joined the round, so the next owner is addressable and scores too"
+    },
+    {
       "actor": "user",
       "action": "post",
       "type": "stage-acknowledgment",
@@ -91,7 +112,7 @@
         "phase": "design",
         "role": "architect",
         "work": "Design the export",
-        "acknowledgmentEntryId": "$step3"
+        "acknowledgmentEntryId": "$step4"
       }
     },
     {
@@ -106,7 +127,7 @@
         "phase": "design",
         "role": "architect",
         "work": "Design the export",
-        "acknowledgmentEntryId": "$step3"
+        "acknowledgmentEntryId": "$step4"
       },
       "note": "Retried assignment"
     }
@@ -129,5 +150,6 @@
         "count": 1
       }
     ]
-  }
+  },
+  "runner": "stage"
 }
