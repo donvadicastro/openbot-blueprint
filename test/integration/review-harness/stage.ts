@@ -4,6 +4,7 @@ import { acceptEntry, readEntryConfig, readThreadEntries } from '/app/server/src
 import { acceptTeamLeadMessage } from '/app/server/src/product/team-lead-threads.ts';
 import { readThreadBotBinding, sendThreadBotMessage } from '/app/server/src/product/thread-bot-turns.ts';
 import { postAwaitingThreadReplies } from '/app/server/src/product/thread-bot-turns.ts';
+import { changeBotMemory, loadBotMemory } from '/app/server/src/product/bot-memory.ts';
 import { requireCommandDependencyApproval } from '/app/server/src/product/dependency-decisions.ts';
 import { claimDelivery, recordReply } from '/app/server/src/product/thread-deliveries.ts';
 import { requireApprovedRelease } from '/app/server/src/product/release-effect.ts';
@@ -16,7 +17,7 @@ import type { ProductActor } from '/app/server/src/product/access.ts';
 import type { StageScenario } from './scenario.ts';
 
 /** The expectation keys this runner can check. A scenario that declares any other key is reported pending, never passed. */
-const supported = new Set(['refused', 'entries', 'deliveries', 'stateChange', 'newEntriesFromRejected', 'means', 'eligibility', 'participants', 'findings', 'blockers', 'userScoresRequested', 'mustNotHappen', 'acknowledgments', 'acknowledgmentRecords', 'handoffs', 'phaseStarts', 'duplicateWork', 'state', 'notices', 'approvals', 'rounds', 'afterStep', 'stages', 'silence', 'assessments', 'stageRounds', 'quiet', 'questions', 'briefText', 'reminders', 'awaiting', 'requestStates', 'reminderSkipped', 'inputHandoffs', 'receipts', 'reviewRequestEntries', 'manifestChanges']);
+const supported = new Set(['refused', 'entries', 'deliveries', 'stateChange', 'newEntriesFromRejected', 'means', 'eligibility', 'participants', 'findings', 'blockers', 'userScoresRequested', 'mustNotHappen', 'acknowledgments', 'acknowledgmentRecords', 'handoffs', 'phaseStarts', 'duplicateWork', 'state', 'notices', 'approvals', 'rounds', 'afterStep', 'stages', 'silence', 'assessments', 'stageRounds', 'quiet', 'questions', 'briefText', 'reminders', 'awaiting', 'requestStates', 'reminderSkipped', 'inputHandoffs', 'receipts', 'reviewRequestEntries', 'manifestChanges', 'memory']);
 
 /** The "must not happen" statements this runner can check. */
 const forbidden = new Set(['a phase start', 'a later stage opening', 'a stage advance', 'an acknowledgment record for any of the three replies']);
@@ -30,7 +31,8 @@ type StepOutcome = { step: number; ok: boolean; rule?: string; message?: string;
  * Runs a scenario as a thread of typed messages against the real review code and compares what the thread, the deliveries
  * and the stage state show with what the scenario expects.
  */
-async function runCase(database: ProductDatabase, actor: ProductActor, thread: { projectId: string; threadId: string; channelId?: string }, scenario: StageScenario) {
+async function runCase(database: ProductDatabase, actor: ProductActor, thread: { projectId: string; threadId: string; channelId?: string }, scenario: StageScenario,
+  fresh?: (label: string) => Promise<{ projectId: string; threadId: string; channelId?: string }>) {
   const unsupported = Object.entries(scenario.expect).flatMap(([key, value]) => {
     if (!supported.has(key)) return [key];
     if (key === 'acknowledgments') return [];
@@ -267,6 +269,7 @@ async function runCase(database: ProductDatabase, actor: ProductActor, thread: {
   const countDeliveries = async () => Number((await database.unsafe<{ count: string }>('select count(*) from bp_thread_deliveries where project_id=$1 and thread_id=$2', [projectId, threadId]))[0].count);
   let quietBaseline: number | undefined;
   const outcomes: StepOutcome[] = [];
+  const memoryCounts = new Map<number, number>();
   let beforeRejection: string | undefined, afterRejection: string | undefined;
   const authored = async () => (await database.begin(tx => readThreadEntries(tx, projectId, threadId))).filter(entry => entry.authorKind !== 'system').length;
   for (const [index, step] of scenario.steps.entries()) {
@@ -406,6 +409,39 @@ async function runCase(database: ProductDatabase, actor: ProductActor, thread: {
       }
       outcomes.push({ step: index + 1, ok: !rule, rule, message, created: 0 }); sent.push(undefined); continue;
     }
+    if (step.action === 'post-text-to') {
+      // A user message addressed to one role, the kind of feedback that role may remember
+      const entry = await database.begin(tx => acceptEntry(tx, config, { ...thread, author: { kind: 'user', userId: actor.id }, recipients: recipients(step.to!), summary: step.text }));
+      if (!entry.ok) throw new Error(`The fixture message was refused: ${entry.rejection.rule}`);
+      outcomes.push({ step: index + 1, ok: true, entryId: entry.entryId, created: 1 }); sent.push(entry.entryId); continue;
+    }
+    if (step.action === 'remember') {
+      const source = sent[Number(/^\$step(\d+)$/.exec(String(step.payload?.source))?.[1]) - 1];
+      if (!source) throw new Error(`Missing reference in ${scenario.id}: ${step.payload?.source}`);
+      let rule: string | undefined, entryId: string | undefined;
+      try {
+        const saved = await database.begin(tx => changeBotMemory(tx, { ...thread, assignmentId: assignment(step.role!), channelId: thread.channelId ?? '' },
+          { action: 'remember', sourceEntryId: source, problem: String(step.payload?.problem), resolution: String(step.payload?.resolution), appliesWhen: String(step.payload?.appliesWhen) }));
+        entryId = saved.statementEntryId;
+      } catch (error) {
+        if (!(error instanceof Error && 'code' in error)) throw error;
+        rule = String(error.code);
+      }
+      outcomes.push({ step: index + 1, ok: !rule, rule, entryId, created: rule ? 0 : 1 }); sent.push(entryId); continue;
+    }
+    if (step.action === 'check-memory') {
+      // What the role's bot loads for this project, or for another project that has the same role
+      let count: number;
+      if (step.payload?.project === 'other') {
+        if (!fresh) throw new Error(`${scenario.id} needs a second project.`);
+        const other = await fresh('other');
+        const [theirs] = await database.unsafe<{ id: string }>('select id from bp_assignments where project_id=$1 and role_key=$2', [other.projectId, step.role]);
+        count = (await database.begin(tx => loadBotMemory(tx, other.projectId, theirs.id))).length
+          + (await database.begin(tx => loadBotMemory(tx, other.projectId, assignment(step.role!)))).length;
+      } else count = (await database.begin(tx => loadBotMemory(tx, projectId, assignment(step.role!)))).length;
+      memoryCounts.set(index + 1, count);
+      outcomes.push({ step: index + 1, ok: true, created: 0 }); sent.push(undefined); continue;
+    }
     if (step.action === 'finish-phase') {
       // The stage is acknowledged and nothing else is posted
       await advanceStage(scenario.setup.stage, true);
@@ -503,6 +539,9 @@ async function runCase(database: ProductDatabase, actor: ProductActor, thread: {
   for (const wanted of expect.manifestChanges ?? []) {
     const outcome = outcomes[wanted.step - 1];
     if (!outcome || outcome.ok !== wanted.allowed) issues.push(`The manifest change at step ${wanted.step} was ${outcome?.ok ? 'allowed' : `refused (${outcome?.rule})`}, not ${wanted.allowed ? 'allowed' : 'refused'}.`);
+  }
+  for (const wanted of expect.memory ?? []) {
+    if (memoryCounts.get(wanted.step) !== wanted.count) issues.push(`The memory read at step ${wanted.step} found ${memoryCounts.get(wanted.step)} entries, not ${wanted.count}.`);
   }
   for (const wanted of expect.receipts ?? []) {
     const [row] = await database.unsafe<{ tool: string; version: string; exit: number }>(`select tool_key as tool,tool_version as version,exit_code as exit from bp_method_provider_receipts
@@ -778,7 +817,7 @@ async function runCase(database: ProductDatabase, actor: ProductActor, thread: {
 export async function runStage(database: ProductDatabase, actor: ProductActor, thread: { projectId: string; threadId: string; channelId?: string }, scenario: StageScenario,
   fresh?: (label: string) => Promise<{ projectId: string; threadId: string; channelId?: string }>) {
   const variants = scenario.variants ?? [];
-  if (!variants.length) return runCase(database, actor, thread, scenario);
+  if (!variants.length) return runCase(database, actor, thread, scenario, fresh);
   const wanted = (scenario.expect.acknowledgments ?? []) as { case: string; recorded: boolean }[];
   const issues: string[] = [];
   const cases: { name: string; status: string; recorded?: boolean; issues?: string[]; unsupported?: string[] }[] = [];
