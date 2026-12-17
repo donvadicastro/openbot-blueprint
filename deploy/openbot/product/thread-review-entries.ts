@@ -7,7 +7,7 @@ import { contentDigest } from './store.js';
 import { acceptEntry, readEntryConfig, type EntryInput } from './thread-entries.js';
 import { readThreadRevisions } from './thread-specialist-data.js';
 import { composeSummary } from './message-types.js';
-import { returnStagesToReview } from './brief-structure.js';
+import { readReviewSlice, recordReviewSlices, returnStagesToReview, type ReviewSlice } from './brief-structure.js';
 import { recordPatternDecision, requirePatternDecisions } from './pattern-decisions.js';
 import { requireMethodEvidence } from './method-evidence.js';
 import { readUpgradeRequest, recordDependencyApproval, recordReuseDecision, recordUpgradeDecision } from './dependency-decisions.js';
@@ -68,6 +68,14 @@ export async function acceptReviewEntry(tx: ProductQuery, actor: ProductActor, i
       await requireMethodEvidence(tx, input, method, state.round.round);
     }
   }
+  // A brief review request carries only the items that match the areas it names, and no item may be untagged
+  let slice: ReviewSlice | undefined;
+  const sliceRequest = stage?.id === 'brief' ? managed.find(record => record.type === 'review-request') : undefined;
+  const sliceWork = sliceRequest?.payload.work as { revisionId?: string } | undefined;
+  if (sliceRequest && typeof sliceWork?.revisionId === 'string') {
+    slice = await readReviewSlice(tx, input, sliceWork.revisionId, Array.isArray(sliceRequest.payload.areas) ? sliceRequest.payload.areas as string[] : [],
+      Array.isArray(sliceRequest.payload.items) ? sliceRequest.payload.items as string[] : []);
+  }
   const recipients = await tx.unsafe<{ id: string; role: string }>(`
     select id,role_key as role from bp_assignments where project_id=$1 and native_bot_id is not null`, [input.projectId]);
   const addressedRoles = input.recipients.flatMap(recipient => recipient.kind === 'bot'
@@ -119,6 +127,7 @@ export async function acceptReviewEntry(tx: ProductQuery, actor: ProductActor, i
     if (record.type === 'blocking-question') await recordBlockingQuestion(tx, input, accepted.entryId, record.payload);
     if (record.type === 'pattern-decision') await recordPatternDecision(tx, input, accepted.entryId,
       input.author.kind === 'bot' ? input.author.role : '', record.payload);
+    if (record.type === 'review-request' && slice) await recordReviewSlices(tx, input, accepted.entryId, slice, addressedRoles);
     if (record.type === 'reuse-decision') await recordReuseDecision(tx, input, accepted.entryId,
       input.author.kind === 'bot' ? input.author.role : '', record.payload);
     if (record.type === 'dependency-approval') await recordDependencyApproval(tx, input, accepted.entryId,

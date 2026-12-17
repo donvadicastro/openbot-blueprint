@@ -18,7 +18,7 @@ import type { ProductActor } from '/app/server/src/product/access.ts';
 import type { StageScenario } from './scenario.ts';
 
 /** The expectation keys this runner can check. A scenario that declares any other key is reported pending, never passed. */
-const supported = new Set(['refused', 'entries', 'deliveries', 'stateChange', 'newEntriesFromRejected', 'means', 'eligibility', 'participants', 'findings', 'blockers', 'userScoresRequested', 'mustNotHappen', 'acknowledgments', 'acknowledgmentRecords', 'handoffs', 'phaseStarts', 'duplicateWork', 'state', 'notices', 'approvals', 'rounds', 'afterStep', 'stages', 'silence', 'assessments', 'stageRounds', 'quiet', 'questions', 'briefText', 'reminders', 'awaiting', 'requestStates', 'reminderSkipped', 'inputHandoffs', 'receipts', 'reviewRequestEntries', 'manifestChanges', 'memory', 'memoryStatements', 'turns', 'migration', 'migrationEntries']);
+const supported = new Set(['refused', 'entries', 'deliveries', 'stateChange', 'newEntriesFromRejected', 'means', 'eligibility', 'participants', 'findings', 'blockers', 'userScoresRequested', 'mustNotHappen', 'acknowledgments', 'acknowledgmentRecords', 'handoffs', 'phaseStarts', 'duplicateWork', 'state', 'notices', 'approvals', 'rounds', 'afterStep', 'stages', 'silence', 'assessments', 'stageRounds', 'quiet', 'questions', 'briefText', 'reminders', 'awaiting', 'requestStates', 'reminderSkipped', 'inputHandoffs', 'receipts', 'reviewRequestEntries', 'manifestChanges', 'memory', 'memoryStatements', 'turns', 'migration', 'migrationEntries', 'slices']);
 
 /** The "must not happen" statements this runner can check. */
 const forbidden = new Set(['a phase start', 'a later stage opening', 'a stage advance', 'an acknowledgment record for any of the three replies']);
@@ -405,16 +405,20 @@ async function runCase(database: ProductDatabase, actor: ProductActor, thread: {
     if (step.action === 'seed-brief') {
       // The phase output path stores the typed brief; the harness stores the same rows for the work under review
       await ensureWork();
+      const revision = Number(step.payload?.revision ?? 1);
+      // A later brief revision belongs to a later revision of the same work
+      const revisionId = revision === 1 ? work.revisionId : `${work.revisionId}-${revision}`;
+      if (revision > 1) await database.unsafe('insert into bp_artifact_revisions(project_id,artifact_id,id,digest,payload,created_by) values($1,$2,$3,$3,$4::text::jsonb,$5)', [projectId, work.artifactId, revisionId, '{}', actor.id]);
       const items = (step.payload?.items ?? []) as { id: string; kind: string; text: string; areas: string[]; requirement?: string; expected?: string; caseKind?: string }[];
       await database.begin(async tx => {
         const [source] = await tx.unsafe<{ id: string }>('select entry_id as id from bp_thread_entries where project_id=$1 and thread_id=$2 order by created_at limit 1', [projectId, threadId]);
         await tx.unsafe(`insert into bp_brief_revisions(project_id,thread_id,revision,author_role,outcome,scope,digest,artifact_id,artifact_revision_id,source_entry_id)
-          values($1,$2,1,'pm','Fixture outcome','Fixture scope',$3,$4,$5,$6)`, [projectId, threadId, '2'.repeat(64), work.artifactId, work.revisionId, source.id]);
+          values($1,$2,$7,'pm','Fixture outcome','Fixture scope',$3,$4,$5,$6)`, [projectId, threadId, String(revision).repeat(64).slice(0, 64), work.artifactId, revisionId, source.id, revision]);
         for (const item of items) {
           await tx.unsafe(`insert into bp_brief_items(project_id,thread_id,revision,item_id,kind,text,area_tags,author_role,requirement_ref,conditions,action,expected,case_kind)
-            values($1,$2,1,$3,$4,$5,$6::text::jsonb,'pm',$7,$8,$9,$10,$11)`,
+            values($1,$2,$12,$3,$4,$5,$6::text::jsonb,'pm',$7,$8,$9,$10,$11)`,
           [projectId, threadId, item.id, item.kind, item.text, JSON.stringify(item.areas), item.requirement ?? null,
-            item.kind === 'acceptance-case' ? 'Fixture conditions' : null, item.kind === 'acceptance-case' ? 'Fixture action' : null, item.expected ?? null, item.caseKind ?? null]);
+            item.kind === 'acceptance-case' ? 'Fixture conditions' : null, item.kind === 'acceptance-case' ? 'Fixture action' : null, item.expected ?? null, item.caseKind ?? null, revision]);
         }
       });
       outcomes.push({ step: index + 1, ok: true, created: 0 }); sent.push(undefined); continue;
@@ -575,6 +579,8 @@ async function runCase(database: ProductDatabase, actor: ProductActor, thread: {
     if (step.action !== 'post' || !step.type || !step.to) throw new Error(`Unsupported step in ${scenario.id}: ${step.actor} ${step.action}`);
     if (step.actor === 'user') await present();
     const payload = expand(step.payload ?? {});
+    const later = typeof payload.work === 'string' ? /^\$work(\d+)$/.exec(payload.work) : null;
+    if (later) { await ensureWork(); payload.work = { artifactId: work.artifactId, revisionId: `${work.revisionId}-${later[1]}` }; }
     if (payload.work === '$work') { await ensureWork(); payload.work = work; }
     if (payload.evidence === '$work') { await ensureWork(); payload.evidence = [work]; }
     const record = { type: step.type, payload };
@@ -665,6 +671,12 @@ async function runCase(database: ProductDatabase, actor: ProductActor, thread: {
     const statements = entries.filter(entry => entry.records.some(record => record.type === 'memory-statement')).length;
     const notices = entries.filter(entry => entry.authorKind === 'system' && entry.summary.includes('cannot be carried into its limited memory')).length;
     if (statements !== expect.migrationEntries.statements || notices !== expect.migrationEntries.notices) issues.push(`The thread holds ${statements} memory statements and ${notices} migration notices, not ${expect.migrationEntries.statements} and ${expect.migrationEntries.notices}.`);
+  }
+  for (const wanted of expect.slices ?? []) {
+    const [row] = await database.unsafe<{ areas: string[]; items: string[]; revision: number }>(`select areas,item_ids as items,brief_revision as revision from bp_review_slices
+      where project_id=$1 and thread_id=$2 and participant_role=$3`, [projectId, threadId, wanted.role]);
+    if (!row) issues.push(`${wanted.role} has no review slice.`);
+    else if (JSON.stringify(row.items) !== JSON.stringify(wanted.items) || JSON.stringify(row.areas) !== JSON.stringify(wanted.areas)) issues.push(`The slice of ${wanted.role} holds ${row.items.join(', ')} for ${row.areas.join(', ')}, not ${wanted.items.join(', ')} for ${wanted.areas.join(', ')}.`);
   }
   for (const wanted of expect.memory ?? []) {
     if (memoryCounts.get(wanted.step) !== wanted.count) issues.push(`The memory read at step ${wanted.step} found ${memoryCounts.get(wanted.step)} entries, not ${wanted.count}.`);

@@ -69,7 +69,7 @@ export async function loadScenarios(directory: string, requested: string[]) {
   if (!implemented.length || requested.some(id => !implemented.some(scenario => scenario.id === id))) {
     throw new Error(`No executor for requested scenario(s): ${requested.join(', ') || 'all'}`);
   }
-  const missing = requested.length ? [] : Array.from({ length: 45 }, (_, index) => `S${String(index + 1).padStart(2, '0')}`)
+  const missing = requested.length ? [] : Array.from({ length: 46 }, (_, index) => `S${String(index + 1).padStart(2, '0')}`)
     .filter(id => !declared.has(id));
   // A run of every scenario must cover each requirement FR-009 names; a run of chosen scenarios cannot
   const uncovered = requested.length ? [] : uncoveredRequirements(implemented.map(scenario => scenario.id));

@@ -30,6 +30,7 @@
       "action": "seed-brief",
       "note": "r3 has no area tag",
       "payload": {
+        "revision": 1,
         "items": [
           {
             "id": "r1",
@@ -85,43 +86,93 @@
         "items": [
           "r1"
         ]
-      }
+      },
+      "note": "The untagged item is reported to Team Lead before review starts"
     },
     {
       "actor": "bot:pm",
-      "action": "post",
-      "type": "confidence-assessment",
-      "to": [
-        "team-lead"
-      ],
+      "action": "seed-brief",
+      "note": "Every item now has an area",
       "payload": {
-        "stage": "brief",
-        "round": 1,
-        "score": 9,
-        "explanation": "The covered items are testable.",
+        "revision": 2,
         "items": [
-          "r1"
-        ],
-        "inputDigest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          {
+            "id": "r1",
+            "kind": "requirement",
+            "text": "CSV export",
+            "areas": [
+              "functional"
+            ]
+          },
+          {
+            "id": "r2",
+            "kind": "constraint",
+            "text": "Exports are limited to authorized rows",
+            "areas": [
+              "security"
+            ]
+          },
+          {
+            "id": "r3",
+            "kind": "assumption",
+            "text": "Exports are small",
+            "areas": [
+              "functional"
+            ]
+          },
+          {
+            "id": "c1",
+            "kind": "acceptance-case",
+            "text": "Export lists tasks",
+            "areas": [
+              "functional"
+            ],
+            "requirement": "r1",
+            "expected": "A file with one row per task",
+            "caseKind": "primary"
+          }
+        ]
       }
     },
     {
-      "actor": "bot:qa",
+      "actor": "bot:team-lead",
       "action": "post",
-      "type": "confidence-assessment",
+      "type": "review-request",
       "to": [
-        "team-lead"
+        "qa"
       ],
       "payload": {
         "stage": "brief",
         "round": 1,
-        "score": 9,
-        "explanation": "The covered items are testable.",
+        "work": "$work2",
+        "areas": [
+          "security"
+        ],
         "items": [
           "r1"
+        ]
+      },
+      "note": "r1 does not match the security area"
+    },
+    {
+      "actor": "bot:team-lead",
+      "action": "post",
+      "type": "review-request",
+      "to": [
+        "qa"
+      ],
+      "payload": {
+        "stage": "brief",
+        "round": 1,
+        "work": "$work2",
+        "areas": [
+          "security"
         ],
-        "inputDigest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
-      }
+        "items": [
+          "r2"
+        ]
+      },
+      "note": "QA receives only the security slice"
     },
     {
       "actor": "bot:qa",
@@ -133,50 +184,42 @@
       "payload": {
         "stage": "brief",
         "round": 1,
-        "item": "r2",
-        "reason": "Row authorization is not testable",
-        "requestedChange": "Add a case",
+        "item": "r1",
+        "reason": "The export format is not stated",
+        "requestedChange": "State the format",
         "owner": "pm",
         "blocking": false
       },
-      "note": "A reviewer may raise a finding on an item outside their area"
-    },
-    {
-      "actor": "bot:team-lead",
-      "action": "post",
-      "type": "stage-result",
-      "to": [
-        "user"
-      ],
-      "payload": {
-        "stage": "brief",
-        "round": 1,
-        "mean": 9,
-        "participants": [
-          {
-            "role": "pm",
-            "score": 9
-          },
-          {
-            "role": "qa",
-            "score": 9
-          }
-        ],
-        "work": "$work"
-      },
-      "note": "The untagged item blocks presentation"
+      "note": "A finding on an item outside QA's area"
     }
   ],
   "expect": {
     "refused": [
       {
-        "step": 7,
-        "rule": "brief_coverage_gap"
+        "step": 3,
+        "rule": "brief_items_untagged",
+        "instruction": "r3"
+      },
+      {
+        "step": 5,
+        "rule": "review_slice_invalid",
+        "instruction": "r1"
+      }
+    ],
+    "slices": [
+      {
+        "role": "qa",
+        "areas": [
+          "security"
+        ],
+        "items": [
+          "r2"
+        ]
       }
     ],
     "findings": [
       {
-        "id": "$step6",
+        "id": "$step7",
         "blocking": false
       }
     ],

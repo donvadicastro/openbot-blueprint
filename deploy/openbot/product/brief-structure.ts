@@ -1,4 +1,5 @@
 import type { ProductQuery } from './access.js';
+import { ProductError } from './access.js';
 import { contentDigest, type JsonValue } from './store.js';
 import { readReviewedBrief } from './swe-brief.js';
 
@@ -53,4 +54,36 @@ export async function readReviewedCaseIds(tx: ProductQuery, thread: Thread, arti
       using(project_id,thread_id,revision)
     where b.project_id=$1 and b.thread_id=$2 and b.artifact_revision_id=$3 and item.kind='acceptance-case'
     order by item.item_id`, [thread.projectId, thread.threadId, artifactRevisionId])).map(item => item.id);
+}
+
+export interface ReviewSlice { revision: number; areas: string[]; itemIds: string[] }
+
+/**
+ * Checks a brief review request against the stored brief of the work it names. Every item must carry an area tag, which is
+ * reported to the sender (TEAM_LEAD) before review starts, and each item the request carries must exist and match one of the
+ * areas it names. A request for work with no stored brief has no slice to check.
+ */
+export async function readReviewSlice(tx: ProductQuery, thread: Thread, revisionId: string, areas: string[], itemIds: string[]): Promise<ReviewSlice | undefined> {
+  const [brief] = await tx.unsafe<{ revision: number }>(`
+    select revision from bp_brief_revisions where project_id=$1 and thread_id=$2 and artifact_revision_id=$3 order by revision desc limit 1`,
+  [thread.projectId, thread.threadId, revisionId]);
+  if (!brief) return undefined;
+  const items = await tx.unsafe<{ id: string; areas: string[] }>(`
+    select item_id as id,area_tags as areas from bp_brief_items where project_id=$1 and thread_id=$2 and revision=$3`,
+  [thread.projectId, thread.threadId, brief.revision]);
+  const untagged = items.filter(item => !item.areas.length).map(item => item.id).sort();
+  if (untagged.length) throw new ProductError(409, 'brief_items_untagged', `The brief is incomplete: tag ${untagged.join(', ')} with an area before review starts.`);
+  const outside = itemIds.filter(id => !items.some(item => item.id === id && item.areas.some(area => areas.includes(area))));
+  if (outside.length) throw new ProductError(422, 'review_slice_invalid', `Carry only brief items that match the named areas: ${outside.join(', ')} do not.`);
+  return { revision: brief.revision, areas, itemIds };
+}
+
+/** Stores the slice each reviewer received. The full brief stays readable by everyone through its artifact. */
+export async function recordReviewSlices(tx: ProductQuery, thread: Thread, requestEntryId: string, slice: ReviewSlice, roles: string[]) {
+  for (const role of roles) {
+    await tx.unsafe(`
+      insert into bp_review_slices(project_id,thread_id,request_entry_id,participant_role,brief_revision,areas,item_ids)
+      values($1,$2,$3,$4,$5,$6::text::jsonb,$7::text::jsonb) on conflict do nothing`,
+    [thread.projectId, thread.threadId, requestEntryId, role, slice.revision, JSON.stringify(slice.areas), JSON.stringify(slice.itemIds)]);
+  }
 }

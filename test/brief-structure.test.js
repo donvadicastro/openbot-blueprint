@@ -50,3 +50,25 @@ test('a material change returns the changed stage and every later stage to revie
   await structure.returnStagesToReview(tx, thread, 'made-up', 'x');
   assert.equal(calls.length, 2);
 });
+
+test('a review slice holds only the items that match the areas the request names, and an untagged item stops the request', async () => {
+  let brief = [{ revision: 2 }];
+  let items = [{ id: 'r1', areas: ['functional'] }, { id: 'r2', areas: ['security'] }];
+  const calls = [];
+  const tx = { async unsafe(sql, args) { calls.push({ sql, args }); return /from bp_brief_revisions/.test(sql) ? brief : /from bp_brief_items/.test(sql) ? items : []; } };
+  const thread = { projectId: 'p', threadId: 't' };
+  const slice = await structure.readReviewSlice(tx, thread, 'rev-2', ['security'], ['r2']);
+  assert.deepEqual(slice, { revision: 2, areas: ['security'], itemIds: ['r2'] });
+  await assert.rejects(structure.readReviewSlice(tx, thread, 'rev-2', ['security'], ['r1']), { code: 'review_slice_invalid', message: /r1/ });
+  await assert.rejects(structure.readReviewSlice(tx, thread, 'rev-2', ['security'], ['missing']), { code: 'review_slice_invalid' });
+  items = [...items, { id: 'r3', areas: [] }];
+  await assert.rejects(structure.readReviewSlice(tx, thread, 'rev-2', ['security'], ['r2']), { code: 'brief_items_untagged', message: /r3/ });
+  // Work with no stored brief has no slice to check
+  brief = [];
+  assert.equal(await structure.readReviewSlice(tx, thread, 'rev-x', ['security'], ['r2']), undefined);
+  // Each addressed reviewer gets a row that references the brief revision
+  calls.length = 0;
+  await structure.recordReviewSlices(tx, thread, 'request-1', { revision: 2, areas: ['security'], itemIds: ['r2'] }, ['qa', 'security']);
+  assert.deepEqual(calls.map(call => call.args.slice(2, 5)), [['request-1', 'qa', 2], ['request-1', 'security', 2]]);
+  assert.deepEqual(JSON.parse(calls[0].args[6]), ['r2']);
+});
