@@ -86,5 +86,6 @@
       "a phase start",
       "a later stage opening"
     ]
-  }
+  },
+  "runner": "stage"
 }

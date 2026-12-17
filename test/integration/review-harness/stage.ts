@@ -7,7 +7,10 @@ import type { ProductActor } from '/app/server/src/product/access.ts';
 import type { StageScenario } from './scenario.ts';
 
 /** The expectation keys this runner can check. A scenario that declares any other key is reported pending, never passed. */
-const supported = new Set(['refused', 'entries', 'deliveries', 'stateChange', 'newEntriesFromRejected', 'means', 'eligibility', 'participants', 'findings', 'blockers', 'userScoresRequested']);
+const supported = new Set(['refused', 'entries', 'deliveries', 'stateChange', 'newEntriesFromRejected', 'means', 'eligibility', 'participants', 'findings', 'blockers', 'userScoresRequested', 'mustNotHappen']);
+
+/** The "must not happen" statements this runner can check. */
+const forbidden = new Set(['a phase start', 'a later stage opening', 'a stage advance']);
 
 /** Keys that hold more than this runner checks. A scenario that uses the other parts is reported pending. */
 const checkedParts: Record<string, string[]> = { participants: ['final', 'changedBy', 'proposalReasons'], eligibility: ['advanced', 'blockers'] };
@@ -21,6 +24,7 @@ type StepOutcome = { step: number; ok: boolean; rule?: string; message?: string;
 export async function runStage(database: ProductDatabase, actor: ProductActor, thread: { projectId: string; threadId: string }, scenario: StageScenario) {
   const unsupported = Object.entries(scenario.expect).flatMap(([key, value]) => {
     if (!supported.has(key)) return [key];
+    if (key === 'mustNotHappen') return (value as string[]).filter(item => !forbidden.has(item)).map(item => `mustNotHappen: ${item}`);
     const parts = checkedParts[key];
     if (!parts) return [];
     // A list of cases (several runs of the same steps) needs its own run, so it stays pending
@@ -154,6 +158,17 @@ export async function runStage(database: ProductDatabase, actor: ProductActor, t
     const changed = entries.some(entry => (by === 'user' ? entry.authorKind === 'user' : entry.authorRole === by)
       && entry.records.some(record => record.type === 'participant-change' && (record.payload.add as string[]).includes(role)));
     if (!changed) issues.push(`${role} was not added by ${by}.`);
+  }
+  for (const item of (expect.mustNotHappen ?? []) as string[]) {
+    if (item === 'a stage advance' && state && 'evaluation' in state && state.evaluation.advanced) issues.push('The stage advanced.');
+    if (item === 'a later stage opening') {
+      const [row] = await database.unsafe<{ count: string }>('select count(*) from bp_stage_rounds where project_id=$1 and thread_id=$2 and stage<>$3', [projectId, threadId, scenario.setup.stage]);
+      if (Number(row.count) > 0) issues.push('A later stage opened.');
+    }
+    if (item === 'a phase start') {
+      const [row] = await database.unsafe<{ count: string }>('select count(*) from bp_phase_occurrences where project_id=$1', [projectId]);
+      if (Number(row.count) > 0) issues.push('A phase started.');
+    }
   }
   // The user never scores: no score from the user and no request for one
   if (expect.userScoresRequested !== undefined) {
