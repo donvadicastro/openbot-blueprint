@@ -249,3 +249,9 @@ Against the throwaway cluster (migrations 001 to 049, stand-in `channel_membersh
 - Audit: in a reviewed run `settleIncompletePhase` already fails the claimed delivery as `turn-failed`; the existing `publishDeliveryFailure` sweep then posts the system failure notice to TEAM_LEAD. The next attempt is an occurrence that waits for an assignment delivery, has no timer delay, and the attempts are capped at `1 + messageLimits.maxRetries` (the same limit `prepareThreadReminder` applies to TEAM_LEAD's retry messages).
 - Decision: I kept the waiting occurrence instead of blocking the run with no successor. Blocking would strand a run the Lead can still resume with a new assignment, and nothing runs from the occurrence until a message arrives.
 - Test: `test/lead-requests.test.js` now covers the reviewed case (delivery fails with `turn-failed`, no delay, cap reached after 2 attempts when `maxRetries` is 1). The T029 placeholder in `message-only-wakeups.test.js` was removed.
+
+## T056 clarification flow
+
+- The clarification question already travels as the `needs-input` result of the clarify phase (and the `blocking-question` message for findings only the user can settle); the user's answer is a `user-decision`, which is captured as role memory and loaded into later rounds (`phase-clarification.ts`, `captureDecisionGuidance`).
+- Change: the Team Lead prompt (both blueprints) and the phase instruction now require one question at a time that states the practical difference between the options, names the waiting work, and treats the answer as settled in later rounds.
+- Limit: the question is free text, so the rules are guidance to the model and are not enforced structurally. A test asserts the guidance is present in both prompts; no model-driven scenario checks the behavior.

@@ -143,7 +143,7 @@
 ### Implementation for User Story 1
 
 - [X] T055 [US1] Extend `deploy/openbot/product/swe-brief.ts` and `deploy/openbot/product/phase-output.ts` to store brief revisions with outcome, scope, decisions, constraints, assumptions, and acceptance cases, and to compute whether a revision is material.
-- [ ] T056 [US1] Implement the clarification flow in `deploy/openbot/team-intake/install.ts` so TEAM_LEAD asks one focused question with the practical difference between options and names the waiting work, and settled answers carry into later rounds.
+- [X] T056 [US1] Implement the clarification flow in `deploy/openbot/team-intake/install.ts` so TEAM_LEAD asks one focused question with the practical difference between options and names the waiting work, and settled answers carry into later rounds.
 - [X] T057 [US1] Implement the brief stage presentation and acknowledgment handoff in `deploy/openbot/product/stage-review.ts` and `deploy/openbot/product/stage-gate.ts`: the presentation shows outcome, scope, decisions, assumptions, and cases, and the handoff identifies the acknowledged brief revision and case IDs.
 - [X] T058 [US1] Handle edge cases in `deploy/openbot/product/user-decisions.ts`: silence, ambiguous assent, partial answers, and a superseded revision leave the stage waiting, informational questions open no request, and a withdrawal records and ends eligibility.
 - [X] T059 [US1] Update `blueprints/software-development/prompts/product-manager.md`, `blueprints/software-development/prompts/business-analyst.md`, and the custom-bot copies for the brief stage and acknowledgment handoff.

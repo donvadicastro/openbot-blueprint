@@ -257,3 +257,13 @@ test('message type declarations reject unknown principals, summary fields outsid
     assert.match((await validate(b, directory)).join('\n'), pattern);
   }
 });
+
+test('the Team Lead clarification guidance asks one focused question with the practical difference and the waiting work', async () => {
+  for (const key of ['software-development', 'software-development-custom-bot']) {
+    const prompt = await readFile(`blueprints/${key}/prompts/team-lead.md`, 'utf8');
+    assert.match(prompt, /one focused question/);
+    assert.match(prompt, /practical difference between the options/);
+    assert.match(prompt, /name the work that waits for the answer/);
+    assert.match(prompt, /treat the answer as settled in later rounds/);
+  }
+});
